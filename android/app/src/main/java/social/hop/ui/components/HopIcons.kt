@@ -1,0 +1,73 @@
+package social.hop.ui.components
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+
+/**
+ * Hop's own icon set: 24pt grid, 1.6pt round strokes, drawn to sit with Inter.
+ * Filled variants mark the selected state.
+ */
+object HopIcons {
+    private fun icon(name: String, vararg paths: String, filled: Boolean = false, stroke: Float = 1.6f): ImageVector {
+        val b = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+        for (p in paths) {
+            b.addPath(
+                pathData = addPathNodes(p),
+                fill = if (filled) SolidColor(Color.Black) else null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = stroke,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+        }
+        return b.build()
+    }
+
+    private const val HOUSE = "M4.5 10.2 12 4.2l7.5 6V19a1 1 0 0 1-1 1H15v-5.2a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1V20H5.5a1 1 0 0 1-1-1z"
+    private const val COMPASS_RING = "M12 3.5a8.5 8.5 0 1 1 0 17a8.5 8.5 0 1 1 0-17z"
+    private const val COMPASS_NEEDLE = "M15.6 8.4l-2.1 5.1-5.1 2.1 2.1-5.1z"
+    private const val BELL = "M6.2 16.5V11a5.8 5.8 0 0 1 11.6 0v5.5l1.4 1.8H4.8z"
+    private const val BELL_CLAPPER = "M10 20.6a2.3 2.3 0 0 0 4 0"
+    private const val BUBBLE = "M5.5 5h13A2 2 0 0 1 20.5 7v8.5a2 2 0 0 1-2 2H11l-4.6 3.3v-3.3h-.9a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"
+    private const val HEART = "M12 19.8s-7.6-4.5-7.6-10c0-2.7 2-4.6 4.5-4.6 1.4 0 2.5.7 3.1 1.7.6-1 1.7-1.7 3.1-1.7 2.5 0 4.5 1.9 4.5 4.6 0 5.5-7.6 10-7.6 10z"
+
+    val Home = icon("home", HOUSE)
+    val HomeFilled = icon("home.fill", HOUSE, filled = true)
+    val Discover = icon("discover", COMPASS_RING, COMPASS_NEEDLE)
+    val DiscoverFilled = icon("discover.fill", COMPASS_RING, COMPASS_NEEDLE, stroke = 2.2f)
+    val Bell = icon("bell", BELL, BELL_CLAPPER)
+    val BellFilled = icon("bell.fill", BELL, BELL_CLAPPER, filled = true)
+    val Messages = icon("messages", BUBBLE)
+    val MessagesFilled = icon("messages.fill", BUBBLE, filled = true)
+
+    val Reply = icon("reply", "M20 11.4c0 3.9-3.6 7-8 7-1.2 0-2.3-.2-3.3-.6L4.2 19.4l1.1-3.5C4.5 14.6 4 13.1 4 11.4c0-3.9 3.6-7 8-7s8 3.1 8 7z")
+    val Repost = icon("repost", "M4.5 10V8.6a2.1 2.1 0 0 1 2.1-2.1H18", "M15.3 3.8 18 6.5l-2.7 2.7", "M19.5 14v1.4a2.1 2.1 0 0 1-2.1 2.1H6", "M8.7 20.2 6 17.5l2.7-2.7")
+    val Heart = icon("heart", HEART)
+    val HeartFilled = icon("heart.fill", HEART, filled = true)
+    val Share = icon("share", "M12 14.5V4", "M8.2 7.6 12 3.8l3.8 3.8", "M5.5 12.5v5.6a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-5.6")
+    val Back = icon("back", "M14.5 5.5 8 12l6.5 6.5")
+    val Close = icon("close", "M6.5 6.5l11 11", "M17.5 6.5l-11 11")
+    val Plus = icon("plus", "M12 5.5v13", "M5.5 12h13", stroke = 2f)
+    val Pen = icon("pen", "M4.5 19.5h3.8L18.6 9.2a2.7 2.7 0 0 0-3.8-3.8L4.5 15.7z", "M13.6 6.6l3.8 3.8")
+    val Settings = icon("settings", "M4 7.5h9.5", "M18.5 7.5H20", "M4 16.5h3", "M12 16.5h8", "M16 5.5a2 2 0 1 1 0 4a2 2 0 1 1 0-4z", "M9.5 14.5a2 2 0 1 1 0 4a2 2 0 1 1 0-4z")
+    val More = icon("more", "M5.5 12h.01", "M12 12h.01", "M18.5 12h.01", stroke = 2.6f)
+    val Qr = icon("qr", "M4.5 4.5h5v5h-5z", "M14.5 4.5h5v5h-5z", "M4.5 14.5h5v5h-5z", "M14.5 14.5h2v2h-2z", "M19.5 14.5v.01", "M14.5 19.5h.01", "M17.5 17.5h2v2h-2z")
+    val Scan = icon("scan", "M4 8.5V5.5a1.5 1.5 0 0 1 1.5-1.5h3", "M15.5 4h3A1.5 1.5 0 0 1 20 5.5v3", "M20 15.5v3a1.5 1.5 0 0 1-1.5 1.5h-3", "M8.5 20h-3A1.5 1.5 0 0 1 4 18.5v-3", "M7 12h10")
+    val Copy = icon("copy", "M9.5 9h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z", "M15.5 9V5.5a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1H8.5")
+    val Send = icon("send", "M12 18.5v-13", "M6.5 11 12 5.5l5.5 5.5", stroke = 2f)
+    val PersonAdd = icon("person.add", "M3.5 19.5c.4-3.2 2.8-5 5.5-5s5.1 1.8 5.5 5", "M9 5a3.5 3.5 0 1 1 0 7a3.5 3.5 0 1 1 0-7z", "M18.5 8v6", "M15.5 11h6")
+    val Check = icon("check", "M5.5 12.5 10 17l8.5-9.5", stroke = 2f)
+    val Lock = icon("lock", "M7.5 10.5V8a4.5 4.5 0 0 1 9 0v2.5", "M6 10.5h12a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-7.5a1 1 0 0 1 1-1z")
+    val Chevron = icon("chevron", "M9.5 5.5 16 12l-6.5 6.5")
+    val Block = icon("block", "M12 3.8a8.2 8.2 0 1 1 0 16.4a8.2 8.2 0 1 1 0-16.4z", "M6.2 6.2l11.6 11.6")
+    val Trash = icon("trash", "M4.5 7h15", "M9.5 7V5.2a.7.7 0 0 1 .7-.7h3.6a.7.7 0 0 1 .7.7V7", "M6.5 7l1 12.2a1 1 0 0 0 1 .8h7a1 1 0 0 0 1-.8l1-12.2")
+    val Search = icon("search", "M11 4.5a6.5 6.5 0 1 1 0 13a6.5 6.5 0 1 1 0-13z", "M16 16l4 4")
+    val Quote = icon("quote", "M5 7.5h14", "M5 12h9", "M5 16.5h6")
+    val Key = icon("key", "M7.5 8.5a4 4 0 1 1 0 8a4 4 0 1 1 0-8z", "M11.5 12.5H20", "M17 12.5v3", "M20 12.5v2.5")
+    val Paste = icon("paste", "M9 4.5h6v2.5H9z", "M15 5.5h2.5a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1H9")
+}
