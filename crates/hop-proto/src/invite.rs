@@ -1,0 +1,115 @@
+//! Invite codes: `hop1.<base32(postcard(InvitePayload))>`.
+
+use std::net::SocketAddr;
+
+use serde::{Deserialize, Serialize};
+
+use crate::ProtoError;
+use crate::keys::{PublicKey, base32_decode, base32_encode};
+
+pub const INVITE_PREFIX: &str = "hop1.";
+const MAX_CODE_LEN: usize = 2048;
+const MAX_DIRECT: usize = 16;
+const MAX_URL: usize = 256;
+/// Invite flag: the inviter is a pub (always-on cache server).
+pub const FLAG_PUB: u8 = 1;
+
+/// How to reach the inviter, independent of iroh's types.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteAddr {
+    pub relay_url: Option<String>,
+    pub direct: Vec<SocketAddr>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invite {
+    pub inviter: PublicKey,
+    pub addr: InviteAddr,
+    pub nonce: [u8; 16],
+    pub flags: u8,
+}
+
+impl Invite {
+    pub fn is_pub(&self) -> bool {
+        self.flags & FLAG_PUB != 0
+    }
+
+    pub fn encode(&self) -> String {
+        let mut inv = self.clone();
+        inv.addr.direct.truncate(MAX_DIRECT);
+        if inv
+            .addr
+            .relay_url
+            .as_ref()
+            .is_some_and(|u| u.len() > MAX_URL)
+        {
+            inv.addr.relay_url = None;
+        }
+        let bytes = postcard::to_allocvec(&inv).unwrap_or_default();
+        format!("{INVITE_PREFIX}{}", base32_encode(&bytes))
+    }
+
+    pub fn decode(code: &str) -> Result<Invite, ProtoError> {
+        let code = code.trim();
+        if code.len() > MAX_CODE_LEN {
+            return Err(ProtoError::Invalid("invite code too long".into()));
+        }
+        let body = code
+            .strip_prefix(INVITE_PREFIX)
+            .or_else(|| code.strip_prefix("HOP1."))
+            .ok_or_else(|| ProtoError::Invalid("not a hop invite".into()))?;
+        let bytes = base32_decode(body)?;
+        let (inv, rest): (Invite, &[u8]) = postcard::take_from_bytes(&bytes)
+            .map_err(|e| ProtoError::Invalid(format!("bad invite: {e}")))?;
+        if !rest.is_empty() {
+            return Err(ProtoError::Invalid("bad invite: trailing bytes".into()));
+        }
+        if inv.addr.direct.len() > MAX_DIRECT
+            || inv
+                .addr
+                .relay_url
+                .as_ref()
+                .is_some_and(|u| u.len() > MAX_URL)
+        {
+            return Err(ProtoError::Invalid("bad invite: address too large".into()));
+        }
+        Ok(inv)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::Identity;
+    use proptest::prelude::*;
+
+    #[test]
+    fn roundtrip() {
+        let inv = Invite {
+            inviter: Identity::generate().public(),
+            addr: InviteAddr {
+                relay_url: Some("https://relay.example/".into()),
+                direct: vec![
+                    "127.0.0.1:1234".parse().unwrap(),
+                    "[::1]:9".parse().unwrap(),
+                ],
+            },
+            nonce: [3; 16],
+            flags: FLAG_PUB,
+        };
+        let code = inv.encode();
+        assert!(code.starts_with("hop1."));
+        assert_eq!(Invite::decode(&code).unwrap(), inv);
+        assert!(Invite::decode(&format!(" {code}\n")).is_ok());
+        assert!(Invite::decode("hop1.").is_err());
+        assert!(Invite::decode("garbage").is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn decode_never_panics(s in "\\PC{0,300}") {
+            let _ = Invite::decode(&s);
+            let _ = Invite::decode(&format!("hop1.{s}"));
+        }
+    }
+}

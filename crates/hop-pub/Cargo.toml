@@ -1,0 +1,8 @@
+[package]
+name = "hop-pub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hop-core.workspace = true
