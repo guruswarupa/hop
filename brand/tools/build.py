@@ -200,6 +200,63 @@ def build_icons():
         render("brand/icon/favicon.svg", f"brand/icon/favicon-{px}.png", px)
     os.remove(os.path.join(ROOT, tmp))
 
+# ---- README hero, social preview, Play feature graphic ----
+COPY = "Your posts travel phone to phone, through friends."
+
+def text(font, t, size, x, y, fill, anchor="start", tracking=0.0):
+    d, adv, _ = font.path(t, size, 0, 0, tracking)
+    if anchor == "middle": x -= adv / 2
+    elif anchor == "end": x -= adv
+    d, adv, _ = font.path(t, size, x, y, tracking)
+    return P(d, fill)
+
+def stroke_arc(x1, x2, y, color, w):
+    r = (x2 - x1) / 2
+    return f'<path d="M{f(x1)},{f(y)}A{f(r)},{f(r)} 0 0 1 {f(x2)},{f(y)}" fill="none" stroke="{color}" stroke-width="{f(w)}"/>'
+
+def diagram(x0, y, gap, T, k=1.0, labels=True):
+    """you -> friend -> friend of a friend. Same semicircle as the mark's shoulder; the
+    persimmon dot is the post, mid-way through its second hop."""
+    xs = [x0, x0 + gap, x0 + 2 * gap]; r = gap / 2; nr = 22 * k
+    b = stroke_arc(xs[0], xs[1], y, T["fg"], 2.5 * k) + stroke_arc(xs[1], xs[2], y, T["sec"], 2.5 * k)
+    b += P(circle_path(xs[0], y, nr), T["fg"]) + P(circle_path(xs[1], y, nr), T["fg"])
+    b += P(circle_path(xs[2], y, nr), T["bg"]) + f'<path d="{circle_path(xs[2], y, nr - 1.25 * k)}" fill="none" stroke="{T["sec"]}" stroke-width="{f(2.5 * k)}"/>'
+    # the post: on the second arc, 45 degrees past its apex... at the apex reads calmest
+    b += P(circle_path(xs[1] + r, y - r, 9 * k), T["acc"])
+    if labels:
+        for x, t in zip(xs, ["you", "friend", "friend of a friend"]):
+            b += text(TEXT_MED, t, 20 * k, x, y + nr + 40 * k, T["fg"] if t != "friend of a friend" else T["sec"], "middle")
+        b += text(TEXT_REG, "1 hop", 18 * k, xs[0] + r, y - r - 26 * k, T["sec"], "middle")
+        b += text(TEXT_REG, "2 hops", 18 * k, xs[1] + r, y - r - 26 * k, T["sec"], "middle")
+    return b
+
+def place_lockup(x, y, unit, T):
+    body, w, h = lockup_h(unit, T["fg"], T["acc"])
+    pad = 26 * unit / 20 * 0.5
+    return f'<g transform="translate({f(x - pad)},{f(y - pad)})">{body}</g>', w - 2 * pad, h - 2 * pad
+
+def build_art():
+    for theme, T in [("light", LIGHT), ("dark", DARK)]:
+        W_, H_ = 1600, 640
+        lk, lw, lh = place_lockup(136, 222, 62, T)
+        b = lk + text(TEXT_REG, COPY, 28, 136, 222 + lh + 72, T["sec"], tracking=-0.005)
+        b += diagram(906, 404, 250, T)
+        write(f"brand/readme-hero-{theme}.svg", svg_doc(W_, H_, b, T["bg"]))
+        render(f"brand/readme-hero-{theme}.svg", f"brand/readme-hero-{theme}.png", W_)
+    T = LIGHT; W_, H_ = 1280, 640
+    body, w, h = lockup_h(84, T["fg"], T["acc"])
+    b = f'<g transform="translate({f((W_ - w) / 2)},{f(250 - h / 2)})">{body}</g>'
+    b += text(TEXT_REG, COPY, 32, W_ / 2, 400, T["sec"], "middle", -0.005)
+    b += diagram(W_ / 2 - 150, 540, 150, T, 0.6, labels=False)
+    write("brand/social-preview.svg", svg_doc(W_, H_, b, T["bg"]))
+    render("brand/social-preview.svg", "brand/social-preview-1280x640.png", W_)
+    T = DARK; W_, H_ = 1024, 500
+    body, w, h = lockup_h(64, T["fg"], T["acc"])
+    b = f'<g transform="translate({f((W_ - w) / 2)},{f(205 - h / 2)})">{body}</g>'
+    b += text(TEXT_REG, COPY, 26, W_ / 2, 330, T["sec"], "middle", -0.005)
+    write("brand/play/feature.svg", svg_doc(W_, H_, b, T["bg"]))
+    render("brand/play/feature.svg", "brand/play/feature-1024x500.png", W_)
+
 if __name__ == "__main__":
     steps = sys.argv[1:] or ["logo", "icons", "art"]
     for st in steps: globals()["build_" + st]()
