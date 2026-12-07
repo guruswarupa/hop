@@ -1,0 +1,20 @@
+/* Hop colour & type tokens. Source of truth: brand/BRAND.md */
+:root {
+  --hop-bg: #FAF8F5;
+  --hop-text: #111214;
+  --hop-text-secondary: #6B6B70;
+  --hop-hairline: #E7E4DE;
+  --hop-accent: #FF5B2E;
+  --hop-font: "Inter", system-ui, sans-serif;
+  --hop-font-display: "Inter Display", "Inter", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --hop-bg: #0B0B0C;
+    --hop-surface: #161618;
+    --hop-text: #F2F1EE;
+    --hop-text-secondary: #8E8E93;
+    --hop-hairline: #232326;
+    --hop-accent: #FF6A3D;
+  }
+}
