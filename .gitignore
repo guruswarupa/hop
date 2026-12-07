@@ -1,0 +1,11 @@
+/target
+**/target
+.DS_Store
+android/.gradle
+android/**/build
+android/local.properties
+android/.idea
+*.iml
+android/app/src/main/jniLibs
+*.keystore
+!android/debug-shared.keystore
