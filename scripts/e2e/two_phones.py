@@ -363,12 +363,12 @@ class CliNode:
 
 
 class PubNode:
-    def __init__(self, data_dir, port=7788):
+    def __init__(self, data_dir, port=7788, status_every=15):
         pub = os.path.join(ROOT, "target", "debug", "hop-pub")
         self.log = open(os.path.join(data_dir + ".log"), "w")
         os.makedirs(data_dir, exist_ok=True)
         self.p = subprocess.Popen(
-            [pub, "--data-dir", data_dir, "--listen", f"0.0.0.0:{port}", "--name", "E2E pub", "--status-every", "15"],
+            [pub, "--data-dir", data_dir, "--listen", f"0.0.0.0:{port}", "--name", "E2E pub", "--status-every", str(status_every)],
             stdout=subprocess.PIPE, stderr=self.log, text=True, bufsize=1,
         )
         PROCS.append(self.p)
