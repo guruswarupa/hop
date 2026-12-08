@@ -135,7 +135,7 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
             AudioTrack.Builder()
                 .setAudioAttributes(attrs)
                 .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                .setBufferSizeInBytes(maxOf(minPlay, frame * 2 * (MAX_CUSHION_FRAMES + TRIM_SLACK_FRAMES + 2)))
+                .setBufferSizeInBytes(maxOf(minPlay, frame * 2 * (MAX_CUSHION_FRAMES + 3)))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         }.getOrNull()
@@ -177,12 +177,32 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
             var gc0 = gcStats()
             var lastTail = 0
             var filling = false
+            var sinceTrim = 0
             while (running) {
+                // First, so the waiting and skipping paths below cannot starve it.
+                val now = System.nanoTime()
+                if (now - lastLog >= 5_000_000_000L) {
+                    lastLog = now
+                    val gc = gcStats()
+                    android.util.Log.i(
+                        "HopCall",
+                        "audio mic=${micFrames.get()} rx=${rxFrames.get()} underruns=${underruns.get()} dropped=${dropped.get()} trimmed=${trimmed.get()} " +
+                            "trackUnderruns=$trackUnderruns cushion=${cushionFrames * FRAME_MS}ms queued=${(written - t.playbackHeadPosition) / (frame / FRAME_MS)}ms " +
+                            "recorder=${record != null} gc5s=${gc.first - gc0.first} gcMs5s=${gc.second - gc0.second}",
+                    )
+                    gc0 = gc
+                }
                 val got = incoming.poll(FRAME_WAIT_MS, TimeUnit.MILLISECONDS)
-                if (got != null && written - t.playbackHeadPosition > (cushionFrames + TRIM_SLACK_FRAMES) * frame && isQuiet(got)) {
+                sinceTrim++
+                if (got != null && sinceTrim >= TRIM_EVERY_FRAMES &&
+                    written - t.playbackHeadPosition > (cushionFrames + TRIM_SLACK_FRAMES) * frame && isQuiet(got)
+                ) {
                     // More is queued in the track than the cushion calls for: every gap padded above
                     // and any drift between the core's clock and the speaker's stays as latency for
-                    // good. Skip a quiet frame (a pause between words) to bring it back down.
+                    // good. Skip a quiet frame (a pause between words) to bring it back down, at
+                    // most one in TRIM_EVERY_FRAMES so a track whose reported position lags (some
+                    // sinks advance it in large steps) never loses more than a sliver of the pauses.
+                    sinceTrim = 0
                     trimmed.incrementAndGet()
                     continue
                 }
@@ -212,18 +232,6 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
                         t.write(silence, 0, frame)
                         written += frame
                     }
-                }
-                val now = System.nanoTime()
-                if (now - lastLog >= 5_000_000_000L) {
-                    lastLog = now
-                    val gc = gcStats()
-                    android.util.Log.i(
-                        "HopCall",
-                        "audio mic=${micFrames.get()} rx=${rxFrames.get()} underruns=${underruns.get()} dropped=${dropped.get()} trimmed=${trimmed.get()} " +
-                            "trackUnderruns=$trackUnderruns cushion=${cushionFrames * FRAME_MS}ms " +
-                            "recorder=${record != null} gc5s=${gc.first - gc0.first} gcMs5s=${gc.second - gc0.second}",
-                    )
-                    gc0 = gc
                 }
             }
         }, "hop-call-speaker").apply { start() }
@@ -326,8 +334,14 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
         const val MAX_CUSHION_FRAMES = 6
         /** How long to wait for the next frame: one frame period plus a little slack. */
         const val FRAME_WAIT_MS = 25L
-        /** Frames queued in the track beyond the cushion before quiet frames are skipped. */
-        const val TRIM_SLACK_FRAMES = 3
+        /**
+         * Frames queued in the track beyond the cushion before quiet frames are skipped. Kept
+         * inside the track's buffer (cushion + 3 frames): a bigger buffer can land the track on a
+         * deep-buffer output that never plays in communication mode (seen on the emulator).
+         */
+        const val TRIM_SLACK_FRAMES = 2
+        /** At most one frame in this many is skipped (200 ms): drift needs far less, a burst clears in about a second. */
+        const val TRIM_EVERY_FRAMES = 10
     }
 }
 
