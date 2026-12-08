@@ -438,6 +438,20 @@ class V02:
         assert changed, "double tap did not change the picture (zoom)"
         return "zoom changes the frame"
 
+    def push_fresh_photos(self, dev, n):
+        """Puts n never-seen photos in the gallery; the picker lists them first."""
+        d = os.path.join(self.workdir, "img")
+        os.makedirs(d, exist_ok=True)
+        for i in range(n):
+            seed = int(time.time() * 1000) % 251 + i * 67
+            name = f"fresh-{int(time.time())}-{i}.png"
+            path = make_png(os.path.join(d, name), 800, 600,
+                            lambda x, y, s=seed: ((s + x // 7) % 256, (s * 3 + y // 5) % 256, (s * 7 + (x * y) // 900) % 256))
+            dev.adb("push", path, f"/sdcard/Pictures/{name}")
+            dev.shell(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/{name}", check=False)
+            time.sleep(1.1)
+        time.sleep(2)
+
     @step("3c offline delivery via pub: B offline, A posts 2 images, A offline, B online")
     def images_via_pub(self):
         self.ensure_pub()
@@ -446,7 +460,8 @@ class V02:
             time.sleep(3)
             text = f"Pictures while B was away {self.marker}"
             m0, b0 = self.pub_messages(), self.pub_blob_count()
-            compose_post(self.a, text, images=2, skip=2)  # not 3a's photos: same bytes, same blobs
+            self.push_fresh_photos(self.a, 2)  # new bytes, so the pub must take new blobs
+            compose_post(self.a, text, images=2)
             # Let the pub take the post and both blobs, then take A away.
             t_up = time.time()
             if not self.wait_pub(m0, b0, 2, 120):
@@ -1062,7 +1077,7 @@ class V02:
         shutil.copy(apk_file, os.path.join(www, name))
         digest = hashlib.sha256(open(os.path.join(www, name), "rb").read()).hexdigest()
         open(os.path.join(www, "SHA256SUMS"), "w").write(f"{digest}  {name}\n")
-        base = "http://10.0.2.2:8765"
+        base = f"http://10.0.2.2:{UPDATE_PORT}"
         json.dump({
             "tag_name": tag, "name": "Hop 0.2.1 (test)", "body": "Test release served by the e2e driver.",
             "draft": False, "prerelease": False, "html_url": base + "/",
@@ -1074,7 +1089,7 @@ class V02:
         if getattr(self, "httpd", None) is None:
             handler = lambda *a, **kw: http.server.SimpleHTTPRequestHandler(*a, directory=www, **kw)
             socketserver.TCPServer.allow_reuse_address = True
-            self.httpd = socketserver.TCPServer(("127.0.0.1", 8765), handler)
+            self.httpd = socketserver.TCPServer(("127.0.0.1", UPDATE_PORT), handler)
             threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         return digest
 
@@ -1085,10 +1100,14 @@ class V02:
     def run_update(self, dev):
         """Settings → Check for updates → Update; returns the update status/error texts seen."""
         dev.launch()
+        tab(dev, "home")  # the app may resume on another tab (e.g. Me, after Settings)
         dev.wait(tag="compose-fab", timeout=60)
         self.open_settings(dev)
-        self.scroll_to(dev, tag="check-updates")
-        dev.tap(tag="check-updates")
+        try:
+            self.scroll_to(dev, tag="check-updates")
+            dev.tap(tag="check-updates")
+        except Exception:  # an update is already on offer: About shows Update instead
+            self.scroll_to(dev, tag="update-now")
         dev.wait(tag="update-now", timeout=30)
         shot(dev, "28-a-update-offered")
         dev.tap(tag="update-now")
@@ -1149,6 +1168,9 @@ class V02:
                 f"(download + sha256 {digest[:12]}… + signer check)")
 
 
+# Must match the updateTest build's feed (-Phop.updateFeed=http://10.0.2.2:<port>/latest.json).
+UPDATE_PORT = int(os.environ.get("HOP_E2E_UPDATE_PORT", "8765"))
+
 PHASES = ["onboarding", "avatar", "images", "folding", "notifications", "groups", "voice", "video", "regression", "update"]
 
 
@@ -1157,6 +1179,7 @@ def run_phase(s, name):
         "onboarding": [s.install, s.a_onboards, s.b_accepts, s.mutual],
         "avatar": [s.avatar],
         "images": [s.images_live, s.images_preview, s.viewer, s.images_via_pub],
+        "images_pub": [s.images_via_pub],
         "folding": [s.folding],
         "notifications": [s.notifications],
         "groups": [s.groups],
