@@ -1,0 +1,1124 @@
+//! The `HopNode` object.
+
+use std::collections::HashSet;
+use std::future::Future;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use hop_net::{Net, NetConfig, NetEvent, StatsSnapshot};
+use hop_proto::invite::FLAG_PUB;
+use hop_proto::{
+    Content, ContentKind, Hash, Identity, Invite, Message, PublicKey, dm, keys::random_bytes,
+    mnemonic,
+};
+use hop_store::Store;
+use tokio::runtime::{Handle, Runtime};
+use tokio::sync::broadcast::error::RecvError;
+use tokio::task::JoinHandle;
+
+use crate::types::*;
+use crate::views::Ctx;
+
+const IDENTITY_FILE: &str = "identity.key";
+const DB_FILE: &str = "hop.db";
+const META_RESTORE: &str = "restore_pending";
+const META_PUB_NONCE: &str = "pub_invite_nonce";
+/// After this long online with peers, a restore is considered complete even
+/// if no peer held our feed (a brand-new account has nothing to fetch).
+const RESTORE_GRACE: Duration = Duration::from_secs(120);
+
+/// Rust-side options not exposed over FFI (tests, CLI, pub server).
+#[derive(Clone, Debug, Default)]
+pub struct NodeOptions {
+    /// Overrides the network configuration derived from `NodeConfig`.
+    pub net: Option<NetConfig>,
+    /// Run as a pub: profile marked `is_pub`, invites flagged as pub invites.
+    pub is_pub: bool,
+    /// Display name published by a pub.
+    pub pub_name: Option<String>,
+}
+
+type Listener = Arc<Mutex<Option<Arc<dyn HopListener>>>>;
+
+struct Inner {
+    rt: Option<Runtime>,
+    handle: Handle,
+    identity: Identity,
+    me: PublicKey,
+    store: Arc<Mutex<Store>>,
+    config: NodeConfig,
+    opts: NodeOptions,
+    net: Mutex<Option<Net>>,
+    listener: Listener,
+    pump: Mutex<Option<JoinHandle<()>>>,
+    restoring: Arc<AtomicBool>,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        if let Some(p) = lock(&self.pump).take() {
+            p.abort();
+        }
+        let net = lock(&self.net).take();
+        if let Some(net) = net {
+            if Handle::try_current().is_err() {
+                let _ = self.handle.block_on(async {
+                    tokio::time::timeout(Duration::from_secs(5), net.shutdown()).await
+                });
+            }
+        }
+        let _ = lock(&self.store).checkpoint();
+        if let Some(rt) = self.rt.take() {
+            rt.shutdown_background();
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn parse_feed(s: &str) -> Result<PublicKey, HopError> {
+    PublicKey::parse(s).map_err(|_| HopError::invalid(format!("not a feed id: {s}")))
+}
+
+fn parse_msg(s: &str) -> Result<Hash, HopError> {
+    Hash::parse(s).map_err(|_| HopError::invalid(format!("not a message id: {s}")))
+}
+
+fn clean(s: Option<String>) -> Option<String> {
+    s.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+fn load_or_create_identity(dir: &Path) -> Result<Identity, HopError> {
+    let path = dir.join(IDENTITY_FILE);
+    match std::fs::read(&path) {
+        Ok(bytes) => {
+            let seed: [u8; 32] = bytes.as_slice().try_into().map_err(|_| HopError::Storage {
+                msg: "identity file is corrupt".into(),
+            })?;
+            Ok(Identity::from_seed(&seed))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let id = Identity::generate();
+            write_identity(dir, &id)?;
+            Ok(id)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn write_identity(dir: &Path, id: &Identity) -> Result<(), HopError> {
+    let path = dir.join(IDENTITY_FILE);
+    let tmp = dir.join(format!("{IDENTITY_FILE}.tmp"));
+    {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp)?;
+        f.write_all(id.seed().as_ref())?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+/// Handle to a Hop node. Cheap to share; all methods are thread-safe.
+#[derive(uniffi::Object)]
+pub struct HopNode {
+    inner: Arc<Inner>,
+}
+
+impl HopNode {
+    /// Rust constructor with extra options (tests, CLI, pub).
+    pub fn open_with(
+        data_dir: &str,
+        config: NodeConfig,
+        opts: NodeOptions,
+    ) -> Result<Arc<HopNode>, HopError> {
+        let dir = PathBuf::from(data_dir);
+        std::fs::create_dir_all(&dir)?;
+        let identity = load_or_create_identity(&dir)?;
+        Self::open_identity(&dir, identity, config, opts, false)
+    }
+
+    pub fn restore_with(
+        data_dir: &str,
+        words: &str,
+        config: NodeConfig,
+        opts: NodeOptions,
+    ) -> Result<Arc<HopNode>, HopError> {
+        let identity = mnemonic::from_mnemonic(words)?;
+        let dir = PathBuf::from(data_dir);
+        std::fs::create_dir_all(&dir)?;
+        match std::fs::read(dir.join(IDENTITY_FILE)) {
+            Ok(existing) => {
+                if existing.as_slice() != identity.seed().as_ref() {
+                    return Err(HopError::invalid(
+                        "this data directory already holds a different identity",
+                    ));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => write_identity(&dir, &identity)?,
+            Err(e) => return Err(e.into()),
+        }
+        Self::open_identity(&dir, identity, config, opts, true)
+    }
+
+    fn open_identity(
+        dir: &Path,
+        identity: Identity,
+        config: NodeConfig,
+        opts: NodeOptions,
+        restoring: bool,
+    ) -> Result<Arc<HopNode>, HopError> {
+        let me = identity.public();
+        let mut store = Store::open(&dir.join(DB_FILE), identity.clone())?;
+        if restoring && store.head(&me)?.is_none() {
+            store.meta_set(META_RESTORE, b"1")?;
+        }
+        let restoring = store.meta_get(META_RESTORE)?.is_some();
+        for code in &config.pubs {
+            match Invite::decode(code) {
+                Ok(inv) if inv.inviter != me => {
+                    let addr = inv.addr.clone();
+                    store.add_pub(&inv.inviter, None)?;
+                    store.add_pending_accept(&inv.inviter, &inv.nonce)?;
+                    let bytes = Invite {
+                        inviter: PublicKey([0; 32]),
+                        addr,
+                        nonce: [0; 16],
+                        flags: 0,
+                    }
+                    .encode();
+                    store.set_addr(&inv.inviter, bytes.as_bytes())?;
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("ignoring bad pub address: {e}"),
+            }
+        }
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(if opts.is_pub { 4 } else { 2 })
+            .thread_name("hop-rt")
+            .enable_all()
+            .build()?;
+        let handle = rt.handle().clone();
+        let node = Arc::new(HopNode {
+            inner: Arc::new(Inner {
+                rt: Some(rt),
+                handle,
+                identity,
+                me,
+                store: Arc::new(Mutex::new(store)),
+                config,
+                opts,
+                net: Mutex::new(None),
+                listener: Arc::new(Mutex::new(None)),
+                pump: Mutex::new(None),
+                restoring: Arc::new(AtomicBool::new(restoring)),
+            }),
+        });
+        if node.inner.opts.is_pub {
+            node.ensure_pub_profile()?;
+        }
+        Ok(node)
+    }
+
+    fn ensure_pub_profile(&self) -> Result<(), HopError> {
+        let row = self.store().profile(&self.inner.me)?;
+        let name = self
+            .inner
+            .opts
+            .pub_name
+            .clone()
+            .unwrap_or_else(|| "Hop pub".to_string());
+        if !row.is_pub || row.display_name.as_deref() != Some(name.as_str()) {
+            self.publish_raw(Content::Profile {
+                display_name: Some(name),
+                bio: Some("An always-on Hop peer that caches feeds for its members.".into()),
+                is_pub: true,
+            })?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn store(&self) -> MutexGuard<'_, Store> {
+        lock(&self.inner.store)
+    }
+
+    /// Runs a future on the node's runtime from any thread.
+    fn block_on<F>(&self, f: F) -> F::Output
+    where
+        F: Future + Send,
+        F::Output: Send,
+    {
+        if Handle::try_current().is_ok() {
+            let h = self.inner.handle.clone();
+            std::thread::scope(|s| {
+                s.spawn(move || h.block_on(f))
+                    .join()
+                    .unwrap_or_else(|e| std::panic::resume_unwind(e))
+            })
+        } else {
+            self.inner.handle.block_on(f)
+        }
+    }
+
+    fn emit(&self, events: Vec<HopEvent>) {
+        let l = lock(&self.inner.listener).clone();
+        if let Some(l) = l {
+            self.inner.handle.spawn_blocking(move || {
+                for e in events {
+                    l.on_event(e);
+                }
+            });
+        }
+    }
+
+    /// Publishes without the restore guard (internal bookkeeping).
+    fn publish_raw(&self, content: Content) -> Result<Message, HopError> {
+        let kind = content.kind();
+        let msg = self.store().publish(content)?;
+        let graph = matches!(
+            kind,
+            ContentKind::Follow
+                | ContentKind::Unfollow
+                | ContentKind::Block
+                | ContentKind::Unblock
+                | ContentKind::Profile
+        );
+        if let Some(net) = lock(&self.inner.net).as_ref() {
+            net.announce(&msg, graph);
+        }
+        Ok(msg)
+    }
+
+    fn publish(&self, content: Content) -> Result<Message, HopError> {
+        if self.inner.restoring.load(Ordering::Relaxed) {
+            return Err(HopError::invalid(
+                "still restoring your feed from the network; try again shortly",
+            ));
+        }
+        let msg = self.publish_raw(content)?;
+        self.emit(vec![HopEvent::TimelineChanged]);
+        Ok(msg)
+    }
+
+    // ------------------------------------------------------------- Rust-only helpers
+
+    pub fn public_key(&self) -> PublicKey {
+        self.inner.me
+    }
+
+    pub fn feed_id(&self) -> String {
+        self.inner.me.to_feed_id()
+    }
+
+    pub fn is_restoring(&self) -> bool {
+        self.inner.restoring.load(Ordering::Relaxed)
+    }
+
+    pub fn net_stats(&self) -> Option<StatsSnapshot> {
+        lock(&self.inner.net).as_ref().map(|n| n.stats())
+    }
+
+    pub fn connected_peers(&self) -> Vec<PublicKey> {
+        lock(&self.inner.net)
+            .as_ref()
+            .map(|n| n.connected_peers())
+            .unwrap_or_default()
+    }
+
+    /// Feeds held locally (with at least one message).
+    pub fn held_feeds(&self) -> Result<Vec<PublicKey>, HopError> {
+        Ok(self.store().held_feeds()?)
+    }
+
+    pub fn head_seq(&self, feed: &PublicKey) -> u64 {
+        self.store()
+            .head(feed)
+            .ok()
+            .flatten()
+            .map(|h| h.0)
+            .unwrap_or(0)
+    }
+
+    /// The replication set (hops 0..2, pubs, correspondents).
+    pub fn replication_set(&self) -> Result<Vec<PublicKey>, HopError> {
+        Ok(self
+            .store()
+            .replication_set(hop_proto::wire::MAX_HELLO_FEEDS)?)
+    }
+
+    pub fn hops(&self) -> Result<hop_store::Hops, HopError> {
+        Ok(self.store().hops()?)
+    }
+
+    /// A pub's long-lived, multi-use invite (same nonce across restarts).
+    pub fn pub_invite(&self) -> Result<String, HopError> {
+        let existing = self.store().meta_get(META_PUB_NONCE)?;
+        let nonce: [u8; 16] = match existing.and_then(|v| v.try_into().ok()) {
+            Some(n) => n,
+            None => {
+                let mut n = [0u8; 16];
+                random_bytes(&mut n);
+                self.publish_raw(Content::Invite { nonce: n })?;
+                self.store().meta_set(META_PUB_NONCE, &n)?;
+                n
+            }
+        };
+        Ok(self.invite_code(nonce))
+    }
+
+    fn invite_code(&self, nonce: [u8; 16]) -> String {
+        let addr = lock(&self.inner.net)
+            .as_ref()
+            .map(|n| n.my_addr())
+            .unwrap_or_default();
+        Invite {
+            inviter: self.inner.me,
+            addr,
+            nonce,
+            flags: if self.inner.opts.is_pub { FLAG_PUB } else { 0 },
+        }
+        .encode()
+    }
+
+    fn net_config(&self) -> NetConfig {
+        let mut cfg = match &self.inner.opts.net {
+            Some(c) => c.clone(),
+            None => {
+                let mut c = NetConfig::default();
+                if self.inner.config.relay_mode {
+                    c.max_outbound = 8;
+                    c.max_inbound = 32;
+                } else {
+                    c.max_outbound = 4;
+                    c.max_inbound = 8;
+                }
+                c
+            }
+        };
+        cfg.is_pub = self.inner.opts.is_pub;
+        cfg
+    }
+
+    fn spawn_pump(&self, net: &Net) -> JoinHandle<()> {
+        let mut rx = net.subscribe();
+        let listener = self.inner.listener.clone();
+        let store = self.inner.store.clone();
+        let restoring = self.inner.restoring.clone();
+        self.inner.handle.spawn(async move {
+            let mut online_since: Option<Instant> = None;
+            loop {
+                let first = match rx.recv().await {
+                    Ok(e) => vec![e],
+                    Err(RecvError::Lagged(_)) => vec![],
+                    Err(RecvError::Closed) => return,
+                };
+                let mut batch = first;
+                let lagged = batch.is_empty();
+                // Coalesce bursts.
+                let deadline = tokio::time::sleep(Duration::from_millis(150));
+                tokio::pin!(deadline);
+                loop {
+                    tokio::select! {
+                        _ = &mut deadline => break,
+                        r = rx.recv() => match r {
+                            Ok(e) => batch.push(e),
+                            Err(RecvError::Lagged(_)) => continue,
+                            Err(RecvError::Closed) => break,
+                        }
+                    }
+                }
+                let mut out: Vec<HopEvent> = Vec::new();
+                let mut push = |e: HopEvent| {
+                    if !out.contains(&e) {
+                        out.push(e);
+                    }
+                };
+                if lagged {
+                    push(HopEvent::TimelineChanged);
+                    push(HopEvent::NotificationsChanged);
+                    push(HopEvent::StatusChanged);
+                }
+                for e in batch {
+                    match e {
+                        NetEvent::Ingested(list) => {
+                            for i in list {
+                                match i.kind {
+                                    ContentKind::Dm | ContentKind::Invite => {}
+                                    _ => push(HopEvent::TimelineChanged),
+                                }
+                                if i.notified {
+                                    push(HopEvent::NotificationsChanged);
+                                }
+                                if let Some(p) = i.dm_with {
+                                    push(HopEvent::MessagesChanged {
+                                        with_feed: p.to_feed_id(),
+                                    });
+                                }
+                            }
+                        }
+                        NetEvent::PeersChanged => {
+                            if online_since.is_none() {
+                                online_since = Some(Instant::now());
+                            }
+                            push(HopEvent::StatusChanged);
+                        }
+                        NetEvent::SyncDone { has_my_feed, .. } => {
+                            if has_my_feed && restoring.swap(false, Ordering::Relaxed) {
+                                let _ = lock(&store).meta_delete(META_RESTORE);
+                                tracing::info!("restore complete");
+                                push(HopEvent::TimelineChanged);
+                            }
+                        }
+                        NetEvent::InviteAccepted { .. } => {
+                            push(HopEvent::NotificationsChanged);
+                            push(HopEvent::TimelineChanged);
+                        }
+                        NetEvent::InviteConfirmed { .. } => push(HopEvent::TimelineChanged),
+                    }
+                }
+                if restoring.load(Ordering::Relaxed)
+                    && online_since.is_some_and(|t| t.elapsed() > RESTORE_GRACE)
+                {
+                    restoring.store(false, Ordering::Relaxed);
+                    let _ = lock(&store).meta_delete(META_RESTORE);
+                }
+                let l = lock(&listener).clone();
+                if let (Some(l), false) = (l, out.is_empty()) {
+                    let _ = tokio::task::spawn_blocking(move || {
+                        for e in out {
+                            l.on_event(e);
+                        }
+                    })
+                    .await;
+                }
+            }
+        })
+    }
+
+    fn require_post(&self, id: &Hash) -> Result<hop_store::PostRow, HopError> {
+        self.store().post(id)?.ok_or(HopError::NotFound)
+    }
+}
+
+#[uniffi::export]
+impl HopNode {
+    /// Opens the node in `data_dir`, creating an identity if absent.
+    #[uniffi::constructor]
+    pub fn open(data_dir: String, config: NodeConfig) -> Result<Arc<HopNode>, HopError> {
+        Self::open_with(&data_dir, config, NodeOptions::default())
+    }
+
+    /// Restores an identity from its 24-word mnemonic into `data_dir`.
+    #[uniffi::constructor]
+    pub fn restore(
+        data_dir: String,
+        mnemonic: String,
+        config: NodeConfig,
+    ) -> Result<Arc<HopNode>, HopError> {
+        Self::restore_with(&data_dir, &mnemonic, config, NodeOptions::default())
+    }
+
+    /// Begins networking. Idempotent.
+    pub fn start(&self) -> Result<(), HopError> {
+        if lock(&self.inner.net).is_some() {
+            return Ok(());
+        }
+        let cfg = self.net_config();
+        let store = self.inner.store.clone();
+        let identity = self.inner.identity.clone();
+        let net = self
+            .block_on(async move { Net::start(store, &identity, cfg).await })
+            .map_err(|e| HopError::Network { msg: e.to_string() })?;
+        for code in &self.inner.config.pubs {
+            if let Ok(inv) = Invite::decode(code) {
+                net.add_peer_addr(inv.inviter, &inv.addr);
+            }
+        }
+        let pump = self.spawn_pump(&net);
+        *lock(&self.inner.pump) = Some(pump);
+        let mut guard = lock(&self.inner.net);
+        if guard.is_some() {
+            // Raced with another start(); keep the first.
+            drop(guard);
+            self.block_on(net.shutdown());
+            return Ok(());
+        }
+        *guard = Some(net);
+        drop(guard);
+        self.emit(vec![HopEvent::StatusChanged]);
+        Ok(())
+    }
+
+    /// Stops networking gracefully. Idempotent.
+    pub fn stop(&self) {
+        if let Some(p) = lock(&self.inner.pump).take() {
+            p.abort();
+        }
+        let net = lock(&self.inner.net).take();
+        if let Some(net) = net {
+            self.block_on(net.shutdown());
+        }
+        let _ = self.store().checkpoint();
+        self.emit(vec![HopEvent::StatusChanged]);
+    }
+
+    pub fn set_listener(&self, listener: Box<dyn HopListener>) {
+        *lock(&self.inner.listener) = Some(Arc::from(listener));
+    }
+
+    pub fn me(&self) -> Result<ProfileView, HopError> {
+        let store = self.store();
+        Ctx::new(&store)?.profile(&self.inner.me)
+    }
+
+    pub fn export_mnemonic(&self) -> String {
+        mnemonic::to_mnemonic(&self.inner.identity)
+    }
+
+    pub fn post(
+        &self,
+        text: String,
+        reply_to: Option<String>,
+        quote: Option<String>,
+    ) -> Result<PostView, HopError> {
+        let reply_to = reply_to.as_deref().map(parse_msg).transpose()?;
+        let quote = quote.as_deref().map(parse_msg).transpose()?;
+        let root = match reply_to {
+            Some(parent) => Some(
+                self.store()
+                    .post(&parent)?
+                    .and_then(|p| p.root)
+                    .unwrap_or(parent),
+            ),
+            None => None,
+        };
+        let msg = self.publish(Content::Post {
+            text: text.trim().to_string(),
+            reply_to,
+            root,
+            quote,
+        })?;
+        let store = self.store();
+        let row = store.post(&msg.id)?.ok_or(HopError::NotFound)?;
+        Ctx::new(&store)?.post(&row, None)
+    }
+
+    pub fn like(&self, id: String) -> Result<(), HopError> {
+        let target = parse_msg(&id)?;
+        self.require_post(&target)?;
+        if self.store().post_stats(&target)?.liked_by_me {
+            return Ok(());
+        }
+        self.publish(Content::Like { target })?;
+        Ok(())
+    }
+
+    pub fn unlike(&self, id: String) -> Result<(), HopError> {
+        let target = parse_msg(&id)?;
+        if !self.store().post_stats(&target)?.liked_by_me {
+            return Ok(());
+        }
+        self.publish(Content::Unlike { target })?;
+        Ok(())
+    }
+
+    pub fn repost(&self, id: String) -> Result<(), HopError> {
+        let target = parse_msg(&id)?;
+        self.require_post(&target)?;
+        if self.store().my_repost_of(&target)?.is_some() {
+            return Ok(());
+        }
+        self.publish(Content::Repost { target })?;
+        Ok(())
+    }
+
+    /// Deletes my post `id`, or undoes my repost of `id`.
+    pub fn delete_post(&self, id: String) -> Result<(), HopError> {
+        let target = parse_msg(&id)?;
+        let row = self.store().post(&target)?;
+        match row {
+            Some(r) if r.author == self.inner.me => {
+                if !r.deleted {
+                    self.publish(Content::Delete { target })?;
+                }
+                Ok(())
+            }
+            _ => {
+                let repost = self.store().my_repost_of(&target)?;
+                match repost {
+                    Some(rid) => {
+                        self.publish(Content::Delete { target: rid })?;
+                        Ok(())
+                    }
+                    None => Err(HopError::invalid("you can only delete your own posts")),
+                }
+            }
+        }
+    }
+
+    pub fn follow(&self, feed: String) -> Result<(), HopError> {
+        let pk = parse_feed(&feed)?;
+        if pk == self.inner.me {
+            return Err(HopError::invalid("you cannot follow yourself"));
+        }
+        if self.store().follows(&self.inner.me, &pk)? {
+            return Ok(());
+        }
+        if self.store().is_blocked(&pk)? {
+            self.publish(Content::Unblock { feed: pk })?;
+        }
+        self.publish(Content::Follow { feed: pk })?;
+        if let Some(net) = lock(&self.inner.net).as_ref() {
+            net.dial_now(pk);
+        }
+        Ok(())
+    }
+
+    pub fn unfollow(&self, feed: String) -> Result<(), HopError> {
+        let pk = parse_feed(&feed)?;
+        if !self.store().follows(&self.inner.me, &pk)? {
+            return Ok(());
+        }
+        self.publish(Content::Unfollow { feed: pk })?;
+        Ok(())
+    }
+
+    pub fn block(&self, feed: String) -> Result<(), HopError> {
+        let pk = parse_feed(&feed)?;
+        if pk == self.inner.me {
+            return Err(HopError::invalid("you cannot block yourself"));
+        }
+        if self.store().is_blocked(&pk)? {
+            return Ok(());
+        }
+        if self.store().follows(&self.inner.me, &pk)? {
+            self.publish(Content::Unfollow { feed: pk })?;
+        }
+        self.publish(Content::Block { feed: pk })?;
+        {
+            let mut store = self.store();
+            store.prune_feed(&pk)?;
+            store.remove_correspondent(&pk)?;
+        }
+        if let Some(net) = lock(&self.inner.net).as_ref() {
+            net.refresh();
+        }
+        Ok(())
+    }
+
+    pub fn unblock(&self, feed: String) -> Result<(), HopError> {
+        let pk = parse_feed(&feed)?;
+        if !self.store().is_blocked(&pk)? {
+            return Ok(());
+        }
+        self.publish(Content::Unblock { feed: pk })?;
+        Ok(())
+    }
+
+    pub fn set_profile(
+        &self,
+        display_name: Option<String>,
+        bio: Option<String>,
+    ) -> Result<(), HopError> {
+        self.publish(Content::Profile {
+            display_name: clean(display_name),
+            bio: clean(bio),
+            is_pub: self.inner.opts.is_pub,
+        })?;
+        Ok(())
+    }
+
+    /// Posts and reposts by hops 0..1, newest first.
+    pub fn home_timeline(
+        &self,
+        limit: u32,
+        before_ts: Option<i64>,
+    ) -> Result<Vec<PostView>, HopError> {
+        let mut store = self.store();
+        let hops = store.hops()?;
+        let mut authors = hops.at(0);
+        authors.extend(hops.at(1));
+        let items = store.timeline(&authors, true, limit, before_ts)?;
+        let ctx = Ctx::new(&store)?;
+        let mut out = Vec::with_capacity(items.len());
+        for it in items {
+            if let Some(row) = store.post(&it.post)? {
+                if ctx.visible(&row) {
+                    out.push(ctx.post(&row, it.reposted_by.as_ref())?);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Posts by hop-2 feeds only.
+    pub fn network_timeline(
+        &self,
+        limit: u32,
+        before_ts: Option<i64>,
+    ) -> Result<Vec<PostView>, HopError> {
+        let mut store = self.store();
+        let authors = store.hops()?.at(2);
+        let items = store.timeline(&authors, false, limit, before_ts)?;
+        let ctx = Ctx::new(&store)?;
+        let mut out = Vec::with_capacity(items.len());
+        for it in items {
+            if let Some(row) = store.post(&it.post)? {
+                if ctx.visible(&row) {
+                    out.push(ctx.post(&row, None)?);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn thread(&self, id: String) -> Result<ThreadView, HopError> {
+        let target = parse_msg(&id)?;
+        let store = self.store();
+        let ctx = Ctx::new(&store)?;
+        let row = store.post(&target)?.ok_or(HopError::NotFound)?;
+        if !ctx.visible(&row) {
+            return Err(HopError::NotFound);
+        }
+        let mut ancestors = Vec::new();
+        let mut seen = HashSet::new();
+        let mut cursor = row.reply_to;
+        while let Some(pid) = cursor {
+            if ancestors.len() >= 50 || !seen.insert(pid) {
+                break;
+            }
+            match store.post(&pid)? {
+                Some(p) => {
+                    cursor = p.reply_to;
+                    if ctx.visible(&p) {
+                        ancestors.push(ctx.post(&p, None)?);
+                    }
+                }
+                None => break,
+            }
+        }
+        ancestors.reverse();
+        let replies = ctx.posts(&store.replies_to(&target, 500)?)?;
+        Ok(ThreadView {
+            ancestors,
+            post: ctx.post(&row, None)?,
+            replies,
+        })
+    }
+
+    pub fn profile(&self, feed: String) -> Result<ProfileView, HopError> {
+        let pk = parse_feed(&feed)?;
+        let store = self.store();
+        Ctx::new(&store)?.profile(&pk)
+    }
+
+    pub fn posts_by(
+        &self,
+        feed: String,
+        limit: u32,
+        before_ts: Option<i64>,
+    ) -> Result<Vec<PostView>, HopError> {
+        let pk = parse_feed(&feed)?;
+        let store = self.store();
+        Ctx::new(&store)?.posts(&store.posts_by(&pk, false, limit, before_ts)?)
+    }
+
+    pub fn replies_by(
+        &self,
+        feed: String,
+        limit: u32,
+        before_ts: Option<i64>,
+    ) -> Result<Vec<PostView>, HopError> {
+        let pk = parse_feed(&feed)?;
+        let store = self.store();
+        Ctx::new(&store)?.posts(&store.posts_by(&pk, true, limit, before_ts)?)
+    }
+
+    pub fn likes_by(
+        &self,
+        feed: String,
+        limit: u32,
+        before_ts: Option<i64>,
+    ) -> Result<Vec<PostView>, HopError> {
+        let pk = parse_feed(&feed)?;
+        let store = self.store();
+        Ctx::new(&store)?.posts(&store.likes_by(&pk, limit, before_ts)?)
+    }
+
+    pub fn following(&self, feed: String) -> Result<Vec<ProfileView>, HopError> {
+        let pk = parse_feed(&feed)?;
+        let store = self.store();
+        let ctx = Ctx::new(&store)?;
+        store
+            .follows_of(&pk)?
+            .iter()
+            .filter(|p| !ctx.blocked.contains(p))
+            .map(|p| ctx.profile(p))
+            .collect()
+    }
+
+    pub fn followers(&self, feed: String) -> Result<Vec<ProfileView>, HopError> {
+        let pk = parse_feed(&feed)?;
+        let store = self.store();
+        let ctx = Ctx::new(&store)?;
+        store
+            .followers_of(&pk)?
+            .iter()
+            .filter(|p| !ctx.blocked.contains(p))
+            .map(|p| ctx.profile(p))
+            .collect()
+    }
+
+    /// Hop-2 feeds I don't follow, ranked by how many people I follow follow them.
+    pub fn suggestions(&self, limit: u32) -> Result<Vec<ProfileView>, HopError> {
+        let store = self.store();
+        let ctx = Ctx::new(&store)?;
+        let pubs = store.pub_marked_feeds()?;
+        let hop1: HashSet<PublicKey> = ctx.hops.at(1).into_iter().collect();
+        let mut ranked: Vec<(usize, PublicKey)> = Vec::new();
+        for c in ctx.hops.at(2) {
+            if ctx.my_follows.contains(&c) || pubs.contains(&c) {
+                continue;
+            }
+            let mutuals = store
+                .followers_of(&c)?
+                .into_iter()
+                .filter(|f| hop1.contains(f))
+                .count();
+            ranked.push((mutuals, c));
+        }
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        ranked
+            .into_iter()
+            .take(limit as usize)
+            .map(|(_, pk)| ctx.profile(&pk))
+            .collect()
+    }
+
+    pub fn search(&self, query: String) -> Result<SearchResults, HopError> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(SearchResults {
+                people: vec![],
+                posts: vec![],
+            });
+        }
+        let store = self.store();
+        let ctx = Ctx::new(&store)?;
+        let mut people_keys = store.search_people(q, 50)?;
+        // An exact feed id finds that profile even if we hold nothing of it.
+        if let Ok(pk) = PublicKey::parse(q) {
+            if !people_keys.contains(&pk) {
+                people_keys.insert(0, pk);
+            }
+        }
+        let people = people_keys
+            .iter()
+            .filter(|p| !ctx.blocked.contains(p))
+            .map(|p| ctx.profile(p))
+            .collect::<Result<Vec<_>, _>>()?;
+        let posts = ctx.posts(&store.search_posts(q, 50)?)?;
+        Ok(SearchResults { people, posts })
+    }
+
+    pub fn notifications(&self, limit: u32) -> Result<Vec<NotificationView>, HopError> {
+        let store = self.store();
+        let ctx = Ctx::new(&store)?;
+        let mut out = Vec::new();
+        for n in store.notifications(limit)? {
+            if ctx.blocked.contains(&n.actor) {
+                continue;
+            }
+            let post = match n.post {
+                Some(p) => match store.post(&p)? {
+                    Some(row) => Some(ctx.post(&row, None)?),
+                    None => None,
+                },
+                None => None,
+            };
+            out.push(NotificationView {
+                id: n.id.to_string(),
+                kind: n.kind.into(),
+                actor: ctx.profile(&n.actor)?,
+                post,
+                ts: n.ts,
+                read: n.read,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn mark_notifications_read(&self) -> Result<(), HopError> {
+        self.store().mark_notifications_read()?;
+        self.emit(vec![HopEvent::NotificationsChanged]);
+        Ok(())
+    }
+
+    pub fn conversations(&self) -> Result<Vec<ConversationView>, HopError> {
+        let store = self.store();
+        let ctx = Ctx::new(&store)?;
+        store
+            .conversations()?
+            .into_iter()
+            .filter(|c| !ctx.blocked.contains(&c.peer))
+            .map(|c| {
+                Ok(ConversationView {
+                    peer: ctx.profile(&c.peer)?,
+                    last_text: c.last_text,
+                    last_ts: c.last_ts,
+                    unread: c.unread,
+                })
+            })
+            .collect()
+    }
+
+    /// The last `limit` messages with `with_feed` (oldest first); marks them read.
+    pub fn messages(
+        &self,
+        with_feed: String,
+        limit: u32,
+    ) -> Result<Vec<ChatMessageView>, HopError> {
+        let pk = parse_feed(&with_feed)?;
+        let mut store = self.store();
+        let rows = store.dm_messages(&pk, limit)?;
+        if rows.iter().any(|r| !r.read) {
+            store.mark_dms_read(&pk)?;
+        }
+        Ok(rows
+            .into_iter()
+            .map(|r| ChatMessageView {
+                id: r.id.to_msg_id(),
+                from_me: r.from_me,
+                text: r.text,
+                ts: r.ts,
+            })
+            .collect())
+    }
+
+    /// Sends an end-to-end encrypted message to someone within 2 hops
+    /// (or who has messaged me).
+    pub fn send_message(&self, to_feed: String, text: String) -> Result<ChatMessageView, HopError> {
+        let to = parse_feed(&to_feed)?;
+        if to == self.inner.me {
+            return Err(HopError::invalid("you cannot message yourself"));
+        }
+        {
+            let store = self.store();
+            if store.is_blocked(&to)? {
+                return Err(HopError::invalid("you blocked this person"));
+            }
+            let in_hops = store.hops()?.get(&to).is_some();
+            let correspondent = store.correspondents()?.contains(&to);
+            if !in_hops && !correspondent {
+                return Err(HopError::invalid(
+                    "you can message people within 2 hops of you",
+                ));
+            }
+        }
+        let envelope = dm::seal(&self.inner.identity, &to, text.trim())?;
+        let msg = self.publish(Content::Dm { envelope })?;
+        if let Some(net) = lock(&self.inner.net).as_ref() {
+            net.dm_sent(to, msg.raw.clone());
+        }
+        self.emit(vec![HopEvent::MessagesChanged {
+            with_feed: to.to_feed_id(),
+        }]);
+        Ok(ChatMessageView {
+            id: msg.id.to_msg_id(),
+            from_me: true,
+            text: text.trim().to_string(),
+            ts: msg.ts,
+        })
+    }
+
+    /// Creates a new invite code (recorded in my feed).
+    pub fn create_invite(&self) -> Result<String, HopError> {
+        if self.inner.opts.is_pub {
+            return self.pub_invite();
+        }
+        let mut nonce = [0u8; 16];
+        random_bytes(&mut nonce);
+        self.publish(Content::Invite { nonce })?;
+        Ok(self.invite_code(nonce))
+    }
+
+    /// Accepts an invite: follows the inviter (or adds it as a pub), dials
+    /// it and waits briefly for confirmation. Returns the inviter.
+    pub fn accept_invite(&self, code: String) -> Result<ProfileView, HopError> {
+        let inv = Invite::decode(&code)?;
+        let inviter = inv.inviter;
+        if inviter == self.inner.me {
+            return Err(HopError::invalid("this is your own invite"));
+        }
+        if self.store().is_blocked(&inviter)? {
+            return Err(HopError::invalid("you blocked this person"));
+        }
+        if inv.is_pub() {
+            self.store().add_pub(&inviter, None)?;
+        } else if !self.store().follows(&self.inner.me, &inviter)? {
+            self.publish(Content::Follow { feed: inviter })?;
+        }
+        self.store().add_pending_accept(&inviter, &inv.nonce)?;
+        let rx = lock(&self.inner.net).as_ref().map(|net| {
+            let rx = net.subscribe();
+            net.add_peer_addr(inviter, &inv.addr);
+            net.refresh();
+            net.accept_invite(inviter, inv.nonce);
+            rx
+        });
+        if let Some(mut rx) = rx {
+            let _ = self.block_on(async move {
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    loop {
+                        match rx.recv().await {
+                            Ok(NetEvent::InviteConfirmed { inviter: i }) if i == inviter => return,
+                            Ok(_) | Err(RecvError::Lagged(_)) => continue,
+                            Err(RecvError::Closed) => return,
+                        }
+                    }
+                })
+                .await
+            });
+        } else {
+            let addr = inv.addr.clone();
+            let bytes = Invite {
+                inviter: PublicKey([0; 32]),
+                addr,
+                nonce: [0; 16],
+                flags: 0,
+            }
+            .encode();
+            self.store().set_addr(&inviter, bytes.as_bytes())?;
+        }
+        self.emit(vec![HopEvent::TimelineChanged]);
+        let store = self.store();
+        Ctx::new(&store)?.profile(&inviter)
+    }
+
+    pub fn status(&self) -> Result<NodeStatus, HopError> {
+        let net_status = lock(&self.inner.net).as_ref().map(|n| n.status());
+        let store = self.store();
+        let feeds = store.held_feeds()?.len() as u32;
+        let messages = store.message_count()?;
+        let ns = net_status.unwrap_or_default();
+        Ok(NodeStatus {
+            online: ns.online,
+            peers: ns.peers,
+            feeds,
+            messages,
+            node_id: self.feed_id(),
+            relay_url: ns.relay_url,
+        })
+    }
+}

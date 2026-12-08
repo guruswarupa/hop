@@ -7,6 +7,7 @@ members = [
     "crates/hop-core",
     "crates/hop-cli",
     "crates/hop-pub",
+    "crates/uniffi-bindgen",
 ]
 
 [workspace.package]

@@ -246,6 +246,12 @@ impl Net {
         self.shared.dial_soon(peer);
     }
 
+    /// Send an invite acceptance now if connected, otherwise dial (the
+    /// acceptance is sent on connect from the pending list).
+    pub fn accept_invite(&self, inviter: PublicKey, nonce: [u8; 16]) {
+        self.shared.accept_invite(inviter, nonce);
+    }
+
     /// Deliver a DM hint directly if connected to `to`.
     pub fn dm_sent(&self, to: PublicKey, raw: Vec<u8>) {
         self.shared.dm_sent(to, raw);

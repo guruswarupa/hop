@@ -513,6 +513,16 @@ impl Shared {
         }
     }
 
+    pub fn accept_invite(&self, inviter: PublicKey, nonce: [u8; 16]) {
+        let peer = lock(&self.conns).get(&inviter).cloned();
+        match peer {
+            Some(p) => {
+                let _ = p.control.try_send(Frame::AcceptInvite { nonce });
+            }
+            None => self.dial_soon(inviter),
+        }
+    }
+
     /// After sending a DM: if connected to the recipient and they do not
     /// replicate us, hand them a hint so they start doing so.
     pub fn dm_sent(&self, to: PublicKey, raw: Vec<u8>) {
