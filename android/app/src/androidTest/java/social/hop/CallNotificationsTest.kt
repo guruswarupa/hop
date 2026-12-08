@@ -4,7 +4,6 @@ import android.app.Notification
 import android.app.NotificationManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -12,7 +11,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import social.hop.call.CallNotifications
 import social.hop.call.CallUi
-import social.hop.data.fake.FakeBackend
 import social.hop.data.model.CallState
 
 /**
@@ -28,7 +26,7 @@ class CallNotificationsTest {
         val ins = InstrumentationRegistry.getInstrumentation()
         val context = ins.targetContext
         runCatching { ins.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS) }
-        val peer = runBlocking { FakeBackend().me() }
+        val peer = testPeer()
         val notes = CallNotifications(context)
         notes.incoming(CallUi(callId = "test", peer = peer, outgoing = false, state = CallState.Incoming, video = false, cameraOn = false))
         try {

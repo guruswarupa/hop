@@ -2,13 +2,11 @@ package social.hop
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import social.hop.call.CallService
 import social.hop.call.CallUi
-import social.hop.data.fake.FakeBackend
 import social.hop.data.model.CallState
 
 /**
@@ -24,7 +22,7 @@ class CallServiceTest {
         val ins = InstrumentationRegistry.getInstrumentation()
         val context = ins.targetContext
         runCatching { ins.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS) }
-        val peer = runBlocking { FakeBackend().me() }
+        val peer = testPeer()
         val call = CallUi(callId = "busy", peer = peer, outgoing = true, state = CallState.Outgoing, video = false, cameraOn = false)
         ins.runOnMainSync {
             repeat(3) {
