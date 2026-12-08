@@ -163,8 +163,11 @@ def wake(dev):
 
 
 def net_speed(dev, preset):
-    """Emulator link speed (gsm, gprs, edge, umts, hsdpa, lte, full)."""
+    """Emulator link speed (gsm, gprs, edge, umts, hsdpa, lte, full). The emulator only
+    throttles its cellular link, so a slow preset also turns Wi-Fi off (and back on for full)."""
     dev.adb("emu", "network", "speed", preset, check=False)
+    dev.shell("svc wifi enable" if preset == "full" else "svc wifi disable", check=False)
+    time.sleep(3)
 
 
 def png_region_hash(path, box):
@@ -347,7 +350,7 @@ class V02:
     def images_live(self):
         self.img_post = f"Two pictures from A {self.marker}"
         go_home(self.b)
-        # B on a GPRS-speed link, so the blurred preview is on screen long enough to see.
+        # B on a GPRS-speed cellular link (metered), so the blurred preview is on screen long enough to see.
         net_speed(self.b, "gprs")
         try:
             compose_post(self.a, self.img_post, images=2)
@@ -948,14 +951,20 @@ class V02:
         """0.1 scenario steps on the 0.2 build (same A and B, already onboarded and following)."""
         r = tp.Scenario(self.a, self.b, self.apk)
         r.name_a, r.name_b, r.marker = self.name_a, self.name_b, self.marker + "r"
-        r.a_posts()
-        r.b_likes_replies()
-        r.a_sees_activity()
-        r.dms()
-        r.rename()
-        self.name_b = r.new_name
-        r.restart()
-        r.airplane()
+        failed = []
+
+        def go(fn):  # each step records its own PASS/FAIL; keep going so one miss doesn't hide the rest
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001
+                failed.append(f"{fn.__name__}: {e}")
+
+        for fn in (r.a_posts, r.b_likes_replies, r.a_sees_activity, r.dms, r.rename):
+            go(fn)
+        if getattr(r, "new_name", None):
+            self.name_b = r.new_name
+        for fn in (r.restart, r.airplane):
+            go(fn)
         # CLI peers, pub and block, with their own data and the pub on our port.
         if self.pub is not None:
             self.pub.stop()
@@ -971,11 +980,12 @@ class V02:
         tp.PubNode = lambda d, port=PUB_PORT, **kw: orig(d, port=PUB_PORT, **kw)
         try:
             p = tp.PeerScenario(r, peers)
-            p.two_hops()
-            p.via_pub()
-            p.block()
+            for fn in (p.two_hops, p.via_pub, p.block):
+                go(fn)
         finally:
             tp.PubNode = orig
+        if failed:
+            raise RuntimeError("; ".join(failed))
 
     # ---------------------------------------------------------- 9 update
     def serve_update(self, upd_dir, apk_file, tag="v0.2.1-test"):

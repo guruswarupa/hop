@@ -70,6 +70,22 @@ def wait_text(dev, contains, timeout=60, refresh=None, every=8):
     raise TimeoutError(f"{dev.name}: '{contains}' did not appear within {timeout}s")
 
 
+def wait_any_text(dev, options, timeout=60, refresh=None, every=8):
+    """Like wait_text, but any of `options` will do. Returns the one that appeared."""
+    end = time.time() + timeout
+    last = time.time()
+    while time.time() < end:
+        for o in options:
+            if dev.find(contains=o) is not None:
+                return o
+        if refresh and time.time() - last > every:
+            refresh()
+            last = time.time()
+        time.sleep(1)
+    dev.screenshot(f"timeout-{dev.name}-{int(time.time())}")
+    raise TimeoutError(f"{dev.name}: none of {options} appeared within {timeout}s")
+
+
 def post_id_with_text(dev, text):
     root = dev.dump()
     for n in root.iter("node"):
@@ -260,9 +276,12 @@ class Scenario:
         self.b.tap(tag="save-profile")
         t0 = time.time()
         tab(self.a, "home")
-        wait_text(self.a, self.new_name, timeout=90, refresh=lambda: (tab(self.a, "notifications"), tab(self.a, "home")))
+        # 0.2 folds replies after a few seconds; the folded summary carries only the first name
+        # ("Bee replied"), which can only appear once the rename has arrived.
+        seen = wait_any_text(self.a, [self.new_name, f"{self.new_name.split()[0]} replied"], timeout=90,
+                             refresh=lambda: (tab(self.a, "notifications"), tab(self.a, "home")))
         shot(self.a, "11-a-sees-new-name")
-        return f"{time.time() - t0:.1f}s"
+        return f"{time.time() - t0:.1f}s ('{seen}')"
 
     @step("force-stop A, B posts meanwhile, A restarts: data persists and sync resumes")
     def restart(self):
