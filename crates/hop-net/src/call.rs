@@ -197,7 +197,10 @@ pub(crate) struct Call {
     window: Mutex<Window>,
     measured: Mutex<Measured>,
     counters: Counters,
+    /// Video, keyframe requests and bitrate hints. Audio has its own thread: a slow video
+    /// callback (a big keyframe, a busy phone) must never delay the next audio frame.
     out: Mutex<Option<std::sync::mpsc::Sender<Out>>>,
+    out_audio: Mutex<Option<std::sync::mpsc::Sender<Out>>>,
     accept: Mutex<Option<oneshot::Sender<Option<bool>>>>,
     last_signal: Mutex<Instant>,
     cancel: CancellationToken,
@@ -263,41 +266,52 @@ impl Call {
             measured: Mutex::new(Measured::default()),
             counters: Counters::default(),
             out: Mutex::new(None),
+            out_audio: Mutex::new(None),
             accept: Mutex::new(None),
             last_signal: Mutex::new(Instant::now()),
             cancel: calls.cancel.child_token(),
         });
-        // Delivery thread: calls into the sink never block network tasks.
+        // Delivery threads: calls into the sink never block network tasks, and audio is kept
+        // apart from video so neither can hold up the other.
         let (tx, rx) = std::sync::mpsc::channel::<Out>();
         *lock(&call.out) = Some(tx);
-        let id = call.id_str.clone();
-        let shared = calls.clone();
-        let fallback = sink;
-        let _ = std::thread::Builder::new()
-            .name("hop-call-media".into())
-            .spawn(move || {
-                while let Ok(o) = rx.recv() {
-                    let sink = shared
-                        .calls
-                        .sink
-                        .read()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .clone()
-                        .or_else(|| fallback.clone());
-                    let Some(sink) = sink else { continue };
-                    match o {
-                        Out::Audio(pcm) => sink.on_audio(&id, pcm),
-                        Out::Video(f, k, ts) => sink.on_video(&id, f, k, ts),
-                        Out::Bitrate(k) => sink.on_bitrate_hint(&id, k),
-                        Out::Keyframe => sink.on_keyframe_request(&id),
+        let (atx, arx) = std::sync::mpsc::channel::<Out>();
+        *lock(&call.out_audio) = Some(atx);
+        for (name, rx) in [("hop-call-media", rx), ("hop-call-audio", arx)] {
+            let id = call.id_str.clone();
+            let shared = calls.clone();
+            let fallback = sink.clone();
+            let _ = std::thread::Builder::new()
+                .name(name.into())
+                .spawn(move || {
+                    while let Ok(o) = rx.recv() {
+                        let sink = shared
+                            .calls
+                            .sink
+                            .read()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone()
+                            .or_else(|| fallback.clone());
+                        let Some(sink) = sink else { continue };
+                        match o {
+                            Out::Audio(pcm) => sink.on_audio(&id, pcm),
+                            Out::Video(f, k, ts) => sink.on_video(&id, f, k, ts),
+                            Out::Bitrate(k) => sink.on_bitrate_hint(&id, k),
+                            Out::Keyframe => sink.on_keyframe_request(&id),
+                        }
                     }
-                }
-            });
+                });
+        }
         call
     }
 
     fn deliver(&self, o: Out) {
-        if let Some(tx) = lock(&self.out).as_ref() {
+        let channel = if matches!(o, Out::Audio(_)) {
+            &self.out_audio
+        } else {
+            &self.out
+        };
+        if let Some(tx) = lock(channel).as_ref() {
             let _ = tx.send(o);
         }
     }
@@ -438,7 +452,9 @@ impl Shared {
         self.rt.spawn(async move {
             tokio::time::sleep(Duration::from_millis(300)).await;
             call2.cancel.cancel();
+            // Dropping the senders ends both delivery threads once they have drained.
             *lock(&call2.out) = None;
+            *lock(&call2.out_audio) = None;
             if let Some(c) = lock(&call2.conn).take() {
                 c.close(0u32.into(), b"call ended");
             }
@@ -994,6 +1010,11 @@ impl Shared {
             }
         };
         let mut tick = tokio::time::interval(Duration::from_millis(20));
+        // Burst keeps the long-run rate at exactly 50 frames a second: a late tick is followed by
+        // catch-up ticks. (Delay would shift the schedule for good on every stall, so the phone
+        // would receive a little less than real time and its speaker queue would run dry.) A
+        // catch-up pop finds its packet because the jitter buffer is sized for the worst recent
+        // delay, not the average.
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Burst);
         loop {
             tokio::select! {
@@ -1194,6 +1215,7 @@ impl Shared {
     /// (`adb logcat -s hop | grep "call stats"`).
     fn log_stats(&self, call: &Arc<Call>, what: &'static str) {
         if let Ok(s) = self.call_stats(&call.id) {
+            let js = lock(&call.jitter).stats();
             tracing::info!(
                 call = %call.id_str,
                 rtt_ms = s.rtt_ms,
@@ -1207,6 +1229,10 @@ impl Shared {
                 audio_played = s.audio_played,
                 audio_fec = s.audio_fec,
                 audio_concealed = s.audio_concealed,
+                audio_late = js.late,
+                audio_trimmed = js.dropped_for_latency,
+                jitter_depth_ms = format_args!("{:.0}", js.depth_ms),
+                jitter_target_ms = format_args!("{:.0}", js.target_ms),
                 video_sent = s.video_sent,
                 video_delivered = s.video_delivered,
                 video_dropped_send = s.video_dropped_send,

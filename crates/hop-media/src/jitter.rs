@@ -5,19 +5,28 @@
 //! from the next packet's FEC, conceal it, or (before playout starts / while
 //! rebuffering) play silence.
 //!
-//! The target depth follows the RFC 3550 interarrival-jitter estimate:
-//! `target = clamp(3·jitter + 10 ms, 40 ms, 300 ms)`. When the buffer holds
-//! more than target + 60 ms (e.g. after a burst), the oldest packets are
-//! dropped so latency comes back down.
+//! The target depth is the larger of two estimates, clamped to 40..300 ms:
+//! the RFC 3550 interarrival-jitter estimate (`3·jitter + 10 ms`), and the
+//! 97th-percentile arrival delay over the last five seconds plus one frame.
+//! The mean alone under-sizes the buffer when most packets are punctual and a
+//! few are very late (a busy phone's capture thread), and each late packet is
+//! an audible tick. When the buffer holds more than target + 80 ms (e.g. after
+//! a burst), the oldest packets are dropped so latency comes back down.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 
 pub const FRAME_MS: f64 = 20.0;
 const MIN_TARGET: usize = 2;
 const MAX_TARGET: usize = 15;
 /// Extra frames tolerated above target before dropping to catch up.
-const SLACK: usize = 3;
+const SLACK: usize = 4;
+/// Arrival delays remembered for the percentile estimate (5 s of packets).
+const DELAY_WINDOW: usize = 250;
+/// Fewer samples than this and the percentile is not trusted yet.
+const DELAY_MIN_SAMPLES: usize = 25;
+/// Ticks between stretches (12 = 240 ms) while the buffer is deepening toward its target.
+const GROW_EVERY: u32 = 12;
 /// Consecutive misses before we stop concealing and rebuffer.
 const MAX_CONCEAL: u32 = 5;
 /// Never hold more than this many packets (bounded memory under abuse).
@@ -56,9 +65,17 @@ pub struct JitterBuffer {
     next: Option<u32>,
     playing: bool,
     misses: u32,
+    /// Ticks since the buffer last stretched to deepen.
+    since_grow: u32,
     jitter_ms: f64,
     last_transit: Option<f64>,
     last_pushed: Option<u32>,
+    /// Recent one-way transit times (arrival minus send clock), for the percentile.
+    transits: VecDeque<f64>,
+    /// 97th-percentile delay above the quickest recent packet, in ms.
+    delay_p97_ms: f64,
+    /// Scratch space for the percentile, kept so a packet arriving costs no allocation.
+    scratch: Vec<f64>,
     epoch: Instant,
     stats: JitterStats,
 }
@@ -81,16 +98,49 @@ impl JitterBuffer {
             next: None,
             playing: false,
             misses: 0,
+            since_grow: GROW_EVERY,
             jitter_ms: 0.0,
             last_transit: None,
             last_pushed: None,
+            transits: VecDeque::with_capacity(DELAY_WINDOW),
+            delay_p97_ms: 0.0,
+            scratch: Vec::with_capacity(DELAY_WINDOW),
             epoch: Instant::now(),
             stats: JitterStats::default(),
         }
     }
 
     pub fn target_frames(&self) -> usize {
-        (((3.0 * self.jitter_ms + 10.0) / FRAME_MS).ceil() as usize).clamp(MIN_TARGET, MAX_TARGET)
+        let by_mean = (3.0 * self.jitter_ms + 10.0) / FRAME_MS;
+        let by_tail = (self.delay_p97_ms + FRAME_MS) / FRAME_MS;
+        (by_mean.max(by_tail).ceil() as usize).clamp(MIN_TARGET, MAX_TARGET)
+    }
+
+    /// Records a packet's transit time and refreshes the tail-delay estimate.
+    fn note_transit(&mut self, transit: f64, near: bool) {
+        if !near {
+            // A jump in sequence numbers (sender restart, long pause) resets the baseline.
+            self.transits.clear();
+        }
+        if self.transits.len() == DELAY_WINDOW {
+            self.transits.pop_front();
+        }
+        self.transits.push_back(transit);
+        if self.transits.len() < DELAY_MIN_SAMPLES {
+            self.delay_p97_ms = 0.0;
+            return;
+        }
+        // Partial selection over a reused buffer: O(n) and allocation-free (`at` < len, which
+        // is at least DELAY_MIN_SAMPLES here).
+        self.scratch.clear();
+        self.scratch.extend(self.transits.iter().copied());
+        let at = ((self.scratch.len() - 1) as f64 * 0.97) as usize;
+        let (below, p97, _) = self
+            .scratch
+            .select_nth_unstable_by(at, |a, b| a.total_cmp(b));
+        let p97 = *p97;
+        let min = below.iter().copied().fold(p97, f64::min);
+        self.delay_p97_ms = (p97 - min).max(0.0);
     }
 
     /// Reference point for wrap-aware ordering.
@@ -128,6 +178,7 @@ impl JitterBuffer {
                 self.jitter_ms += (d - self.jitter_ms) / 16.0;
             }
         }
+        self.note_transit(transit, near || self.last_pushed.is_none());
         self.last_transit = Some(transit);
         self.last_pushed = Some(seq);
         if let Some(n) = self.next
@@ -192,6 +243,20 @@ impl JitterBuffer {
             n = start;
             self.next = Some(n);
         }
+        self.since_grow = self.since_grow.saturating_add(1);
+        // Well below target while the next packet is here: the target has risen (the line got
+        // jittery) but playout only ever shrinks the buffer. Conceal one frame without
+        // consuming a packet to deepen it, a little at a time, instead of waiting to be caught
+        // out by every late packet.
+        if self.depth() + 2 <= target
+            && self.since_grow >= GROW_EVERY
+            && self.packets.contains_key(&n)
+        {
+            self.since_grow = 0;
+            self.next = Some(n);
+            self.stats.concealed += 1;
+            return Playout::Conceal;
+        }
         self.next = Some(n.wrapping_add(1));
         if let Some(p) = self.packets.remove(&n) {
             self.misses = 0;
@@ -210,6 +275,13 @@ impl JitterBuffer {
             return Playout::Silence;
         }
         self.stats.concealed += 1;
+        if self.misses == 1 && self.packets.is_empty() {
+            // The buffer ran dry: nothing newer is held either, so this is a late packet,
+            // not a lost one. Conceal this tick but wait for it instead of moving on, so
+            // it still plays in order when it arrives rather than being discarded as late.
+            // It also leaves one frame more cushion, which is what the jitter calls for.
+            self.next = Some(n);
+        }
         Playout::Conceal
     }
 
@@ -277,6 +349,81 @@ mod tests {
         jb.push(7, pkt(7), t0);
         jb.push(7, pkt(7), t0);
         assert_eq!(jb.stats().duplicates, 1);
+    }
+
+    /// Plays `n` packets that arrive on time except every 12th, which is `late_ms` late,
+    /// with the playout clock ticking every 20 ms. Returns the final stats.
+    fn simulate_late_packets(n: u32, late_ms: u64) -> JitterStats {
+        let t0 = Instant::now();
+        let mut jb = JitterBuffer::new();
+        let mut arrivals: Vec<(u64, u32)> = (0..n)
+            .map(|s| (20 * s as u64 + if s % 12 == 7 { late_ms } else { 0 }, s))
+            .collect();
+        arrivals.sort();
+        let mut next = 0;
+        for tick in 0..n as u64 {
+            let now = tick * 20;
+            while next < arrivals.len() && arrivals[next].0 <= now {
+                jb.push(
+                    arrivals[next].1,
+                    pkt(arrivals[next].1),
+                    t0 + Duration::from_millis(arrivals[next].0),
+                );
+                next += 1;
+            }
+            jb.pop();
+        }
+        jb.stats()
+    }
+
+    #[test]
+    fn occasional_very_late_packets_no_longer_cause_glitches() {
+        // 1 packet in 12 arrives 70 ms late; the mean jitter is small, the tail is not.
+        let st = simulate_late_packets(1500, 70);
+        let glitches = st.late + st.concealed + st.dropped_for_latency;
+        assert!(glitches <= 20, "{st:?}");
+        assert!(st.target_ms >= 80.0, "{st:?}");
+    }
+
+    #[test]
+    fn clean_stream_keeps_the_minimum_depth() {
+        let st = simulate_late_packets(500, 0);
+        assert!(st.target_ms <= 40.0, "{st:?}");
+        assert_eq!(st.late + st.concealed, 0, "{st:?}");
+    }
+
+    #[test]
+    fn a_late_packet_after_a_dry_buffer_still_plays_in_order() {
+        let t0 = Instant::now();
+        let mut jb = JitterBuffer::new();
+        for s in 0..3u32 {
+            jb.push(s, pkt(s), t0);
+        }
+        for s in 0..3u32 {
+            assert_eq!(jb.pop(), Playout::Packet(pkt(s)));
+        }
+        // Dry: conceal once, but keep waiting for packet 3.
+        assert_eq!(jb.pop(), Playout::Conceal);
+        jb.push(3, pkt(3), t0);
+        assert_eq!(jb.pop(), Playout::Packet(pkt(3)));
+        assert_eq!(jb.stats().late, 0);
+        assert_eq!(jb.stats().concealed, 1);
+    }
+
+    #[test]
+    fn a_packet_that_never_comes_is_skipped_after_one_wait() {
+        let t0 = Instant::now();
+        let mut jb = JitterBuffer::new();
+        for s in 0..3u32 {
+            jb.push(s, pkt(s), t0);
+        }
+        for _ in 0..3 {
+            jb.pop();
+        }
+        assert_eq!(jb.pop(), Playout::Conceal); // waits for 3
+        assert_eq!(jb.pop(), Playout::Conceal); // gives up, moves to 4
+        jb.push(4, pkt(4), t0);
+        assert_eq!(jb.pop(), Playout::Packet(pkt(4)));
     }
 
     #[test]

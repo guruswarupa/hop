@@ -8,13 +8,13 @@ import android.view.Surface
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 
-/** Call video: portrait 480×640 at 24 fps, a keyframe every two seconds. */
+/** Call video: tall 9:16 portrait (432×768, both multiples of 16) at 15 fps (lighter on a busy phone, which keeps the audio steady), a keyframe every two seconds. A phone screen is about this shape, so it fills the other person's screen without bars. */
 object VideoSpec {
-    const val WIDTH = 480
-    const val HEIGHT = 640
-    const val FPS = 24
+    const val WIDTH = 432
+    const val HEIGHT = 768
+    const val FPS = 15
     const val KEYFRAME_SECONDS = 2
-    const val START_KBPS = 600
+    const val START_KBPS = 800
     const val MIN_KBPS = 150
     const val MAX_KBPS = 1500
     const val MIME = MediaFormat.MIMETYPE_VIDEO_AVC

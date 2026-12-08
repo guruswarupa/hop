@@ -414,19 +414,29 @@ private fun ActiveControls(calls: CallManager, call: CallUi, onCamera: () -> Uni
         RoundButton(if (call.muted) HopIcons.MicOff else HopIcons.Mic, if (call.muted) "Unmute" else "Mute", calls::toggleMute, "call-mute", on = call.muted, dark = dark)
         if (call.cameraOn && dark) {
             RoundButton(HopIcons.Flip, "Flip", calls::flipCamera, "call-flip", dark = dark)
-        } else {
-            val routeIcon = when (call.route) {
-                AudioRoute.Speaker -> HopIcons.Speaker
-                AudioRoute.Bluetooth -> HopIcons.Bluetooth
-                else -> HopIcons.Earpiece
-            }
-            RoundButton(routeIcon, call.route.label, {
-                if (AudioRoute.Bluetooth in call.routes) {
+        }
+        val routeIcon = when (call.route) {
+            AudioRoute.Bluetooth -> HopIcons.Bluetooth
+            AudioRoute.Wired -> HopIcons.Headphones
+            AudioRoute.Earpiece -> HopIcons.Earpiece
+            else -> HopIcons.Speaker
+        }
+        // Phone and speaker only: one plainly named switch. With headphones or Bluetooth it cycles
+        // through the routes and is named after the one in use.
+        val cycles = AudioRoute.Bluetooth in call.routes || AudioRoute.Wired in call.routes
+        RoundButton(
+            if (cycles) routeIcon else HopIcons.Speaker,
+            if (cycles) call.route.label else "Speaker",
+            {
+                if (cycles) {
                     val i = call.routes.indexOf(call.route)
                     calls.setRoute(call.routes[(i + 1) % call.routes.size])
                 } else calls.toggleSpeaker()
-            }, "call-speaker", on = call.route == AudioRoute.Speaker, dark = dark)
-        }
+            },
+            "call-speaker",
+            on = call.route == AudioRoute.Speaker,
+            dark = dark,
+        )
         RoundButton(if (call.cameraOn) HopIcons.Video else HopIcons.VideoOff, if (call.cameraOn) "Camera on" else "Camera", onCamera, "call-camera", on = call.cameraOn, dark = dark)
         RoundButton(HopIcons.PhoneDown, "End", calls::end, "call-end", dark = dark, fill = c.danger)
     }
@@ -490,14 +500,19 @@ private val VideoInk = Color(0xFF101112)
 private fun VideoCall(calls: CallManager, call: CallUi, accept: (Boolean) -> Unit, onCamera: () -> Unit, note: CallNote?) {
     val now = rememberNow(call.state == CallState.Active)
     var controls by remember { mutableStateOf(true) }
+    // Tap the small picture to swap: yours full screen and theirs small, and back again.
+    var swapped by remember { mutableStateOf(false) }
     val remoteVisible = call.state == CallState.Active && call.remoteCameraOn
+    val bothVisible = remoteVisible && call.cameraOn
+    val localFull = swapped && bothVisible
+    LaunchedEffect(bothVisible) { if (!bothVisible) swapped = false }
     Box(
         Modifier
             .fillMaxSize()
             .background(VideoInk)
             .pointerInput(Unit) { detectTapGestures { controls = !controls } },
     ) {
-        if (remoteVisible) {
+        if (remoteVisible && !localFull) {
             RemoteVideo(calls, call.remoteSize, Modifier.fillMaxSize().testTag("remote-video"))
         } else if (call.cameraOn) {
             // Before the other side's picture arrives, your own camera fills the screen.
@@ -531,8 +546,10 @@ private fun VideoCall(calls: CallManager, call: CallUi, accept: (Boolean) -> Uni
                 }
             }
         }
-        if (remoteVisible && call.cameraOn) {
-            LocalPip(calls, call)
+        if (bothVisible) {
+            VideoPip(onSwap = { swapped = !swapped }, tag = if (localFull) "remote-pip" else "local-pip") {
+                if (localFull) RemoteVideo(calls, call.remoteSize, Modifier.fillMaxSize()) else LocalPreview(calls, Modifier.fillMaxSize())
+            }
         }
         AnimatedVisibility(controls || call.state != CallState.Active, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
             Column(
@@ -555,7 +572,8 @@ private fun VideoCall(calls: CallManager, call: CallUi, accept: (Boolean) -> Uni
 @Composable
 private fun RemoteVideo(calls: CallManager, size: Pair<Int, Int>?, modifier: Modifier) {
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
-        // Fill the screen, cropping the picture's edges rather than letterboxing.
+        // The video is 9:16, close to a phone screen's shape, so filling the screen trims only a
+        // sliver from the sides (the same framing as your own full-screen preview).
         val (vw, vh) = size ?: (social.hop.call.VideoSpec.WIDTH to social.hop.call.VideoSpec.HEIGHT)
         val scale = maxOf(constraints.maxWidth / vw.toFloat(), constraints.maxHeight / vh.toFloat())
         val density = LocalDensity.current
@@ -571,7 +589,7 @@ private fun RemoteVideo(calls: CallManager, size: Pair<Int, Int>?, modifier: Mod
                         }
                         override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {}
                         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                            calls.setRemoteSurface(null)
+                            surface?.let { calls.clearRemoteSurface(it) }
                             surface?.release()
                             surface = null
                             return true
@@ -587,26 +605,29 @@ private fun RemoteVideo(calls: CallManager, size: Pair<Int, Int>?, modifier: Mod
 
 @Composable
 private fun LocalPreview(calls: CallManager, modifier: Modifier) {
+    val view = remember { arrayOfNulls<PreviewView>(1) }
     AndroidView(
         factory = { ctx ->
             PreviewView(ctx).apply {
                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                 scaleType = PreviewView.ScaleType.FILL_CENTER
                 calls.setLocalPreview(surfaceProvider)
+                view[0] = this
             }
         },
         modifier = modifier,
     )
-    DisposableEffect(Unit) { onDispose { calls.setLocalPreview(null) } }
+    DisposableEffect(Unit) { onDispose { view[0]?.let { calls.clearLocalPreview(it.surfaceProvider) } } }
 }
 
-/** Your own picture in a corner. Drag it anywhere; it settles into the nearest corner. */
+/** The small picture in a corner (yours, or theirs once swapped). Drag it anywhere and it settles into the nearest corner; tap it to swap the two pictures. */
 @Composable
-private fun LocalPip(calls: CallManager, call: CallUi) {
+private fun VideoPip(onSwap: () -> Unit, tag: String, content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(Space.l)) {
         val density = LocalDensity.current
-        val pipW = 104.dp
-        val pipH = 148.dp
+        // 9:16, the same shape as the video that is sent, so the corner shows exactly what they see.
+        val pipW = 96.dp
+        val pipH = 170.dp
         val maxX = with(density) { (maxWidth - pipW).toPx() }
         val maxY = with(density) { (maxHeight - pipH - 120.dp).toPx() }
         val minY = with(density) { 72.dp.toPx() }
@@ -619,6 +640,7 @@ private fun LocalPip(calls: CallManager, call: CallUi) {
                 .size(pipW, pipH)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color.Black)
+                .pointerInput(onSwap) { detectTapGestures { onSwap() } }
                 .pointerInput(maxX, maxY) {
                     detectDragGestures(
                         onDragEnd = {
@@ -635,9 +657,9 @@ private fun LocalPip(calls: CallManager, call: CallUi) {
                         scope.launch { pos.snapTo(Offset((pos.value.x + drag.x).coerceIn(0f, maxX), (pos.value.y + drag.y).coerceIn(minY, maxY))) }
                     }
                 }
-                .testTag("local-pip"),
+                .testTag(tag),
         ) {
-            LocalPreview(calls, Modifier.fillMaxSize())
+            content()
         }
     }
 }

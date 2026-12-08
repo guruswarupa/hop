@@ -113,9 +113,38 @@ pub struct Decoder {
     /// RMS of the last frame decoded from a real packet: concealment is
     /// never allowed to be louder than what was actually heard.
     last_rms: f32,
+    /// Last sample of the previous output frame, to fade out from if a frame is rejected.
+    last_sample: i16,
+    /// The previous frame was concealed. The translated decoder's first real packet after
+    /// concealment can come out as a full-scale burst, so it decodes from a fresh state.
+    after_conceal: bool,
+    /// The previous frame came from a loss-recovery path (concealment, FEC, or a rejected
+    /// burst), so this one is checked for a burst too.
+    recovering: bool,
 }
 
 unsafe impl Send for Decoder {}
+
+/// Consecutive samples at (nearly) full scale: the translated decoder's loss-recovery paths
+/// emit runs like this as garbage, heard as a loud tick. Real audio can have them too (a hot
+/// microphone clips, and the codec overshoots on loud speech from phones without a limiter,
+/// such as 0.2.x), so only frames on a loss-recovery path are checked.
+const GARBAGE_RUN: usize = 12;
+
+fn has_garbage_run(x: &[i16]) -> bool {
+    let mut run = 0;
+    for &s in x {
+        if s >= 32_700 || s <= -32_700 {
+            run += 1;
+            if run >= GARBAGE_RUN {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
+}
 
 impl Decoder {
     pub fn new() -> Result<Decoder, OpusError> {
@@ -124,7 +153,13 @@ impl Decoder {
         if st.is_null() || err != ffi::OPUS_OK {
             return Err(OpusError(err));
         }
-        Ok(Decoder { st, last_rms: 0.0 })
+        Ok(Decoder {
+            st,
+            last_rms: 0.0,
+            last_sample: 0,
+            after_conceal: false,
+            recovering: false,
+        })
     }
 
     fn reset(&mut self) {
@@ -139,6 +174,12 @@ impl Decoder {
         {
             return vec![0i16; FRAME];
         }
+        if data.is_some() && !fec && self.after_conceal {
+            self.reset();
+        }
+        self.after_conceal = data.is_none();
+        let recovery = data.is_none() || fec || self.recovering;
+        self.recovering = data.is_none() || fec;
         let mut pcm = vec![0f32; FRAME];
         let st = self.st;
         let res = catch_unwind(AssertUnwindSafe(|| unsafe {
@@ -168,6 +209,15 @@ impl Decoder {
             .iter()
             .map(|&x| (x * 32768.0).round().clamp(-32768.0, 32767.0) as i16)
             .collect();
+        if recovery && has_garbage_run(&out) {
+            // A loud burst out of a loss-recovery path: not audio. Fade out from where the
+            // last frame ended and start the decoder afresh.
+            tracing::debug!("opus decoder produced a full-scale burst; dropped");
+            self.reset();
+            self.after_conceal = false;
+            self.recovering = true;
+            return self.fade_out_frame();
+        }
         let r = rms(&out);
         if data.is_some() {
             self.last_rms = r;
@@ -182,6 +232,21 @@ impl Decoder {
             }
             self.last_rms *= 0.7;
         }
+        self.last_sample = out.last().copied().unwrap_or(0);
+        out
+    }
+
+    /// A frame that ramps the previous frame's last sample to zero, so rejecting a frame does
+    /// not add a click of its own.
+    fn fade_out_frame(&mut self) -> Vec<i16> {
+        let from = self.last_sample as i32;
+        let n = 192usize;
+        let mut out = vec![0i16; FRAME];
+        for (i, x) in out.iter_mut().take(n).enumerate() {
+            *x = (from * (n - i) as i32 / n as i32) as i16;
+        }
+        self.last_sample = 0;
+        self.last_rms *= 0.5;
         out
     }
 
@@ -295,6 +360,64 @@ mod tests {
                 prop_assert_eq!(dec.decode(p).len(), FRAME);
                 prop_assert_eq!(dec.decode_fec(p).len(), FRAME);
                 prop_assert_eq!(dec.conceal().len(), FRAME);
+            }
+        }
+    }
+
+    /// Regression: with a quiet line (the phone's noise processing sends digital silence), the
+    /// decoder's concealment and FEC paths used to emit full-scale bursts, heard as ticks.
+    #[test]
+    fn loss_during_silence_never_bursts() {
+        for fec in [false, true] {
+            let mut enc = Encoder::new(24_000).unwrap();
+            let mut dec = Decoder::new().unwrap();
+            let silence = vec![0i16; FRAME];
+            let packets: Vec<Vec<u8>> = (0..120).map(|_| enc.encode(&silence).unwrap()).collect();
+            for (i, p) in packets.iter().enumerate() {
+                let out = if i % 7 == 3 {
+                    if fec {
+                        dec.decode_fec(&packets[i + 1])
+                    } else {
+                        dec.conceal()
+                    }
+                } else {
+                    dec.decode(p)
+                };
+                let peak = out.iter().map(|x| (*x as i32).abs()).max().unwrap();
+                assert!(peak < 2_000, "fec={fec} frame {i}: peak {peak}");
+            }
+        }
+    }
+
+    /// Loud speech from a phone that clips (0.2.x has no limiter) decodes to runs of full-scale
+    /// samples. Those are real audio: only loss-recovery frames may be rejected as bursts.
+    #[test]
+    fn loud_clipped_speech_is_never_rejected() {
+        let voice = |i: usize| -> i16 {
+            let t = i as f32 / 48_000.0;
+            let env = 0.6 + 0.4 * (2.0 * std::f32::consts::PI * 3.0 * t).sin();
+            let s: f32 = (1..=12)
+                .map(|h| (2.0 * std::f32::consts::PI * 140.0 * h as f32 * t).sin() / h as f32)
+                .sum();
+            (60_000.0 * env * s).clamp(-32768.0, 32767.0) as i16
+        };
+        for bitrate in [16_000, 24_000, 32_000] {
+            let mut enc = Encoder::new(bitrate).unwrap();
+            let mut dec = Decoder::new().unwrap();
+            let mut rail_runs = 0;
+            for f in 0..250 {
+                let frame: Vec<i16> = (0..FRAME).map(|j| voice(f * FRAME + j)).collect();
+                let out = dec.decode(&enc.encode(&frame).unwrap());
+                rail_runs += has_garbage_run(&out) as usize;
+                // A rejected frame is a short fade into silence.
+                assert!(
+                    out[400..].iter().any(|&x| x != 0),
+                    "bitrate {bitrate} frame {f} rejected"
+                );
+            }
+            // The input really does decode to full-scale runs, so the test means something.
+            if bitrate == 16_000 {
+                assert!(rail_runs > 0);
             }
         }
     }
