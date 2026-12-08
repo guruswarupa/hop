@@ -79,8 +79,8 @@ security-group rule). No TCP ports are needed.
 
 ## Operating notes
 
-- The status line reports connected peers, held feeds, messages, and
-  bytes in/out.
+- The status line reports connected peers, members (feeds it follows),
+  held feeds, messages, and its relay.
 - The pub replicates its members (hop 1) and their follows (hop 2) like any
   client, capped at 20 000 feeds.
 - To remove a member, there is no admin CLI yet; block them from a client

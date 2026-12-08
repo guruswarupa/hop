@@ -131,8 +131,9 @@ writer tasks** (a slow peer can never deadlock us):
 3. Received messages for feeds outside the receiver's set are dropped
    unindexed. After ingest, if the follow graph changed, the receiver
    recomputes its set and sends a new `Hello` (to every peer); this repeats
-   to a fixpoint. Ingest-triggered re-Hellos are capped at 8 per 10 s per
-   connection (excess are coalesced into the next periodic tick).
+   to a fixpoint. Up to 8 ingest-triggered re-Hellos per 10 s per connection
+   go out immediately; past that they are coalesced and sent at most every
+   500 ms.
 4. The connection stays open. New messages — published locally or ingested
    from any other connection — are pushed (`Push`, or `Messages` for several)
    to every connected peer whose last `Hello` listed that feed. This gives
@@ -151,13 +152,19 @@ addressed to it, author not blocked) and adds the author as a correspondent.
 
 ### Peer management
 
-- Dial candidates, in priority order: explicitly requested (invites, follows),
-  pubs, pending inviters, DM recipients, hop 1, other set members
-  (correspondents), hop 2 (shuffled).
-- At most `max_outbound` live outbound connections (8; 4 in light mode),
-  `max_inbound` inbound (32 clients, 512 pubs; excess refused at handshake).
+- A feed in my set is **covered** if some connected peer listed it in its
+  Hello (or is its author). Dial candidates, in priority order: explicitly
+  requested (DM just sent, invites, follows), pubs, pending inviters, DM
+  recipients, hop 1 (uncovered first), my known followers when no connected
+  peer replicates *my* feed (otherwise my posts cannot leave my node), other
+  uncovered feeds, correspondents, hop 2 (shuffled).
+- At most `max_outbound` live outbound connections (8; 4 in light mode), plus
+  up to 2 extra for explicit requests; `max_inbound` inbound (32 clients, 512
+  pubs; excess refused at handshake).
 - Rotation: when at capacity with candidates waiting, every `rotate_every`
-  (120 s) the oldest non-pub outbound connection is closed and put in back-off.
+  (120 s) — or every 4 ticks (8 s) when an uncovered feed is waiting or we are
+  over the limit — one outbound non-pub connection is closed and put in
+  back-off: the one whose loss uncovers the fewest feeds, oldest first.
 - Exponential back-off per peer after failed dials: 2 s · 2ⁿ, capped at
   10 min, ±25 % jitter; reset on success.
 - Duplicate connections (both sides dialed at once) are resolved
