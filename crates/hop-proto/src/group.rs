@@ -1,0 +1,408 @@
+//! Group-chat envelopes.
+//!
+//! ```text
+//! envelope = version(1) ‖ eph_pub(32) ‖ n(1) ‖ slot[48]·n ‖ nonce(12) ‖ body
+//! slot     = ChaCha20-Poly1305(wrap_key(party), nonce = 0, content_key)     // 32 + 16 tag
+//! wrap_key = HKDF-SHA256(salt = eph_pub ‖ x25519(party), ikm = DH(eph, party),
+//!                        info = "hop/group/1/wrap")
+//! body     = ChaCha20-Poly1305(content_key, nonce, postcard(GroupPlain),
+//!                              aad = version ‖ eph_pub ‖ n ‖ slots)
+//! ```
+//!
+//! One fresh content key per message, wrapped for every current member
+//! (the sender included). Slots are shuffled and padded with random bytes to
+//! the next of 2, 4, 8, 16, 32, so neither the members nor the exact group
+//! size are visible; readers trial-decrypt. Removed members are simply not
+//! wrapped for, so they cannot read anything sent after their removal.
+
+use chacha20poly1305::ChaCha20Poly1305;
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use hkdf::Hkdf;
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+use zeroize::Zeroizing;
+
+use crate::ProtoError;
+use crate::keys::{Identity, PublicKey, random_bytes, x25519_public};
+use crate::message::bad_chars;
+
+const VERSION: u8 = 1;
+const SLOT: usize = 48;
+/// Members per group, creator included.
+pub const MAX_GROUP_MEMBERS: usize = 32;
+pub const MAX_GROUP_NAME_CHARS: usize = 64;
+pub const MAX_GROUP_TEXT_CHARS: usize = 2000;
+
+pub type GroupId = [u8; 16];
+
+/// What a group message says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GroupBody {
+    Text(String),
+    /// Founds the group. The group id is derived from the admin and `salt`
+    /// (see [`group_id`]), so nobody else can found a group with that id.
+    Create {
+        name: String,
+        salt: [u8; 16],
+        members: Vec<PublicKey>,
+    },
+    AddMembers(Vec<PublicKey>),
+    RemoveMembers(Vec<PublicKey>),
+    Rename(String),
+    Leave,
+}
+
+/// The encrypted plaintext. `from` must equal the containing message's author.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupPlain {
+    pub from: PublicKey,
+    pub group_id: GroupId,
+    /// The sender's count of membership changes when sending (informational).
+    pub epoch: u32,
+    pub body: GroupBody,
+}
+
+/// `blake3("hop/group/1/id" ‖ admin ‖ salt)[..16]`.
+pub fn group_id(admin: &PublicKey, salt: &[u8; 16]) -> GroupId {
+    let mut h = blake3::Hasher::new();
+    h.update(b"hop/group/1/id");
+    h.update(admin.as_bytes());
+    h.update(salt);
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&h.finalize().as_bytes()[..16]);
+    out
+}
+
+fn name_ok(n: &str) -> bool {
+    let c = n.chars().count();
+    c > 0 && c <= MAX_GROUP_NAME_CHARS && !n.contains('\n') && !bad_chars(n) && !n.trim().is_empty()
+}
+
+impl GroupPlain {
+    pub fn validate(&self) -> Result<(), ProtoError> {
+        let bad = |m: &str| Err(ProtoError::Invalid(m.into()));
+        match &self.body {
+            GroupBody::Text(t) => {
+                if t.trim().is_empty() || t.chars().count() > MAX_GROUP_TEXT_CHARS || bad_chars(t) {
+                    return bad("bad group message text");
+                }
+            }
+            GroupBody::Create {
+                name,
+                salt,
+                members,
+            } => {
+                if !name_ok(name) {
+                    return bad("bad group name");
+                }
+                if members.len() >= MAX_GROUP_MEMBERS {
+                    return bad("too many members");
+                }
+                if group_id(&self.from, salt) != self.group_id {
+                    return bad("group id does not match its creator");
+                }
+            }
+            GroupBody::AddMembers(m) | GroupBody::RemoveMembers(m) => {
+                if m.is_empty() || m.len() > MAX_GROUP_MEMBERS {
+                    return bad("bad member list");
+                }
+            }
+            GroupBody::Rename(n) => {
+                if !name_ok(n) {
+                    return bad("bad group name");
+                }
+            }
+            GroupBody::Leave => {}
+        }
+        Ok(())
+    }
+}
+
+fn wrap_key(dh: &[u8; 32], eph_pub: &[u8; 32], party_x: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+    let mut salt = [0u8; 64];
+    salt[..32].copy_from_slice(eph_pub);
+    salt[32..].copy_from_slice(party_x);
+    let hk = Hkdf::<Sha256>::new(Some(&salt), dh);
+    let mut okm = Zeroizing::new([0u8; 32]);
+    let _ = hk.expand(b"hop/group/1/wrap", okm.as_mut());
+    okm
+}
+
+fn cipher(key: &[u8; 32]) -> Result<ChaCha20Poly1305, ProtoError> {
+    ChaCha20Poly1305::new_from_slice(key).map_err(|_| ProtoError::Crypto("key".into()))
+}
+
+fn nonce_from(bytes: &[u8]) -> Result<chacha20poly1305::Nonce, ProtoError> {
+    chacha20poly1305::Nonce::try_from(bytes).map_err(|_| ProtoError::Crypto("nonce".into()))
+}
+
+fn padded_slots(n: usize) -> usize {
+    [2usize, 4, 8, 16, 32]
+        .into_iter()
+        .find(|b| *b >= n)
+        .unwrap_or(n)
+}
+
+/// Encrypts `plain` for `recipients` (the sender should be one of them).
+/// Duplicates are ignored.
+pub fn seal(
+    sender: &Identity,
+    recipients: &[PublicKey],
+    plain: &GroupPlain,
+) -> Result<Vec<u8>, ProtoError> {
+    if plain.from != sender.public() {
+        return Err(ProtoError::Invalid(
+            "group message must be from the sender".into(),
+        ));
+    }
+    plain.validate()?;
+    let mut parties: Vec<PublicKey> = Vec::new();
+    for r in recipients {
+        if !parties.contains(r) {
+            parties.push(*r);
+        }
+    }
+    if parties.is_empty() || parties.len() > MAX_GROUP_MEMBERS {
+        return Err(ProtoError::Invalid("bad recipient count".into()));
+    }
+    let mut eph_bytes = Zeroizing::new([0u8; 32]);
+    random_bytes(eph_bytes.as_mut());
+    let eph = x25519_dalek::StaticSecret::from(*eph_bytes);
+    let eph_pub = x25519_dalek::PublicKey::from(&eph).to_bytes();
+    let mut content_key = Zeroizing::new([0u8; 32]);
+    random_bytes(content_key.as_mut());
+
+    let mut slots: Vec<Vec<u8>> = Vec::with_capacity(32);
+    for p in &parties {
+        let px = x25519_public(p)?;
+        let dh = eph.diffie_hellman(&px);
+        if !dh.was_contributory() {
+            return Err(ProtoError::Crypto("low-order key".into()));
+        }
+        let k = wrap_key(dh.as_bytes(), &eph_pub, px.as_bytes());
+        let ct = cipher(&k)?
+            .encrypt(&nonce_from(&[0u8; 12])?, content_key.as_ref())
+            .map_err(|_| ProtoError::Crypto("wrap".into()))?;
+        slots.push(ct);
+    }
+    while slots.len() < padded_slots(parties.len()) {
+        let mut dummy = vec![0u8; SLOT];
+        random_bytes(&mut dummy);
+        slots.push(dummy);
+    }
+    // Fisher-Yates with OS randomness.
+    for i in (1..slots.len()).rev() {
+        let mut r = [0u8; 4];
+        random_bytes(&mut r);
+        let j = (u32::from_le_bytes(r) as usize) % (i + 1);
+        slots.swap(i, j);
+    }
+
+    let mut header = Vec::with_capacity(2 + 32 + slots.len() * SLOT);
+    header.push(VERSION);
+    header.extend_from_slice(&eph_pub);
+    header.push(slots.len() as u8);
+    for s in &slots {
+        header.extend_from_slice(s);
+    }
+    let mut nonce = [0u8; 12];
+    random_bytes(&mut nonce);
+    let body_plain = Zeroizing::new(
+        postcard::to_allocvec(plain).map_err(|e| ProtoError::Encoding(e.to_string()))?,
+    );
+    let body = cipher(&content_key)?
+        .encrypt(
+            &nonce_from(&nonce)?,
+            Payload {
+                msg: &body_plain,
+                aad: &header,
+            },
+        )
+        .map_err(|_| ProtoError::Crypto("seal".into()))?;
+    let mut out = header;
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&body);
+    Ok(out)
+}
+
+/// Trial-decrypts a group envelope found in `author`'s feed. `None` if it
+/// is not readable by `me`, malformed, over limits, or claims another
+/// sender. Never panics.
+pub fn open(me: &Identity, author: &PublicKey, envelope: &[u8]) -> Option<GroupPlain> {
+    if envelope.len() < 2 + 32 || envelope[0] != VERSION {
+        return None;
+    }
+    let n = envelope[33] as usize;
+    if n == 0 || n > MAX_GROUP_MEMBERS {
+        return None;
+    }
+    let header_len = 34 + n * SLOT;
+    if envelope.len() < header_len + 12 + 16 {
+        return None;
+    }
+    let eph_pub: [u8; 32] = envelope[1..33].try_into().ok()?;
+    let my_x = me.x25519_secret();
+    let my_x_pub = x25519_dalek::PublicKey::from(&my_x);
+    let dh = my_x.diffie_hellman(&x25519_dalek::PublicKey::from(eph_pub));
+    if !dh.was_contributory() {
+        return None;
+    }
+    let k = wrap_key(dh.as_bytes(), &eph_pub, my_x_pub.as_bytes());
+    let wrap = cipher(&k).ok()?;
+    let zero = nonce_from(&[0u8; 12]).ok()?;
+    let mut content_key = None;
+    for i in 0..n {
+        let start = 34 + i * SLOT;
+        if let Ok(ck) = wrap.decrypt(&zero, &envelope[start..start + SLOT]) {
+            content_key = Some(Zeroizing::new(ck));
+            break;
+        }
+    }
+    let content_key = content_key?;
+    let ck: [u8; 32] = content_key.as_slice().try_into().ok()?;
+    let ck = Zeroizing::new(ck);
+    let nonce = nonce_from(&envelope[header_len..header_len + 12]).ok()?;
+    let plain = cipher(&ck)
+        .ok()?
+        .decrypt(
+            &nonce,
+            Payload {
+                msg: &envelope[header_len + 12..],
+                aad: &envelope[..header_len],
+            },
+        )
+        .ok()?;
+    let plain = Zeroizing::new(plain);
+    let (p, rest): (GroupPlain, &[u8]) = postcard::take_from_bytes(&plain).ok()?;
+    if !rest.is_empty() || p.from != *author || p.validate().is_err() {
+        return None;
+    }
+    Some(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn text(from: &Identity, gid: GroupId, t: &str) -> GroupPlain {
+        GroupPlain {
+            from: from.public(),
+            group_id: gid,
+            epoch: 0,
+            body: GroupBody::Text(t.into()),
+        }
+    }
+
+    #[test]
+    fn members_read_outsiders_cannot() {
+        let a = Identity::generate();
+        let b = Identity::generate();
+        let c = Identity::generate();
+        let eve = Identity::generate();
+        let gid = group_id(&a.public(), &[1; 16]);
+        let p = text(&a, gid, "hello group");
+        let env = seal(&a, &[a.public(), b.public(), c.public()], &p).unwrap();
+        for m in [&a, &b, &c] {
+            assert_eq!(open(m, &a.public(), &env).unwrap(), p);
+        }
+        assert!(open(&eve, &a.public(), &env).is_none());
+        // Replayed in another feed: refused.
+        assert!(open(&b, &eve.public(), &env).is_none());
+    }
+
+    #[test]
+    fn membership_not_in_clear_and_padded() {
+        let a = Identity::generate();
+        let b = Identity::generate();
+        let gid = group_id(&a.public(), &[1; 16]);
+        let env = seal(&a, &[a.public(), b.public()], &text(&a, gid, "secret")).unwrap();
+        assert!(!env.windows(32).any(|w| w == b.public().as_bytes()));
+        assert!(!env.windows(6).any(|w| w == b"secret"));
+        assert_eq!(env[33], 2);
+        let three: Vec<_> = (0..3).map(|_| Identity::generate().public()).collect();
+        let mut r = vec![a.public()];
+        r.extend(three);
+        let env = seal(&a, &r, &text(&a, gid, "x")).unwrap();
+        assert_eq!(env[33], 4);
+    }
+
+    #[test]
+    fn create_must_match_admin() {
+        let a = Identity::generate();
+        let m = Identity::generate();
+        let good = GroupPlain {
+            from: a.public(),
+            group_id: group_id(&a.public(), &[5; 16]),
+            epoch: 0,
+            body: GroupBody::Create {
+                name: "g".into(),
+                salt: [5; 16],
+                members: vec![m.public()],
+            },
+        };
+        assert!(good.validate().is_ok());
+        // Mallory cannot found a group with A's id.
+        let forged = GroupPlain {
+            from: m.public(),
+            ..good.clone()
+        };
+        assert!(forged.validate().is_err());
+        assert!(seal(&m, &[m.public()], &forged).is_err());
+    }
+
+    #[test]
+    fn limits() {
+        let a = Identity::generate();
+        let gid = group_id(&a.public(), &[1; 16]);
+        assert!(seal(&a, &[a.public()], &text(&a, gid, " ")).is_err());
+        assert!(seal(&a, &[a.public()], &text(&a, gid, &"x".repeat(2001))).is_err());
+        let many: Vec<_> = (0..33).map(|_| Identity::generate().public()).collect();
+        assert!(seal(&a, &many, &text(&a, gid, "x")).is_err());
+        let full: Vec<_> = many[..32].to_vec();
+        let env = seal(&a, &full, &text(&a, gid, &"€".repeat(2000))).unwrap();
+        assert!(env.len() < crate::message::MAX_ENVELOPE_BYTES - 16);
+        let mut rename = text(&a, gid, "x");
+        rename.body = GroupBody::Rename("a\nb".into());
+        assert!(rename.validate().is_err());
+        rename.body = GroupBody::Rename("x".repeat(65));
+        assert!(rename.validate().is_err());
+    }
+
+    #[test]
+    fn tamper_rejected() {
+        let a = Identity::generate();
+        let b = Identity::generate();
+        let gid = group_id(&a.public(), &[1; 16]);
+        let env = seal(&a, &[a.public(), b.public()], &text(&a, gid, "hi")).unwrap();
+        for i in 0..env.len() {
+            let mut t = env.clone();
+            t[i] ^= 0x40;
+            if let Some(p) = open(&b, &a.public(), &t) {
+                // Only flipping bytes of a slot that is not ours can keep it readable.
+                assert_eq!(p, text(&a, gid, "hi"), "byte {i}");
+                assert!((34..34 + 2 * SLOT).contains(&i), "byte {i}");
+            }
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn open_never_panics(bytes in proptest::collection::vec(any::<u8>(), 0..2000)) {
+            let me = Identity::generate();
+            let _ = open(&me, &me.public(), &bytes);
+        }
+
+        #[test]
+        fn open_mutations_never_panic(flips in proptest::collection::vec((any::<usize>(), any::<u8>()), 1..6)) {
+            let a = Identity::generate();
+            let gid = group_id(&a.public(), &[1; 16]);
+            let mut env = seal(&a, &[a.public()], &text(&a, gid, "x")).unwrap();
+            for (p, v) in flips {
+                let i = p % env.len();
+                env[i] = v;
+            }
+            let _ = open(&a, &a.public(), &env);
+        }
+    }
+}

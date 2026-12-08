@@ -20,9 +20,165 @@ pub const MAX_BIO_CHARS: usize = 300;
 pub const MAX_ENVELOPE_BYTES: usize = 12 * 1024;
 const SIG_DOMAIN: &[u8] = b"hop/msg/1";
 
-/// Message content. Variant order is part of the wire format: never reorder.
+/// Maximum images per post.
+pub const MAX_IMAGES: usize = 4;
+/// Maximum size of a full image blob.
+pub const MAX_IMAGE_BYTES: u32 = 200 * 1024;
+/// Maximum size of an inline image preview.
+pub const MAX_PREVIEW_BYTES: usize = 1200;
+/// Maximum image dimension (either side).
+pub const MAX_IMAGE_DIM: u16 = 4096;
+/// Maximum size of an inline profile photo.
+pub const MAX_AVATAR_BYTES: usize = 4096;
+/// First byte of a `Dm` envelope that carries 0.2+ content (see [`Content`]).
+pub const EXT_TAG: u8 = 0x02;
+
+/// Image MIME types (`ImageMeta.mime`).
+pub const MIME_WEBP: u8 = 0;
+pub const MIME_JPEG: u8 = 1;
+pub const MIME_PNG: u8 = 2;
+
+pub fn mime_name(m: u8) -> &'static str {
+    match m {
+        MIME_JPEG => "image/jpeg",
+        MIME_PNG => "image/png",
+        _ => "image/webp",
+    }
+}
+
+pub fn mime_from_name(s: &str) -> Option<u8> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "image/webp" | "webp" => Some(MIME_WEBP),
+        "image/jpeg" | "image/jpg" | "jpeg" | "jpg" => Some(MIME_JPEG),
+        "image/png" | "png" => Some(MIME_PNG),
+        _ => None,
+    }
+}
+
+/// Detects WebP, JPEG or PNG by magic bytes.
+pub fn sniff_image(bytes: &[u8]) -> Option<u8> {
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some(MIME_WEBP)
+    } else if bytes.len() >= 3 && bytes[..3] == [0xFF, 0xD8, 0xFF] {
+        Some(MIME_JPEG)
+    } else if bytes.len() >= 8 && bytes[..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
+        Some(MIME_PNG)
+    } else {
+        None
+    }
+}
+
+/// An image attached to a post. The full bytes are a content-addressed blob
+/// outside the feed (fetched over `hop/blob/1`); the preview is inline.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageMeta {
+    /// blake3 of the full image bytes.
+    pub hash: [u8; 32],
+    pub size: u32,
+    pub width: u16,
+    pub height: u16,
+    /// [`MIME_WEBP`], [`MIME_JPEG`] or [`MIME_PNG`].
+    pub mime: u8,
+    /// Tiny preview (≤ 32 px long edge, ≤ 1200 bytes).
+    pub preview: Vec<u8>,
+}
+
+impl ImageMeta {
+    pub fn validate(&self) -> Result<(), ProtoError> {
+        if self.size == 0 || self.size > MAX_IMAGE_BYTES {
+            return Err(ProtoError::Invalid("bad image size".into()));
+        }
+        if self.width == 0
+            || self.height == 0
+            || self.width > MAX_IMAGE_DIM
+            || self.height > MAX_IMAGE_DIM
+        {
+            return Err(ProtoError::Invalid("bad image dimensions".into()));
+        }
+        if self.mime > MIME_PNG {
+            return Err(ProtoError::Invalid("bad image type".into()));
+        }
+        if self.preview.len() > MAX_PREVIEW_BYTES {
+            return Err(ProtoError::Invalid("image preview too large".into()));
+        }
+        Ok(())
+    }
+}
+
+/// A profile photo change. Absent (`None` in [`Content::Profile`]) = unchanged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AvatarField {
+    Set(Vec<u8>),
+    Clear,
+}
+
+/// Message content as the application sees it.
+///
+/// On the wire, content uses the frozen 0.1 enum ([`WireContent`]) so 0.1
+/// nodes keep verifying, storing and relaying every 0.2 message. Content
+/// that 0.1 cannot express (a post with images, a profile with a photo, a
+/// group message) travels inside the 0.1 `Dm` variant as an *extension
+/// envelope*: `EXT_TAG ‖ postcard(Ext)`. 0.1 nodes cannot open it (it is not
+/// a DM envelope), so they store and relay it without showing it.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Content {
+    Post {
+        text: String,
+        reply_to: Option<MsgId>,
+        root: Option<MsgId>,
+        quote: Option<MsgId>,
+        images: Vec<ImageMeta>,
+    },
+    Like {
+        target: MsgId,
+    },
+    Unlike {
+        target: MsgId,
+    },
+    Repost {
+        target: MsgId,
+    },
+    Delete {
+        target: MsgId,
+    },
+    Follow {
+        feed: PublicKey,
+    },
+    Unfollow {
+        feed: PublicKey,
+    },
+    Block {
+        feed: PublicKey,
+    },
+    Unblock {
+        feed: PublicKey,
+    },
+    /// `is_pub` marks an always-on pub server; clients ignore its follow edges
+    /// when computing hop distances. `avatar: None` leaves the photo unchanged.
+    Profile {
+        display_name: Option<String>,
+        bio: Option<String>,
+        is_pub: bool,
+        avatar: Option<AvatarField>,
+    },
+    /// A DM envelope, or an extension envelope this version does not
+    /// understand (stored and relayed, never shown).
+    Dm {
+        envelope: Vec<u8>,
+    },
+    Invite {
+        nonce: [u8; 16],
+    },
+    /// An encrypted group-chat message (see `group`).
+    GroupMsg {
+        envelope: Vec<u8>,
+    },
+}
+
+/// The 0.1 content enum, frozen: this is what is encoded and signed.
+/// Variant order is part of the wire format: never reorder, never add.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum WireContent {
     Post {
         text: String,
         reply_to: Option<MsgId>,
@@ -53,8 +209,6 @@ pub enum Content {
     Unblock {
         feed: PublicKey,
     },
-    /// `is_pub` marks an always-on pub server; clients ignore its follow edges
-    /// when computing hop distances.
     Profile {
         display_name: Option<String>,
         bio: Option<String>,
@@ -65,6 +219,29 @@ pub enum Content {
     },
     Invite {
         nonce: [u8; 16],
+    },
+}
+
+/// 0.2 extension content, carried in a `Dm` envelope after [`EXT_TAG`].
+/// Variant order is part of the wire format. Unknown variants (from later
+/// versions) leave the message as an opaque `Dm`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Ext {
+    Post {
+        text: String,
+        reply_to: Option<MsgId>,
+        root: Option<MsgId>,
+        quote: Option<MsgId>,
+        images: Vec<ImageMeta>,
+    },
+    Profile {
+        display_name: Option<String>,
+        bio: Option<String>,
+        is_pub: bool,
+        avatar: Option<AvatarField>,
+    },
+    Group {
+        envelope: Vec<u8>,
     },
 }
 
@@ -84,38 +261,33 @@ pub enum ContentKind {
     Profile = 9,
     Dm = 10,
     Invite = 11,
+    GroupMsg = 12,
 }
 
-impl Content {
-    pub fn kind(&self) -> ContentKind {
-        match self {
-            Content::Post { .. } => ContentKind::Post,
-            Content::Like { .. } => ContentKind::Like,
-            Content::Unlike { .. } => ContentKind::Unlike,
-            Content::Repost { .. } => ContentKind::Repost,
-            Content::Delete { .. } => ContentKind::Delete,
-            Content::Follow { .. } => ContentKind::Follow,
-            Content::Unfollow { .. } => ContentKind::Unfollow,
-            Content::Block { .. } => ContentKind::Block,
-            Content::Unblock { .. } => ContentKind::Unblock,
-            Content::Profile { .. } => ContentKind::Profile,
-            Content::Dm { .. } => ContentKind::Dm,
-            Content::Invite { .. } => ContentKind::Invite,
-        }
-    }
+fn chars(s: &str) -> usize {
+    s.chars().count()
+}
 
-    /// Checks content-level limits. Called on both publish and ingest.
-    pub fn validate(&self) -> Result<(), ProtoError> {
-        fn chars(s: &str) -> usize {
-            s.chars().count()
-        }
-        fn bad_chars(s: &str) -> bool {
-            // Disallow NUL and other C0 controls except newline and tab.
-            s.chars()
-                .any(|c| (c.is_control() && c != '\n' && c != '\t') || c == '\u{FEFF}')
-        }
+/// NUL and other C0 controls except newline and tab, and the BOM.
+pub(crate) fn bad_chars(s: &str) -> bool {
+    s.chars()
+        .any(|c| (c.is_control() && c != '\n' && c != '\t') || c == '\u{FEFF}')
+}
+
+fn ext_envelope(ext: &Ext) -> Result<Vec<u8>, ProtoError> {
+    let mut out = vec![EXT_TAG];
+    out.extend(postcard::to_allocvec(ext).map_err(|e| ProtoError::Encoding(e.to_string()))?);
+    if out.len() > MAX_ENVELOPE_BYTES {
+        return Err(ProtoError::TooLarge);
+    }
+    Ok(out)
+}
+
+impl WireContent {
+    /// The 0.1 content rules (exactly what a 0.1 node accepts).
+    pub(crate) fn validate(&self) -> Result<(), ProtoError> {
         match self {
-            Content::Post {
+            WireContent::Post {
                 text,
                 reply_to,
                 root,
@@ -135,28 +307,281 @@ impl Content {
                 }
                 Ok(())
             }
-            Content::Profile {
+            WireContent::Profile {
                 display_name, bio, ..
-            } => {
-                if let Some(n) = display_name
-                    && (chars(n) > MAX_DISPLAY_NAME_CHARS || n.contains('\n') || bad_chars(n))
-                {
-                    return Err(ProtoError::Invalid("bad display name".into()));
-                }
-                if let Some(b) = bio
-                    && (chars(b) > MAX_BIO_CHARS || bad_chars(b))
-                {
-                    return Err(ProtoError::Invalid("bad bio".into()));
-                }
-                Ok(())
-            }
-            Content::Dm { envelope } => {
+            } => validate_profile_text(display_name, bio),
+            WireContent::Dm { envelope } => {
                 if envelope.len() > MAX_ENVELOPE_BYTES || envelope.is_empty() {
                     return Err(ProtoError::Invalid("bad envelope size".into()));
                 }
                 Ok(())
             }
             _ => Ok(()),
+        }
+    }
+}
+
+fn validate_profile_text(
+    display_name: &Option<String>,
+    bio: &Option<String>,
+) -> Result<(), ProtoError> {
+    if let Some(n) = display_name
+        && (chars(n) > MAX_DISPLAY_NAME_CHARS || n.contains('\n') || bad_chars(n))
+    {
+        return Err(ProtoError::Invalid("bad display name".into()));
+    }
+    if let Some(b) = bio
+        && (chars(b) > MAX_BIO_CHARS || bad_chars(b))
+    {
+        return Err(ProtoError::Invalid("bad bio".into()));
+    }
+    Ok(())
+}
+
+impl Content {
+    /// A text post without images.
+    pub fn post(
+        text: impl Into<String>,
+        reply_to: Option<MsgId>,
+        root: Option<MsgId>,
+        quote: Option<MsgId>,
+    ) -> Content {
+        Content::Post {
+            text: text.into(),
+            reply_to,
+            root,
+            quote,
+            images: Vec::new(),
+        }
+    }
+
+    pub fn kind(&self) -> ContentKind {
+        match self {
+            Content::Post { .. } => ContentKind::Post,
+            Content::Like { .. } => ContentKind::Like,
+            Content::Unlike { .. } => ContentKind::Unlike,
+            Content::Repost { .. } => ContentKind::Repost,
+            Content::Delete { .. } => ContentKind::Delete,
+            Content::Follow { .. } => ContentKind::Follow,
+            Content::Unfollow { .. } => ContentKind::Unfollow,
+            Content::Block { .. } => ContentKind::Block,
+            Content::Unblock { .. } => ContentKind::Unblock,
+            Content::Profile { .. } => ContentKind::Profile,
+            Content::Dm { .. } => ContentKind::Dm,
+            Content::Invite { .. } => ContentKind::Invite,
+            Content::GroupMsg { .. } => ContentKind::GroupMsg,
+        }
+    }
+
+    /// Checks content-level limits. Called on publish, and on ingest for
+    /// content decoded from an extension envelope.
+    pub fn validate(&self) -> Result<(), ProtoError> {
+        match self {
+            Content::Post {
+                text,
+                reply_to,
+                root,
+                quote,
+                images,
+            } => {
+                if chars(text) > MAX_POST_CHARS {
+                    return Err(ProtoError::Invalid("post too long".into()));
+                }
+                if text.trim().is_empty() && quote.is_none() && images.is_empty() {
+                    return Err(ProtoError::Invalid("empty post".into()));
+                }
+                if bad_chars(text) {
+                    return Err(ProtoError::Invalid("control characters in post".into()));
+                }
+                if root.is_some() && reply_to.is_none() {
+                    return Err(ProtoError::Invalid("root without reply_to".into()));
+                }
+                if images.len() > MAX_IMAGES {
+                    return Err(ProtoError::Invalid("too many images".into()));
+                }
+                for i in images {
+                    i.validate()?;
+                }
+                Ok(())
+            }
+            Content::Profile {
+                display_name,
+                bio,
+                avatar,
+                ..
+            } => {
+                validate_profile_text(display_name, bio)?;
+                if let Some(AvatarField::Set(bytes)) = avatar
+                    && (bytes.is_empty()
+                        || bytes.len() > MAX_AVATAR_BYTES
+                        || sniff_image(bytes).is_none())
+                {
+                    return Err(ProtoError::Invalid(
+                        "profile photo must be a WebP, JPEG or PNG of at most 4096 bytes".into(),
+                    ));
+                }
+                Ok(())
+            }
+            Content::Dm { envelope } | Content::GroupMsg { envelope } => {
+                if envelope.len() > MAX_ENVELOPE_BYTES || envelope.is_empty() {
+                    return Err(ProtoError::Invalid("bad envelope size".into()));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Maps to the frozen 0.1 wire enum (extension envelope where needed).
+    pub(crate) fn to_wire(&self) -> Result<WireContent, ProtoError> {
+        Ok(match self.clone() {
+            Content::Post {
+                text,
+                reply_to,
+                root,
+                quote,
+                images,
+            } => {
+                if images.is_empty() {
+                    WireContent::Post {
+                        text,
+                        reply_to,
+                        root,
+                        quote,
+                    }
+                } else {
+                    WireContent::Dm {
+                        envelope: ext_envelope(&Ext::Post {
+                            text,
+                            reply_to,
+                            root,
+                            quote,
+                            images,
+                        })?,
+                    }
+                }
+            }
+            Content::Like { target } => WireContent::Like { target },
+            Content::Unlike { target } => WireContent::Unlike { target },
+            Content::Repost { target } => WireContent::Repost { target },
+            Content::Delete { target } => WireContent::Delete { target },
+            Content::Follow { feed } => WireContent::Follow { feed },
+            Content::Unfollow { feed } => WireContent::Unfollow { feed },
+            Content::Block { feed } => WireContent::Block { feed },
+            Content::Unblock { feed } => WireContent::Unblock { feed },
+            Content::Profile {
+                display_name,
+                bio,
+                is_pub,
+                avatar,
+            } => match avatar {
+                None => WireContent::Profile {
+                    display_name,
+                    bio,
+                    is_pub,
+                },
+                Some(a) => WireContent::Dm {
+                    envelope: ext_envelope(&Ext::Profile {
+                        display_name,
+                        bio,
+                        is_pub,
+                        avatar: Some(a),
+                    })?,
+                },
+            },
+            Content::Dm { envelope } => WireContent::Dm { envelope },
+            Content::Invite { nonce } => WireContent::Invite { nonce },
+            Content::GroupMsg { envelope } => WireContent::Dm {
+                envelope: ext_envelope(&Ext::Group { envelope })?,
+            },
+        })
+    }
+
+    /// Interprets wire content. Never fails: anything 0.1 accepts maps to
+    /// some `Content`, so 0.1 and 0.2 nodes accept exactly the same messages
+    /// (a difference would stall replication of a feed on one side).
+    pub(crate) fn from_wire(w: WireContent) -> Content {
+        match w {
+            WireContent::Post {
+                text,
+                reply_to,
+                root,
+                quote,
+            } => Content::Post {
+                text,
+                reply_to,
+                root,
+                quote,
+                images: Vec::new(),
+            },
+            WireContent::Like { target } => Content::Like { target },
+            WireContent::Unlike { target } => Content::Unlike { target },
+            WireContent::Repost { target } => Content::Repost { target },
+            WireContent::Delete { target } => Content::Delete { target },
+            WireContent::Follow { feed } => Content::Follow { feed },
+            WireContent::Unfollow { feed } => Content::Unfollow { feed },
+            WireContent::Block { feed } => Content::Block { feed },
+            WireContent::Unblock { feed } => Content::Unblock { feed },
+            WireContent::Profile {
+                display_name,
+                bio,
+                is_pub,
+            } => Content::Profile {
+                display_name,
+                bio,
+                is_pub,
+                avatar: None,
+            },
+            WireContent::Dm { envelope } => match Self::from_ext(&envelope) {
+                Some(c) => c,
+                None => Content::Dm { envelope },
+            },
+            WireContent::Invite { nonce } => Content::Invite { nonce },
+        }
+    }
+
+    /// Rich content from an extension envelope, only if it is well formed,
+    /// within limits and canonical (re-encodes to the same bytes).
+    fn from_ext(envelope: &[u8]) -> Option<Content> {
+        let (&tag, body) = envelope.split_first()?;
+        if tag != EXT_TAG {
+            return None;
+        }
+        let (ext, rest): (Ext, &[u8]) = postcard::take_from_bytes(body).ok()?;
+        if !rest.is_empty() {
+            return None;
+        }
+        let c = match ext {
+            Ext::Post {
+                text,
+                reply_to,
+                root,
+                quote,
+                images,
+            } => Content::Post {
+                text,
+                reply_to,
+                root,
+                quote,
+                images,
+            },
+            Ext::Profile {
+                display_name,
+                bio,
+                is_pub,
+                avatar,
+            } => Content::Profile {
+                display_name,
+                bio,
+                is_pub,
+                avatar,
+            },
+            Ext::Group { envelope } => Content::GroupMsg { envelope },
+        };
+        c.validate().ok()?;
+        match c.to_wire() {
+            Ok(WireContent::Dm { envelope: e }) if e == envelope => Some(c),
+            _ => None,
         }
     }
 }
@@ -168,7 +593,7 @@ struct UnsignedRef<'a> {
     seq: u64,
     prev: &'a Option<Hash>,
     ts: i64,
-    content: &'a Content,
+    content: &'a WireContent,
 }
 
 #[derive(Deserialize)]
@@ -178,7 +603,7 @@ struct WireOwned {
     seq: u64,
     prev: Option<Hash>,
     ts: i64,
-    content: Content,
+    content: WireContent,
     sig: Signature,
 }
 
@@ -203,7 +628,7 @@ fn unsigned_bytes(
     seq: u64,
     prev: &Option<Hash>,
     ts: i64,
-    content: &Content,
+    content: &WireContent,
 ) -> Result<Vec<u8>, ProtoError> {
     postcard::to_allocvec(&UnsignedRef {
         version: MESSAGE_VERSION,
@@ -236,8 +661,15 @@ impl Message {
             return Err(ProtoError::Invalid("seq/prev mismatch".into()));
         }
         content.validate()?;
+        let wire = content.to_wire()?;
+        wire.validate()?;
+        // The content must survive the wire mapping unchanged (e.g. a `Dm`
+        // envelope that looks like an extension envelope is refused).
+        if Content::from_wire(wire.clone()) != content {
+            return Err(ProtoError::Invalid("content does not round-trip".into()));
+        }
         let author = identity.public();
-        let unsigned = unsigned_bytes(&author, seq, &prev, ts, &content)?;
+        let unsigned = unsigned_bytes(&author, seq, &prev, ts, &wire)?;
         let sig = identity.sign(&signing_input(&unsigned));
         let mut raw = unsigned;
         raw.extend_from_slice(&sig.0);
@@ -288,7 +720,7 @@ impl Message {
             seq: w.seq,
             prev: w.prev,
             ts: w.ts,
-            content: w.content,
+            content: Content::from_wire(w.content),
             sig: w.sig,
             raw: raw.to_vec(),
             id: Hash::of(raw),
@@ -302,12 +734,7 @@ mod tests {
     use proptest::prelude::*;
 
     fn post(text: &str) -> Content {
-        Content::Post {
-            text: text.into(),
-            reply_to: None,
-            root: None,
-            quote: None,
-        }
+        Content::post(text, None, None, None)
     }
 
     #[test]
@@ -328,12 +755,7 @@ mod tests {
         let h = Hash::of(b"x");
         let contents = vec![
             post("p"),
-            Content::Post {
-                text: "r".into(),
-                reply_to: Some(h),
-                root: Some(h),
-                quote: Some(h),
-            },
+            Content::post("r", Some(h), Some(h), Some(h)),
             Content::Like { target: h },
             Content::Unlike { target: h },
             Content::Repost { target: h },
@@ -346,6 +768,7 @@ mod tests {
                 display_name: Some("Ann".into()),
                 bio: None,
                 is_pub: false,
+                avatar: None,
             },
             Content::Dm {
                 envelope: vec![1, 2, 3],
@@ -403,6 +826,110 @@ mod tests {
         assert!(Message::decode(&vec![0u8; MAX_MESSAGE_SIZE + 1]).is_err());
     }
 
+    fn img(size: u32) -> ImageMeta {
+        ImageMeta {
+            hash: [1; 32],
+            size,
+            width: 640,
+            height: 480,
+            mime: MIME_WEBP,
+            preview: vec![0; 100],
+        }
+    }
+
+    fn with_images(images: Vec<ImageMeta>) -> Content {
+        Content::Post {
+            text: "pics".into(),
+            reply_to: None,
+            root: None,
+            quote: None,
+            images,
+        }
+    }
+
+    #[test]
+    fn image_and_avatar_limits() {
+        let id = Identity::generate();
+        let ok = |c: Content| Message::create(&id, 1, None, 1, c).is_ok();
+        assert!(ok(with_images(vec![img(1); 4])));
+        assert!(!ok(with_images(vec![img(1); 5])));
+        assert!(!ok(with_images(vec![img(0)])));
+        assert!(!ok(with_images(vec![img(MAX_IMAGE_BYTES + 1)])));
+        let mut big_preview = img(10);
+        big_preview.preview = vec![0; MAX_PREVIEW_BYTES + 1];
+        assert!(!ok(with_images(vec![big_preview])));
+        let mut zero_w = img(10);
+        zero_w.width = 0;
+        assert!(!ok(with_images(vec![zero_w])));
+        let mut bad_mime = img(10);
+        bad_mime.mime = 3;
+        assert!(!ok(with_images(vec![bad_mime])));
+        let mut image_only = with_images(vec![img(5)]);
+        if let Content::Post { text, .. } = &mut image_only {
+            text.clear();
+        }
+        assert!(ok(image_only));
+        let avatar = |bytes: Vec<u8>| Content::Profile {
+            display_name: None,
+            bio: None,
+            is_pub: false,
+            avatar: Some(AvatarField::Set(bytes)),
+        };
+        let png = |n: usize| {
+            let mut v = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+            v.resize(n, 0);
+            v
+        };
+        assert!(ok(avatar(png(MAX_AVATAR_BYTES))));
+        assert!(!ok(avatar(png(MAX_AVATAR_BYTES + 1))));
+        assert!(!ok(avatar(vec![0u8; 100])));
+        assert!(ok(avatar(vec![0xFF, 0xD8, 0xFF, 0xE0])));
+        assert_eq!(sniff_image(b"RIFF1234WEBPVP8 "), Some(MIME_WEBP));
+        assert_eq!(mime_from_name("image/jpeg"), Some(MIME_JPEG));
+        assert_eq!(mime_name(MIME_PNG), "image/png");
+    }
+
+    #[test]
+    fn plain_content_keeps_the_01_encoding() {
+        // No images / no avatar change: byte-identical to what 0.1 produced.
+        let id = Identity::generate();
+        let m = Message::create(&id, 1, None, 1, post("hi")).unwrap();
+        assert_eq!(m.raw[1 + 32 + 1 + 1 + 1], 0, "variant 0 = Post");
+        let p = Message::create(
+            &id,
+            1,
+            None,
+            1,
+            Content::Profile {
+                display_name: Some("a".into()),
+                bio: None,
+                is_pub: false,
+                avatar: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            Message::decode(&p.raw).unwrap().content.kind(),
+            ContentKind::Profile
+        );
+        let g = Message::create(
+            &id,
+            1,
+            None,
+            1,
+            Content::GroupMsg {
+                envelope: vec![1, 2, 3],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            Message::decode(&g.raw).unwrap().content,
+            Content::GroupMsg {
+                envelope: vec![1, 2, 3]
+            }
+        );
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(2000))]
         #[test]
@@ -426,6 +953,26 @@ mod tests {
                 // Only an identical message may decode.
                 prop_assert_eq!(d.raw, m.raw);
             }
+        }
+
+        #[test]
+        fn ext_decode_never_panics(bytes in proptest::collection::vec(any::<u8>(), 0..3000)) {
+            let mut env = vec![EXT_TAG];
+            env.extend(bytes);
+            let _ = Content::from_wire(WireContent::Dm { envelope: env });
+        }
+
+        #[test]
+        fn image_meta_roundtrip(
+            n in 0usize..=4, size in 1u32..=MAX_IMAGE_BYTES, w in 1u16..=MAX_IMAGE_DIM,
+            h in 1u16..=MAX_IMAGE_DIM, mime in 0u8..=2,
+            preview in proptest::collection::vec(any::<u8>(), 0..=MAX_PREVIEW_BYTES),
+        ) {
+            let id = Identity::generate();
+            let images = vec![ImageMeta { hash: [9; 32], size, width: w, height: h, mime, preview }; n];
+            let c = Content::Post { text: "x".into(), reply_to: None, root: None, quote: None, images };
+            let m = Message::create(&id, 1, None, 1, c.clone()).unwrap();
+            prop_assert_eq!(Message::decode(&m.raw).unwrap().content, c);
         }
 
         #[test]

@@ -9,9 +9,18 @@ use hop_store::Store;
 async fn node(lookup: &MemoryLookup) -> (Identity, Arc<Mutex<Store>>, Net) {
     let id = Identity::generate();
     let store = Arc::new(Mutex::new(Store::open_in_memory(id.clone()).unwrap()));
-    let net = Net::start(store.clone(), &id, NetConfig::local_test(lookup.clone()))
-        .await
-        .unwrap();
+    let dir = tempfile::tempdir().unwrap().keep();
+    let blobs = Arc::new(Mutex::new(
+        hop_store::BlobStore::open(&dir, 1 << 20).unwrap(),
+    ));
+    let net = Net::start(
+        store.clone(),
+        blobs,
+        &id,
+        NetConfig::local_test(lookup.clone()),
+    )
+    .await
+    .unwrap();
     (id, store, net)
 }
 
@@ -37,12 +46,7 @@ async fn two_nodes_sync_and_push() {
     let m = sb
         .lock()
         .unwrap()
-        .publish(Content::Post {
-            text: "old".into(),
-            reply_to: None,
-            root: None,
-            quote: None,
-        })
+        .publish(Content::post("old", None, None, None))
         .unwrap();
     nb.announce(&m, false);
     let f = sa
@@ -65,12 +69,7 @@ async fn two_nodes_sync_and_push() {
     let m2 = sb
         .lock()
         .unwrap()
-        .publish(Content::Post {
-            text: "new".into(),
-            reply_to: None,
-            root: None,
-            quote: None,
-        })
+        .publish(Content::post("new", None, None, None))
         .unwrap();
     nb.announce(&m2, false);
     assert!(

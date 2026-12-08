@@ -4,7 +4,9 @@
 //! All ingest happens in a transaction (a savepoint per message in batches),
 //! so a failure leaves the store unchanged. The store never panics on input.
 
+pub mod blobs;
 mod graph;
+mod groups;
 mod ingest;
 mod schema;
 mod views;
@@ -15,9 +17,11 @@ use std::path::Path;
 use hop_proto::{Content, ContentKind, Hash, Identity, Message, MsgId, PublicKey, names, now_ms};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use ingest::{apply, head_tx, record_fork};
+use ingest::{apply, head_tx, index_content, record_fork};
 
+pub use blobs::BlobStore;
 pub use graph::Hops;
+pub use groups::{GroupEvent, GroupState};
 pub use rusqlite;
 
 #[derive(Debug, thiserror::Error)]
@@ -62,6 +66,14 @@ pub struct Ingested {
     pub notified: bool,
     /// A DM readable by me was stored, with this peer.
     pub dm_with: Option<PublicKey>,
+    /// Images attached to a new post: (blake3 hash, size).
+    pub images: Vec<([u8; 32], u32)>,
+    /// A Profile message (name, bio or photo may have changed).
+    pub profile_changed: bool,
+    /// A group message readable by me was stored, for this group.
+    pub group: Option<[u8; 16]>,
+    /// That message made me a member of the group.
+    pub group_joined: bool,
 }
 
 /// Notification kinds (stored as integers).
@@ -75,6 +87,8 @@ pub enum NotifKind {
     Follow = 4,
     Quote = 5,
     InviteAccepted = 6,
+    /// Someone added me to a group chat (`post` holds the 16-byte group id).
+    GroupMessage = 7,
 }
 
 impl NotifKind {
@@ -87,6 +101,7 @@ impl NotifKind {
             4 => NotifKind::Follow,
             5 => NotifKind::Quote,
             6 => NotifKind::InviteAccepted,
+            7 => NotifKind::GroupMessage,
             _ => return None,
         })
     }
@@ -127,6 +142,8 @@ pub struct ProfileRow {
     pub display_name: Option<String>,
     pub bio: Option<String>,
     pub is_pub: bool,
+    /// Latest profile photo (WebP/JPEG/PNG, ≤ 4 KiB).
+    pub avatar: Option<Vec<u8>>,
     pub following_count: u32,
     pub followers_count: u32,
     pub posts_count: u32,
@@ -222,6 +239,7 @@ impl Store {
             me,
         };
         store.migrate()?;
+        store.reindex_extensions()?;
         store.conn.execute_batch(
             "CREATE TEMP TABLE IF NOT EXISTS scope (feed BLOB PRIMARY KEY) WITHOUT ROWID;",
         )?;
@@ -250,6 +268,71 @@ impl Store {
                 )?;
             }
             tx.commit()?;
+        }
+        Ok(())
+    }
+
+    /// Messages stored as opaque `Dm` content by an older version (0.1 kept
+    /// 0.2 extension content it could not read) are indexed once now.
+    fn reindex_extensions(&mut self) -> Result<()> {
+        const KEY: &str = "reindexed_ext_v2";
+        if self.meta_get(KEY)?.is_some() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        let rows: Vec<(Vec<u8>, i64)> = {
+            let mut st = tx.prepare(
+                "SELECT raw, received_at FROM messages WHERE kind = ?1 ORDER BY author, seq",
+            )?;
+            st.query_map([ContentKind::Dm as u8 as i64], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?
+        };
+        let mut n = 0;
+        for (raw, received_at) in rows {
+            let Ok(msg) = Message::decode(&raw) else {
+                continue;
+            };
+            if msg.content.kind() == ContentKind::Dm {
+                continue;
+            }
+            let mut out = Ingested {
+                author: msg.author,
+                seq: msg.seq,
+                id: msg.id,
+                kind: msg.content.kind(),
+                new: true,
+                graph_changed: false,
+                notified: false,
+                dm_with: None,
+                images: Vec::new(),
+                profile_changed: false,
+                group: None,
+                group_joined: false,
+            };
+            index_content(
+                &tx,
+                &self.me,
+                self.my_pk,
+                &self.my_handle,
+                &msg,
+                msg.ts.min(received_at),
+                &mut out,
+            )?;
+            tx.execute(
+                "UPDATE messages SET kind = ?2 WHERE id = ?1",
+                params![&msg.id.0[..], msg.content.kind() as u8 as i64],
+            )?;
+            n += 1;
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+            params![KEY, &b"1"[..]],
+        )?;
+        tx.commit()?;
+        if n > 0 {
+            tracing::info!("indexed {n} messages with 0.2 content stored by an older version");
         }
         Ok(())
     }
@@ -441,6 +524,7 @@ impl Store {
         let tx = self.conn.transaction()?;
         let f = &feed.0[..];
         for sql in [
+            "DELETE FROM post_images WHERE post IN (SELECT id FROM posts WHERE author = ?1)",
             "DELETE FROM messages WHERE author = ?1",
             "DELETE FROM posts WHERE author = ?1",
             "DELETE FROM likes WHERE author = ?1",

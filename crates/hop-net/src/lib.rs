@@ -8,6 +8,8 @@
 //!                   └── conns: remote ─► Peer { wants, dirty queue, notifies }
 //! ```
 
+mod blob;
+pub mod call;
 mod conn;
 mod dialer;
 mod shared;
@@ -17,13 +19,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hop_proto::{Identity, InviteAddr, Message, PublicKey};
-use hop_store::{Ingested, Store};
+use hop_store::{BlobStore, Ingested, Store};
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey, TransportAddr};
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 
+pub use blob::BlobStatsSnapshot;
+pub use call::{CallInfo, CallPhase, CallStatsSnapshot, MediaSink};
 pub use iroh;
 pub use shared::StatsSnapshot;
 
@@ -76,6 +80,8 @@ pub struct NetConfig {
     pub prune: bool,
     /// Max feeds in the replication set.
     pub max_feeds: usize,
+    /// How long an unanswered call rings (45 s).
+    pub ring_timeout: Duration,
 }
 
 impl Default for NetConfig {
@@ -99,6 +105,7 @@ impl Default for NetConfig {
             is_pub: false,
             prune: true,
             max_feeds: hop_proto::wire::MAX_HELLO_FEEDS,
+            ring_timeout: crate::call::RING_TIMEOUT,
         }
     }
 }
@@ -147,6 +154,10 @@ pub enum NetEvent {
     InviteAccepted { peer: PublicKey },
     /// We accepted `inviter`'s invite and they confirmed.
     InviteConfirmed { inviter: PublicKey },
+    /// A requested blob is now held locally.
+    BlobReady { hash: [u8; 32] },
+    /// A call changed state.
+    Call(CallInfo),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -165,6 +176,7 @@ pub struct Net {
 impl Net {
     pub async fn start(
         store: Arc<Mutex<Store>>,
+        blobs: Arc<Mutex<BlobStore>>,
         identity: &Identity,
         cfg: NetConfig,
     ) -> Result<Net, NetError> {
@@ -177,7 +189,11 @@ impl Net {
         };
         builder = builder
             .secret_key(secret)
-            .alpns(vec![hop_proto::wire::ALPN.to_vec()])
+            .alpns(vec![
+                hop_proto::wire::ALPN.to_vec(),
+                hop_proto::blob::ALPN.to_vec(),
+                hop_proto::call::ALPN.to_vec(),
+            ])
             .address_lookup(lookup.clone());
         builder = match &cfg.relay {
             RelayChoice::Disabled => builder.relay_mode(RelayMode::Disabled),
@@ -207,13 +223,15 @@ impl Net {
             .await
             .map_err(|e| NetError::Bind(e.to_string()))?;
 
-        let shared = Shared::new(store, identity.public(), cfg, endpoint, lookup)?;
+        let (shared, fetch_rx) =
+            Shared::new(store, blobs, identity.public(), cfg, endpoint, lookup)?;
         shared.load_addr_hints();
         shared.publish_own_addr();
 
         let tasks = vec![
             tokio::spawn(shared.clone().accept_loop()),
             tokio::spawn(shared.clone().dialer_loop()),
+            tokio::spawn(shared.clone().fetch_loop(fetch_rx)),
         ];
         Ok(Net { shared, tasks })
     }
@@ -257,6 +275,75 @@ impl Net {
         self.shared.dm_sent(to, raw);
     }
 
+    /// Hand a group message directly to members that do not replicate us.
+    pub fn group_sent(&self, members: &[PublicKey], raw: Vec<u8>) {
+        self.shared.group_sent(members, raw);
+    }
+
+    /// Download a blob from whoever has it (`hints`: likely holders).
+    /// `NetEvent::BlobReady` follows on success.
+    pub fn fetch_blob(&self, hash: [u8; 32], max_size: u32, hints: Vec<PublicKey>) {
+        self.shared.want_blob(hash, max_size, hints);
+    }
+
+    pub fn blob_stats(&self) -> BlobStatsSnapshot {
+        self.shared.blob_stats.snapshot()
+    }
+
+    // ------------------------------------------------------------- calls
+
+    pub fn set_media_sink(&self, sink: Option<Arc<dyn MediaSink>>) {
+        self.shared.set_media_sink(sink);
+    }
+
+    /// Starts a call; returns its id (hex).
+    pub fn call_start(&self, peer: PublicKey, video: bool) -> Result<String, String> {
+        self.shared.start_call(peer, video)
+    }
+
+    pub fn call_accept(&self, id: &str, video: bool) -> Result<(), String> {
+        self.shared.accept_call(&call_id(id)?, video)
+    }
+
+    pub fn call_decline(&self, id: &str) -> Result<(), String> {
+        self.shared.decline_call(&call_id(id)?)
+    }
+
+    pub fn call_end(&self, id: &str) -> Result<(), String> {
+        self.shared.hangup_call(&call_id(id)?)
+    }
+
+    pub fn call_set_muted(&self, id: &str, muted: bool) -> Result<(), String> {
+        self.shared.set_call_muted(&call_id(id)?, muted)
+    }
+
+    pub fn call_set_camera(&self, id: &str, on: bool) -> Result<(), String> {
+        self.shared.set_call_camera(&call_id(id)?, on)
+    }
+
+    pub fn call_send_audio(&self, id: &str, pcm: &[i16]) -> Result<(), String> {
+        self.shared.send_audio(&call_id(id)?, pcm)
+    }
+
+    pub fn call_send_video(
+        &self,
+        id: &str,
+        frame: Vec<u8>,
+        keyframe: bool,
+        ts_us: i64,
+    ) -> Result<(), String> {
+        self.shared
+            .send_video(&call_id(id)?, frame, keyframe, ts_us)
+    }
+
+    pub fn call_request_keyframe(&self, id: &str) -> Result<(), String> {
+        self.shared.request_keyframe(&call_id(id)?)
+    }
+
+    pub fn call_stats(&self, id: &str) -> Result<CallStatsSnapshot, String> {
+        self.shared.call_stats(&call_id(id)?)
+    }
+
     /// My current addresses, for invites.
     pub fn my_addr(&self) -> InviteAddr {
         to_invite_addr(&self.shared.endpoint.addr())
@@ -280,6 +367,7 @@ impl Net {
 
     /// Graceful shutdown: stop tasks, close connections, close the endpoint.
     pub async fn shutdown(mut self) {
+        self.shared.end_all_calls();
         self.shared.cancel.cancel();
         self.shared.close_all();
         // Tasks watch the cancel token; give them one shared deadline, then abort.
@@ -301,6 +389,10 @@ impl Drop for Net {
             t.abort();
         }
     }
+}
+
+fn call_id(s: &str) -> Result<hop_proto::call::CallId, String> {
+    call::parse_call_id(s).ok_or_else(|| "not a call id".to_string())
 }
 
 pub fn to_invite_addr(addr: &EndpointAddr) -> InviteAddr {

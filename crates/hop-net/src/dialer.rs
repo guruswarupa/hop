@@ -50,14 +50,19 @@ impl Shared {
             }
             Err(_) => return,
         };
-        if conn.alpn() != hop_proto::wire::ALPN {
-            conn.close(1u32.into(), b"bad alpn");
-            return;
-        }
         let remote = PublicKey(*conn.remote_id().as_bytes());
         if remote == self.me || self.store().is_blocked(&remote).unwrap_or(false) {
             conn.close(3u32.into(), b"refused");
             return;
+        }
+        match conn.alpn() {
+            a if a == hop_proto::wire::ALPN => {}
+            a if a == hop_proto::blob::ALPN => return self.serve_blobs(conn).await,
+            a if a == hop_proto::call::ALPN => return self.handle_call_conn(conn).await,
+            _ => {
+                conn.close(1u32.into(), b"bad alpn");
+                return;
+            }
         }
         let (send, recv) = match tokio::time::timeout(timeout, conn.accept_bi()).await {
             Ok(Ok(s)) => s,

@@ -1,7 +1,10 @@
 //! Hop protocol: identities, signed feed messages, canonical encoding,
 //! private-message envelopes, invites, sync frames and procedural names.
 
+pub mod blob;
+pub mod call;
 pub mod dm;
+pub mod group;
 pub mod invite;
 pub mod keys;
 pub mod message;
@@ -11,7 +14,7 @@ pub mod wire;
 
 pub use invite::{Invite, InviteAddr};
 pub use keys::{Hash, Identity, MsgId, PublicKey, Signature};
-pub use message::{Content, ContentKind, Message};
+pub use message::{AvatarField, Content, ContentKind, ImageMeta, Message};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProtoError {

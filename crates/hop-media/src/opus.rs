@@ -1,0 +1,301 @@
+//! Safe wrappers around libopus 1.3.1 (`unsafe-libopus`: the C library
+//! translated to Rust, so it cross-compiles to Android with no C toolchain).
+//!
+//! Mono, 48 kHz, 20 ms frames (960 samples). Decoding untrusted packets runs
+//! under `catch_unwind` as a last line of defence: a panic resets the
+//! decoder and yields silence instead of unwinding into the caller.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+#[allow(clippy::unsafe_removed_from_name)]
+use unsafe_libopus as ffi;
+use unsafe_libopus::{opus_decoder_ctl, opus_encoder_ctl};
+
+pub const SAMPLE_RATE: i32 = 48_000;
+pub const FRAME: usize = 960;
+/// Upper bound on an encoded 20 ms packet we produce.
+const MAX_PACKET: usize = 1275;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpusError(pub i32);
+
+impl std::fmt::Display for OpusError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "opus error {}", self.0)
+    }
+}
+
+impl std::error::Error for OpusError {}
+
+pub struct Encoder {
+    st: *mut ffi::OpusEncoder,
+}
+
+// The encoder state is plain memory owned by this value; libopus has no
+// thread affinity.
+unsafe impl Send for Encoder {}
+
+impl Encoder {
+    /// VoIP encoder with in-band FEC enabled.
+    pub fn new(bitrate: i32) -> Result<Encoder, OpusError> {
+        let mut err = 0i32;
+        let st = unsafe {
+            ffi::opus_encoder_create(SAMPLE_RATE, 1, ffi::OPUS_APPLICATION_VOIP, &mut err)
+        };
+        if st.is_null() || err != ffi::OPUS_OK {
+            return Err(OpusError(err));
+        }
+        let mut e = Encoder { st };
+        unsafe {
+            opus_encoder_ctl!(e.st, ffi::OPUS_SET_INBAND_FEC_REQUEST, 1);
+            opus_encoder_ctl!(e.st, ffi::OPUS_SET_SIGNAL_REQUEST, ffi::OPUS_SIGNAL_VOICE);
+            opus_encoder_ctl!(e.st, ffi::OPUS_SET_COMPLEXITY_REQUEST, 5);
+        }
+        e.set_bitrate(bitrate);
+        e.set_packet_loss(5);
+        Ok(e)
+    }
+
+    pub fn set_bitrate(&mut self, bps: i32) {
+        let bps = bps.clamp(8_000, 64_000);
+        unsafe {
+            opus_encoder_ctl!(self.st, ffi::OPUS_SET_BITRATE_REQUEST, bps);
+        }
+    }
+
+    /// Expected loss percentage (tunes how much FEC is spent).
+    pub fn set_packet_loss(&mut self, pct: i32) {
+        unsafe {
+            opus_encoder_ctl!(
+                self.st,
+                ffi::OPUS_SET_PACKET_LOSS_PERC_REQUEST,
+                pct.clamp(0, 50)
+            );
+        }
+    }
+
+    /// Encodes one 20 ms frame. `pcm` shorter than 960 samples is padded
+    /// with silence, longer is truncated.
+    pub fn encode(&mut self, pcm: &[i16]) -> Result<Vec<u8>, OpusError> {
+        let mut frame = [0i16; FRAME];
+        let n = pcm.len().min(FRAME);
+        frame[..n].copy_from_slice(&pcm[..n]);
+        let mut out = vec![0u8; MAX_PACKET];
+        let len = unsafe {
+            ffi::opus_encode(
+                self.st,
+                frame.as_ptr(),
+                FRAME as i32,
+                out.as_mut_ptr(),
+                MAX_PACKET as i32,
+            )
+        };
+        if len < 0 {
+            return Err(OpusError(len));
+        }
+        out.truncate(len as usize);
+        Ok(out)
+    }
+}
+
+fn rms(x: &[i16]) -> f32 {
+    (x.iter().map(|&s| (s as f32).powi(2)).sum::<f32>() / x.len().max(1) as f32).sqrt()
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        unsafe { ffi::opus_encoder_destroy(self.st) }
+    }
+}
+
+pub struct Decoder {
+    st: *mut ffi::OpusDecoder,
+    /// RMS of the last frame decoded from a real packet: concealment is
+    /// never allowed to be louder than what was actually heard.
+    last_rms: f32,
+}
+
+unsafe impl Send for Decoder {}
+
+impl Decoder {
+    pub fn new() -> Result<Decoder, OpusError> {
+        let mut err = 0i32;
+        let st = unsafe { ffi::opus_decoder_create(SAMPLE_RATE, 1, &mut err) };
+        if st.is_null() || err != ffi::OPUS_OK {
+            return Err(OpusError(err));
+        }
+        Ok(Decoder { st, last_rms: 0.0 })
+    }
+
+    fn reset(&mut self) {
+        unsafe {
+            opus_decoder_ctl!(self.st, ffi::OPUS_RESET_STATE);
+        }
+    }
+
+    fn run(&mut self, data: Option<&[u8]>, fec: bool) -> Vec<i16> {
+        if let Some(d) = data
+            && (d.is_empty() || d.len() > MAX_PACKET)
+        {
+            return vec![0i16; FRAME];
+        }
+        let mut pcm = vec![0f32; FRAME];
+        let st = self.st;
+        let res = catch_unwind(AssertUnwindSafe(|| unsafe {
+            let (ptr, len) = match data {
+                Some(d) => (d.as_ptr(), d.len() as i32),
+                None => (std::ptr::null(), 0),
+            };
+            ffi::opus_decode_float(st, ptr, len, pcm.as_mut_ptr(), FRAME as i32, fec as i32)
+        }));
+        let n = match res {
+            Ok(n) if n > 0 => (n as usize).min(FRAME),
+            Ok(_) => return vec![0i16; FRAME],
+            Err(_) => {
+                tracing::warn!("opus decoder panicked on a packet; resetting");
+                self.reset();
+                return vec![0i16; FRAME];
+            }
+        };
+        pcm[n..].fill(0.0);
+        // The translated decoder's PLC can produce non-finite samples (e.g.
+        // concealing after digital silence); drop such frames and reset.
+        if pcm.iter().any(|x| !x.is_finite()) {
+            self.reset();
+            return vec![0i16; FRAME];
+        }
+        let mut out: Vec<i16> = pcm
+            .iter()
+            .map(|&x| (x * 32768.0).round().clamp(-32768.0, 32767.0) as i16)
+            .collect();
+        let r = rms(&out);
+        if data.is_some() {
+            self.last_rms = r;
+        } else {
+            // Concealment: never louder than the last real audio, fading.
+            let cap = self.last_rms * 1.2 + 30.0;
+            if r > cap {
+                let g = cap / r;
+                for x in &mut out {
+                    *x = (*x as f32 * g) as i16;
+                }
+            }
+            self.last_rms *= 0.7;
+        }
+        out
+    }
+
+    /// Decodes one packet into a 20 ms frame (silence on a bad packet).
+    pub fn decode(&mut self, packet: &[u8]) -> Vec<i16> {
+        self.run(Some(packet), false)
+    }
+
+    /// Recovers the frame *before* `next_packet` from its in-band FEC data.
+    pub fn decode_fec(&mut self, next_packet: &[u8]) -> Vec<i16> {
+        self.run(Some(next_packet), true)
+    }
+
+    /// Packet-loss concealment for one missing frame.
+    pub fn conceal(&mut self) -> Vec<i16> {
+        self.run(None, false)
+    }
+}
+
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        unsafe { ffi::opus_decoder_destroy(self.st) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    pub fn sine(freq: f32, start: usize, amp: f32) -> Vec<i16> {
+        (0..FRAME)
+            .map(|i| {
+                let t = (start + i) as f32 / SAMPLE_RATE as f32;
+                (amp * (2.0 * std::f32::consts::PI * freq * t).sin()) as i16
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sine_roundtrip_fec_and_plc() {
+        let mut enc = Encoder::new(24_000).unwrap();
+        let mut dec = Decoder::new().unwrap();
+        let mut packets = Vec::new();
+        for f in 0..50 {
+            let p = enc.encode(&sine(440.0, f * FRAME, 8000.0)).unwrap();
+            assert!(!p.is_empty() && p.len() < 400, "len {}", p.len());
+            packets.push(p);
+        }
+        let mut out = Vec::new();
+        for p in &packets[..40] {
+            out.extend(dec.decode(p));
+        }
+        // Steady state: energy close to the input's (8000/√2 ≈ 5657).
+        let tail = &out[20 * FRAME..40 * FRAME];
+        let r = rms(tail);
+        assert!((3500.0..8000.0).contains(&r), "rms {r}");
+        // Zero crossings ≈ 2·440 per second.
+        let zc = tail.windows(2).filter(|w| (w[0] < 0) != (w[1] < 0)).count();
+        let hz = zc as f32 / 2.0 / (tail.len() as f32 / SAMPLE_RATE as f32);
+        assert!((400.0..480.0).contains(&hz), "hz {hz}");
+        // Lost packet 40: FEC from 41, then PLC.
+        let rec = dec.decode_fec(&packets[41]);
+        assert!(rms(&rec) > 1000.0);
+        let plc = dec.conceal();
+        assert_eq!(plc.len(), FRAME);
+        // Garbage is not fatal.
+        assert_eq!(dec.decode(&[0xff; 3]).len(), FRAME);
+        assert_eq!(dec.decode(&[]).len(), FRAME);
+        enc.set_bitrate(1);
+        enc.set_packet_loss(100);
+        assert!(enc.encode(&[0; 10]).is_ok());
+    }
+
+    #[test]
+    fn concealment_never_exceeds_recent_energy() {
+        let mut enc = Encoder::new(24_000).unwrap();
+        let mut dec = Decoder::new().unwrap();
+        // Tone, then silence, then the stream stops.
+        for f in 0..25 {
+            dec.decode(&enc.encode(&sine(440.0, f * FRAME, 8000.0)).unwrap());
+        }
+        let mut last = Vec::new();
+        for _ in 0..25 {
+            last = dec.decode(&enc.encode(&[0i16; FRAME]).unwrap());
+        }
+        assert!(rms(&last) < 50.0, "silence rms {}", rms(&last));
+        for i in 0..10 {
+            let r = rms(&dec.conceal());
+            assert!(r < 500.0, "conceal {i} after silence: rms {r}");
+        }
+        // Concealing a tone stays below the tone's level and fades.
+        let mut dec = Decoder::new().unwrap();
+        for f in 0..25 {
+            dec.decode(&enc.encode(&sine(440.0, f * FRAME, 8000.0)).unwrap());
+        }
+        for i in 0..10 {
+            let r = rms(&dec.conceal());
+            assert!(r < 8000.0, "conceal {i} after tone: rms {r}");
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(3000))]
+        #[test]
+        fn decoder_survives_random_packets(
+            packets in proptest::collection::vec(proptest::collection::vec(any::<u8>(), 0..400), 1..8)
+        ) {
+            let mut dec = Decoder::new().unwrap();
+            for p in &packets {
+                prop_assert_eq!(dec.decode(p).len(), FRAME);
+                prop_assert_eq!(dec.decode_fec(p).len(), FRAME);
+                prop_assert_eq!(dec.conceal().len(), FRAME);
+            }
+        }
+    }
+}

@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use hop_proto::wire::Frame;
 use hop_proto::{Content, InviteAddr, Message, PublicKey, dm};
-use hop_store::{NotifKind, Store};
+use hop_store::{BlobStore, NotifKind, Store};
 use iroh::Endpoint;
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::Connection;
@@ -127,6 +127,12 @@ pub(crate) struct Shared {
     pub dial_notify: Notify,
     pub cancel: CancellationToken,
     pub next_conn_id: AtomicU64,
+    blobs: Arc<Mutex<BlobStore>>,
+    pub blob_stats: crate::blob::BlobStats,
+    pub fetcher: crate::blob::Fetcher,
+    pub calls: crate::call::Calls,
+    /// The runtime the network runs on (API calls may come from other threads).
+    pub rt: tokio::runtime::Handle,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -136,12 +142,14 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Shared {
     pub fn new(
         store: Arc<Mutex<Store>>,
+        blobs: Arc<Mutex<BlobStore>>,
         me: PublicKey,
         cfg: NetConfig,
         endpoint: Endpoint,
         lookup: MemoryLookup,
-    ) -> Result<Arc<Shared>, NetError> {
-        let (events, _) = broadcast::channel(1024);
+    ) -> Result<(Arc<Shared>, tokio::sync::mpsc::UnboundedReceiver<[u8; 32]>), NetError> {
+        let (events, _) = broadcast::channel(4096);
+        let (fetcher, fetch_rx) = crate::blob::Fetcher::new();
         let shared = Arc::new(Shared {
             me,
             cfg,
@@ -158,13 +166,22 @@ impl Shared {
             dial_notify: Notify::new(),
             cancel: CancellationToken::new(),
             next_conn_id: AtomicU64::new(1),
+            blobs,
+            blob_stats: Default::default(),
+            fetcher,
+            calls: Default::default(),
+            rt: tokio::runtime::Handle::current(),
         });
         shared.compute_set().map_err(NetError::Store)?;
-        Ok(shared)
+        Ok((shared, fetch_rx))
     }
 
     pub fn store(&self) -> MutexGuard<'_, Store> {
         lock(&self.store)
+    }
+
+    pub fn blobs(&self) -> MutexGuard<'_, BlobStore> {
+        lock(&self.blobs)
     }
 
     pub fn emit(&self, e: NetEvent) {
@@ -273,9 +290,11 @@ impl Shared {
             existing.cancel.cancel();
             existing.conn.close(2u32.into(), b"duplicate");
         }
+        let remote = peer.remote;
         conns.insert(peer.remote, peer);
         drop(conns);
         self.emit(NetEvent::PeersChanged);
+        self.blob_peer_connected(remote);
         true
     }
 
@@ -492,18 +511,22 @@ impl Shared {
         if msg.author != remote || self.wants_feed(&remote) {
             return;
         }
-        let Content::Dm { envelope } = &msg.content else {
-            return;
-        };
         let added = {
             let mut store = self.store();
             if store.is_blocked(&remote).unwrap_or(true) {
                 return;
             }
-            match dm::open(store.identity(), &remote, envelope) {
-                Some(o) if o.to == self.me => store.add_correspondent(&remote).unwrap_or(false),
+            let readable = match &msg.content {
+                Content::Dm { envelope } => {
+                    matches!(dm::open(store.identity(), &remote, envelope), Some(o) if o.to == self.me)
+                }
+                // A group message wrapped for me: the sender added me to a group.
+                Content::GroupMsg { envelope } => {
+                    hop_proto::group::open(store.identity(), &remote, envelope).is_some()
+                }
                 _ => false,
-            }
+            };
+            readable && store.add_correspondent(&remote).unwrap_or(false)
         };
         if added {
             tracing::debug!("new DM correspondent {remote:?}");
@@ -518,6 +541,16 @@ impl Shared {
                 let _ = p.control.try_send(Frame::AcceptInvite { nonce });
             }
             None => self.dial_soon(inviter),
+        }
+    }
+
+    /// After sending a group message: hand it directly to members that do
+    /// not replicate us (dialing those we are not connected to).
+    pub fn group_sent(&self, members: &[PublicKey], raw: Vec<u8>) {
+        for m in members {
+            if *m != self.me {
+                self.dm_sent(*m, raw.clone());
+            }
         }
     }
 

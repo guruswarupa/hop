@@ -48,6 +48,9 @@ struct Args {
     /// Seconds between status log lines.
     #[arg(long, default_value_t = 60)]
     status_every: u64,
+    /// Bytes of members' images to keep (older ones are evicted first), in MB.
+    #[arg(long, env = "HOP_PUB_IMAGE_CACHE_MB", default_value_t = 2048)]
+    image_cache_mb: u64,
 }
 
 fn main() -> Result<()> {
@@ -83,6 +86,7 @@ fn main() -> Result<()> {
             net: Some(net),
             is_pub: true,
             pub_name: Some(args.name.clone()),
+            image_cache_limit: Some(args.image_cache_mb.saturating_mul(1_000_000)),
         },
     )?;
     node.start()?;

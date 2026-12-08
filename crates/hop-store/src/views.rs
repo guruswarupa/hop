@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use hop_proto::{Hash, MsgId, PublicKey};
+use hop_proto::{Hash, ImageMeta, MsgId, PublicKey};
 use rusqlite::{OptionalExtension, Row, params};
 
 use crate::{
@@ -201,6 +201,118 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Images attached to post `id`, in order.
+    pub fn post_images(&self, id: &MsgId) -> Result<Vec<ImageMeta>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT hash, size, width, height, mime, preview FROM post_images
+             WHERE post = ?1 ORDER BY idx",
+        )?;
+        let rows = st.query_map([&id.0[..]], |r| {
+            let hash: Vec<u8> = r.get(0)?;
+            Ok(ImageMeta {
+                hash: hash.try_into().map_err(|_| crate::bad_blob("hash"))?,
+                size: r.get::<_, i64>(1)? as u32,
+                width: r.get::<_, i64>(2)? as u16,
+                height: r.get::<_, i64>(3)? as u16,
+                mime: r.get::<_, i64>(4)? as u8,
+                preview: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Size of an image known from some post I hold (to bound a fetch).
+    pub fn image_size(&self, hash: &[u8; 32]) -> Result<Option<u32>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT size FROM post_images WHERE hash = ?1 LIMIT 1",
+                [&hash[..]],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .map(|v| v as u32))
+    }
+
+    /// Authors of the posts that carry image `hash` (where to fetch it from).
+    pub fn image_authors(&self, hash: &[u8; 32]) -> Result<Vec<PublicKey>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT DISTINCT p.author FROM post_images i JOIN posts p ON p.id = i.post
+             WHERE i.hash = ?1 LIMIT 8",
+        )?;
+        let rows = st.query_map([&hash[..]], |r| col_pk(r, 0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Recent image hashes posted by `authors` (newest first), for re-queuing
+    /// downloads after a restart.
+    pub fn recent_images_by(
+        &mut self,
+        authors: &[PublicKey],
+        limit: u32,
+    ) -> Result<Vec<([u8; 32], u32, PublicKey)>> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM temp.scope", [])?;
+        {
+            let mut st =
+                tx.prepare_cached("INSERT OR IGNORE INTO temp.scope (feed) VALUES (?1)")?;
+            for f in authors {
+                st.execute([&f.0[..]])?;
+            }
+        }
+        let out = {
+            let mut st = tx.prepare_cached(
+                "SELECT i.hash, i.size, p.author FROM post_images i
+                 JOIN posts p ON p.id = i.post JOIN temp.scope s ON s.feed = p.author
+                 WHERE p.deleted = 0 ORDER BY p.sort_ts DESC LIMIT ?1",
+            )?;
+            let rows = st.query_map([lim(limit, 10_000)], |r| {
+                let h: Vec<u8> = r.get(0)?;
+                Ok((
+                    h.try_into().map_err(|_| crate::bad_blob("hash"))?,
+                    r.get::<_, i64>(1)? as u32,
+                    col_pk(r, 2)?,
+                ))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        tx.execute("DELETE FROM temp.scope", [])?;
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// Image hashes of my own posts (pinned in the blob store).
+    pub fn my_image_hashes(&self) -> Result<Vec<[u8; 32]>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT DISTINCT i.hash FROM post_images i JOIN posts p ON p.id = i.post
+             WHERE p.author = ?1",
+        )?;
+        let rows = st.query_map([&self.my_pk.0[..]], |r| {
+            let h: Vec<u8> = r.get(0)?;
+            h.try_into().map_err(|_| crate::bad_blob("hash"))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Direct, non-deleted replies to `id`: (author, sort_ts), newest first.
+    pub fn reply_authors(&self, id: &MsgId, limit: u32) -> Result<Vec<(PublicKey, i64)>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT author, sort_ts FROM posts WHERE reply_to = ?1 AND deleted = 0
+             ORDER BY sort_ts DESC, ts DESC LIMIT ?2",
+        )?;
+        let rows = st.query_map(params![&id.0[..], lim(limit, 10_000)], |r| {
+            Ok((col_pk(r, 0)?, r.get(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Approximate on-disk size of the database.
+    pub fn db_bytes(&self) -> Result<u64> {
+        let pages: i64 = self.conn.query_row("PRAGMA page_count", [], |r| r.get(0))?;
+        let size: i64 = self.conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+        Ok((pages.max(0) as u64) * (size.max(0) as u64))
+    }
+
     /// Direct replies to `id`, oldest first.
     pub fn replies_to(&self, id: &MsgId, limit: u32) -> Result<Vec<PostRow>> {
         let mut st = self.conn.prepare_cached(&format!(
@@ -212,12 +324,13 @@ impl Store {
 
     pub fn profile(&self, feed: &PublicKey) -> Result<ProfileRow> {
         let f = &feed.0[..];
-        let p: Option<(Option<String>, Option<String>, i64)> = self
+        type P = (Option<String>, Option<String>, i64, Option<Vec<u8>>);
+        let p: Option<P> = self
             .conn
             .query_row(
-                "SELECT display_name, bio, is_pub FROM profiles WHERE feed = ?1",
+                "SELECT display_name, bio, is_pub, avatar FROM profiles WHERE feed = ?1",
                 [f],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
         let count = |sql: &str| -> Result<u32> {
@@ -227,11 +340,12 @@ impl Store {
             count("SELECT COUNT(*) FROM follows WHERE author = ?1 AND state = 1")?;
         let followers_count = count("SELECT COUNT(*) FROM follows WHERE feed = ?1 AND state = 1")?;
         let posts_count = count("SELECT COUNT(*) FROM posts WHERE author = ?1 AND deleted = 0")?;
-        let (display_name, bio, is_pub) = p.unwrap_or((None, None, 0));
+        let (display_name, bio, is_pub, avatar) = p.unwrap_or((None, None, 0, None));
         Ok(ProfileRow {
             display_name,
             bio,
             is_pub: is_pub != 0,
+            avatar,
             following_count,
             followers_count,
             posts_count,

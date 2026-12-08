@@ -1,0 +1,12 @@
+[package]
+name = "hop-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+unsafe-libopus = "0.2"
+tracing.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

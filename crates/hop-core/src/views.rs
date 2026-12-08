@@ -3,14 +3,19 @@
 use std::collections::HashSet;
 
 use hop_proto::{MsgId, PublicKey, names};
-use hop_store::{Hops, PostRow, Store};
+use hop_store::{BlobStore, Hops, PostRow, Store};
 
 use crate::HopError;
-use crate::types::{PostView, ProfileView, QuotedPost};
+use crate::types::{ImageView, PostView, ProfileView, QuotedPost};
+
+pub(crate) fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
 
 /// Snapshot of graph facts needed to render views consistently.
 pub(crate) struct Ctx<'a> {
     pub store: &'a Store,
+    pub blobs: &'a BlobStore,
     pub me: PublicKey,
     pub hops: Hops,
     pub blocked: HashSet<PublicKey>,
@@ -19,10 +24,11 @@ pub(crate) struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
-    pub fn new(store: &'a Store) -> Result<Self, HopError> {
+    pub fn new(store: &'a Store, blobs: &'a BlobStore) -> Result<Self, HopError> {
         let me = store.me();
         Ok(Ctx {
             store,
+            blobs,
             me,
             hops: store.hops()?,
             blocked: store.blocked_by_me()?,
@@ -48,6 +54,7 @@ impl<'a> Ctx<'a> {
             i_follow: self.my_follows.contains(pk),
             follows_me: self.my_followers.contains(pk),
             blocked: self.blocked.contains(pk),
+            avatar_image: row.avatar,
         })
     }
 
@@ -72,6 +79,25 @@ impl<'a> Ctx<'a> {
             Some(q) => self.quoted(q)?,
             None => None,
         };
+        let parent = match &row.reply_to {
+            Some(p) => self.quoted(p)?,
+            None => None,
+        };
+        let images = if row.deleted {
+            Vec::new()
+        } else {
+            self.store.post_images(&row.id)?
+        };
+        let images = images
+            .into_iter()
+            .map(|m| ImageView {
+                hash: hex(&m.hash),
+                width: m.width,
+                height: m.height,
+                available: self.blobs.has(&m.hash),
+                preview: m.preview,
+            })
+            .collect();
         Ok(PostView {
             id: row.id.to_msg_id(),
             author: self.profile(&row.author)?,
@@ -94,6 +120,9 @@ impl<'a> Ctx<'a> {
                 Some((_, ts)) => ts,
                 None => row.sort_ts,
             },
+            images,
+            parent,
+            root: row.root.or(row.reply_to).map(|r| r.to_msg_id()),
         })
     }
 

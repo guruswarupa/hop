@@ -1,6 +1,8 @@
 //! Chain validation and indexing of a single message. Runs inside a transaction.
 
-use hop_proto::{Content, Hash, Identity, Message, MsgId, PublicKey, dm, names, now_ms};
+use hop_proto::{
+    AvatarField, Content, Hash, Identity, Message, MsgId, PublicKey, dm, group, names, now_ms,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Ingested, NotifKind, Reject, Result, StoreError, col_hash, col_pk};
@@ -101,6 +103,10 @@ pub(crate) fn apply(
         graph_changed: false,
         notified: false,
         dm_with: None,
+        images: Vec::new(),
+        profile_changed: false,
+        group: None,
+        group_joined: false,
     };
     if msg.seq > i64::MAX as u64 {
         return Err(StoreError::Invalid(hop_proto::ProtoError::Invalid(
@@ -176,6 +182,25 @@ pub(crate) fn apply(
         )?;
     }
     out.new = true;
+    index_content(tx, me, my_pk, my_handle, msg, sort_ts, &mut out)?;
+    Ok(out)
+}
+
+/// Indexes the content of an appended message (also used to re-index
+/// messages stored before this version understood their content).
+pub(crate) fn index_content(
+    tx: &Connection,
+    me: &Identity,
+    my_pk: PublicKey,
+    my_handle: &str,
+    msg: &Message,
+    sort_ts: i64,
+    out: &mut Ingested,
+) -> Result<()> {
+    let author = msg.author;
+    let a = &author.0[..];
+    let seq = msg.seq as i64;
+    let now = now_ms();
     let from_other = author != my_pk;
 
     match &msg.content {
@@ -184,7 +209,26 @@ pub(crate) fn apply(
             reply_to,
             root,
             quote,
+            images,
         } => {
+            for (i, img) in images.iter().enumerate() {
+                tx.execute(
+                    "INSERT OR IGNORE INTO post_images
+                        (post, idx, hash, size, width, height, mime, preview)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        &msg.id.0[..],
+                        i as i64,
+                        &img.hash[..],
+                        img.size as i64,
+                        img.width as i64,
+                        img.height as i64,
+                        img.mime as i64,
+                        &img.preview
+                    ],
+                )?;
+                out.images.push((img.hash, img.size));
+            }
             tx.execute(
                 "INSERT OR IGNORE INTO posts
                     (id, author, seq, ts, sort_ts, text, reply_to, root, quote, deleted)
@@ -282,6 +326,7 @@ pub(crate) fn apply(
             display_name,
             bio,
             is_pub,
+            avatar,
         } => {
             let prev_pub: Option<i64> = tx
                 .query_row("SELECT is_pub FROM profiles WHERE feed = ?1", [a], |r| {
@@ -296,6 +341,24 @@ pub(crate) fn apply(
                     is_pub = excluded.is_pub WHERE excluded.seq > profiles.seq",
                 params![a, seq, display_name, bio, *is_pub as i64],
             )?;
+            match avatar {
+                Some(AvatarField::Set(bytes)) => {
+                    tx.execute(
+                        "UPDATE profiles SET avatar = ?2, avatar_seq = ?3
+                         WHERE feed = ?1 AND avatar_seq < ?3",
+                        params![a, bytes, seq],
+                    )?;
+                }
+                Some(AvatarField::Clear) => {
+                    tx.execute(
+                        "UPDATE profiles SET avatar = NULL, avatar_seq = ?2
+                         WHERE feed = ?1 AND avatar_seq < ?2",
+                        params![a, seq],
+                    )?;
+                }
+                None => {}
+            }
+            out.profile_changed = true;
             out.graph_changed = prev_pub.unwrap_or(0) != *is_pub as i64;
         }
         Content::Dm { envelope } => {
@@ -333,8 +396,13 @@ pub(crate) fn apply(
                 )?;
             }
         }
+        Content::GroupMsg { envelope } => {
+            if let Some(plain) = group::open(me, &author, envelope) {
+                crate::groups::record_event(tx, my_pk, msg, sort_ts, &plain, out)?;
+            }
+        }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// True if `text` mentions `@handle` as a whole token.
