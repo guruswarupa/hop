@@ -42,6 +42,7 @@ import social.hop.AppContainer
 import social.hop.data.model.HopEvent
 import social.hop.ui.LocalNavigator
 import social.hop.ui.Routes
+import social.hop.service.SyncController
 import social.hop.ui.common.PostList
 import social.hop.ui.common.PostListViewModel
 import social.hop.ui.common.PostPager
@@ -93,7 +94,11 @@ class HomeViewModel(container: AppContainer) : PostListViewModel(container) {
         val status = runCatching { backend.status() }.getOrNull() ?: return
         val following = runCatching { backend.me().followingCount }.getOrDefault(0)
         val elapsed = container.clock() - shownAt
+        // The OS knows about airplane mode / no signal immediately; the node's own view
+        // (relay connection, peers) only notices once connections time out.
+        val noNetwork = container.context?.let { !SyncController.hasNetwork(it) } ?: false
         _reach.value = when {
+            noNetwork -> Reach.Offline
             status.peers > 0 -> null
             !status.online && elapsed > OFFLINE_GRACE_MS -> Reach.Offline
             following == 0 -> Reach.Alone

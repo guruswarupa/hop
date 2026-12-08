@@ -80,6 +80,11 @@ def post_id_with_text(dev, text):
 
 
 def tab(dev, name):
+    # Pushed screens (profile, thread, chat) hide the tab bar: back out first.
+    for _ in range(5):
+        if dev.find(tag=f"tab-{name}") is not None:
+            break
+        dev.back()
     dev.tap(tag=f"tab-{name}")
 
 
@@ -108,7 +113,7 @@ def open_profile_from_following(dev, name):
     tab(dev, "me")
     dev.tap(contains="Following")
     dev.tap(contains=name, timeout=30)
-    dev.wait(contains="Followers", timeout=30)
+    dev.wait(tag="message-button", timeout=30)
 
 
 # ----------------------------------------------------------------------- steps
@@ -138,10 +143,16 @@ class Scenario:
         shot(self.a, "01-a-invite")
         return f"{self.name_a}, invite {len(code)} chars"
 
-    @step("B onboards and accepts the invite (pasted code)")
+    @step("B onboards and accepts the invite (pasted code) with no network, then goes online")
     def b_accepts(self):
+        # A brand-new friend with no signal: onboarding and accepting must still work,
+        # and the app should say it's offline; the handshake completes once online.
+        self.b.airplane(True)
+        time.sleep(2)
         self.name_b = onboard(self.b, accept_code=self.code)
-        shot(self.b, "02-b-home-after-accept")
+        self.b.wait(tag="reach-offline", timeout=60)
+        shot(self.b, "02-b-offline-after-accept")
+        self.b.airplane(False)
         return self.name_b
 
     @step("both see each other in follow lists")
@@ -150,7 +161,8 @@ class Scenario:
             def refresh(me=me):
                 tab(me, "home")
                 tab(me, "me")
-            me.back()  # leave invite screen if open
+            if me.find(tag="tab-me") is None:
+                me.back()  # leave the invite screen
             tab(me, "me")
             wait_text(me, "1 Following", timeout=90, refresh=refresh)
             wait_text(me, "1 Follower", timeout=90, refresh=refresh)
@@ -233,7 +245,6 @@ class Scenario:
         open_profile_from_following(self.a, self.name_b)
         wait_text(self.a, "1 Following", timeout=30)
         wait_text(self.a, "1 Follower", timeout=30)
-        wait_text(self.a, self.reply_text, timeout=30, refresh=None) if False else None
         shot(self.a, "09-a-sees-b-profile")
         tab(self.a, "me")
         wait_text(self.a, self.post_text, timeout=30)
@@ -281,12 +292,9 @@ class Scenario:
         self.b.type(text)
         self.b.tap(tag="send-post")
         self.b.wait(tag="compose-fab", timeout=30)
-        try:
-            self.b.wait(tag="reach-offline", timeout=60)
-            shot(self.b, "13-b-offline-banner")
-            banner = "offline banner shown"
-        except TimeoutError:
-            banner = "offline banner NOT shown"
+        self.b.wait(tag="reach-offline", timeout=60)
+        shot(self.b, "13-b-offline-banner")
+        banner = "offline banner shown"
         self.b.airplane(False)
         t0 = time.time()
         wait_text(self.a, text, timeout=180)
