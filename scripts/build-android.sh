@@ -30,6 +30,10 @@ else
   cargo ndk -t arm64-v8a -t x86_64 -o "$JNI" build -p hop-core
 fi
 
+# iroh declares a cdylib crate type, so cargo-ndk also copies libiroh*.so;
+# the app only loads libhop_core.so (everything is linked into it).
+find "$JNI" -name '*.so' ! -name 'libhop_core.so' -delete
+
 # Bindings are generated from a host build of the same crate (metadata is
 # target-independent), so this works on any host.
 echo "==> generating Kotlin bindings"
