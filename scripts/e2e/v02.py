@@ -170,6 +170,28 @@ def net_speed(dev, preset):
     time.sleep(3)
 
 
+def make_png(path, w, h, pixel):
+    """Writes an RGB PNG; pixel(x, y) -> (r, g, b). Pure Python, for test images."""
+    import struct
+    import zlib
+    raw = b"".join(b"\x00" + bytes(v for x in range(w) for v in pixel(x, y)) for y in range(h))
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+    return path
+
+
+def stripes(w, h):
+    """Bold diagonal stripes at any size, so the preview is the same picture as the full image."""
+    def px(x, y):
+        k = ((x * 8 // w) + (y * 6 // h)) % 3
+        return [(230, 90, 40), (30, 70, 90), (240, 230, 210)][k]
+    return px
+
+
 def png_region_hash(path, box):
     """sha256 of the RGB(A) pixels inside box=(x1, y1, x2, y2) of a PNG screenshot (pure Python)."""
     import struct
@@ -346,23 +368,56 @@ class V02:
             time.sleep(0.5)
         raise TimeoutError(f"{dev.name}: images of '{text}' not ready in {timeout}s")
 
-    @step("3a A posts text + 2 images; B sees blurred previews, then full images")
+    @step("3a A posts text + 2 images; B gets the post and both full images live")
     def images_live(self):
+        # A is one hop from B, so B downloads A's images on its own. On the emulator link they land
+        # within a couple of seconds, usually before a screen dump can catch the blurred preview;
+        # 3a2 covers the preview with a two-hop author, whose images wait for a tap. (The emulator
+        # only throttles its cellular link, and with Wi-Fi off it has no data at all.)
         self.img_post = f"Two pictures from A {self.marker}"
         go_home(self.b)
-        # B on a GPRS-speed cellular link (metered), so the blurred preview is on screen long enough to see.
-        net_speed(self.b, "gprs")
-        try:
-            compose_post(self.a, self.img_post, images=2)
-            t0 = time.time()
-            wait_text(self.b, self.img_post, timeout=90)
-            t_text = time.time() - t0
-            t_tiles, t_full, saw_preview = self.wait_images(self.b, self.img_post, 2, timeout=300)
-        finally:
-            net_speed(self.b, "full")
+        compose_post(self.a, self.img_post, images=2)
+        t0 = time.time()
+        wait_text(self.b, self.img_post, timeout=90)
+        t_text = time.time() - t0
+        t_tiles, t_full, saw_preview = self.wait_images(self.b, self.img_post, 2, timeout=180)
         shot(self.b, "06-b-post-with-images")
-        assert saw_preview, "never saw the blurred preview before the full image"
-        return f"B on GPRS: post {t_text:.1f}s, tiles +{t_tiles:.1f}s, both full images +{t_full:.1f}s; blurred preview shown first"
+        return (f"post {t_text:.1f}s after send, tiles +{t_tiles:.1f}s, both full images +{t_full:.1f}s"
+                + ("; blurred preview caught first" if saw_preview else ""))
+
+    @step("3a2 two-hop image: B sees the blurred preview and tap-to-load, taps, gets the full image")
+    def images_preview(self):
+        self.c = self.c or self.cli("C", "Cora Cli")
+        self.join_cli(self.c)
+        d = os.path.join(self.workdir, "img")
+        os.makedirs(d, exist_ok=True)
+        full = make_png(os.path.join(d, "stripes.png"), 480, 360, stripes(480, 360))
+        prev = make_png(os.path.join(d, "stripes-preview.png"), 24, 18, stripes(24, 18))
+        assert os.path.getsize(prev) <= 1200, os.path.getsize(prev)
+        text = f"Stripes from Cora {self.marker}"
+        self.c.cmd(f"postimg {full} {prev} 480 360 {text}", "posted")
+        t0 = time.time()
+        end = time.time() + 120
+        while not tp.network_has(self.b, text):
+            if time.time() > end:
+                raise TimeoutError("C's image post never reached B's Network tab")
+            time.sleep(4)
+        t_post = time.time() - t0
+        self.b.wait(tag="image-tap-to-load", timeout=60)
+        root = self.b.dump()
+        post = post_node(self.b, text, root)
+        assert post is not None
+        fulls = [c for c in post.iter("node") if c.get("resource-id", "").split("/")[-1].startswith("image-full-")]
+        assert not fulls, "two-hop image downloaded on its own (auto-download should be off)"
+        shot(self.b, "06a-b-image-preview")
+        tile = [c for c in post.iter("node") if re.fullmatch(r"image-[0-9a-f]{64}", c.get("resource-id", "").split("/")[-1])][0]
+        self.b.tap_xy(*self.b.center(tile))
+        t1 = time.time()
+        _, t_full, _ = self.wait_images(self.b, text, 1, timeout=120)
+        shot(self.b, "06b-b-image-loaded")
+        tab(self.b, "home")
+        self.b.tap(contains="Following")
+        return f"C's post on B's Network {t_post:.1f}s; blurred preview + tap-to-load; full image {time.time() - t1:.1f}s after the tap"
 
     @step("3b image viewer opens and double-tap zooms")
     def viewer(self):
@@ -1096,7 +1151,7 @@ def run_phase(s, name):
     fns = {
         "onboarding": [s.install, s.a_onboards, s.b_accepts, s.mutual],
         "avatar": [s.avatar],
-        "images": [s.images_live, s.viewer, s.images_via_pub],
+        "images": [s.images_live, s.images_preview, s.viewer, s.images_via_pub],
         "folding": [s.folding],
         "notifications": [s.notifications],
         "groups": [s.groups],
