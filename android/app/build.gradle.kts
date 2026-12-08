@@ -119,6 +119,7 @@ kotlin {
             "androidx.compose.material3.ExperimentalMaterial3Api",
             "androidx.compose.animation.ExperimentalSharedTransitionApi",
             "androidx.compose.foundation.ExperimentalFoundationApi",
+            "androidx.compose.ui.ExperimentalComposeUiApi",
         )
     }
 }
@@ -159,3 +160,16 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.kotlinx.coroutines.test)
 }
+
+// A release build must carry the real core (no demo mode, no stub backend).
+val checkReleaseCore by tasks.registering {
+    val present = hopCorePresent
+    val libs = listOf("arm64-v8a", "x86_64").map { file("src/main/jniLibs/$it/libhop_core.so") }
+    doLast {
+        if (!present) throw GradleException("Release builds need the Hop core bindings: run scripts/build-android.sh")
+        libs.filterNot { it.isFile }.takeIf { it.isNotEmpty() }?.let {
+            throw GradleException("Missing native core: ${it.joinToString()} (run scripts/build-android.sh)")
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkReleaseCore) }

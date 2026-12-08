@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
@@ -55,7 +56,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import social.hop.AppContainer
+import social.hop.data.InviteCodes
 import social.hop.data.model.Profile
+import social.hop.ui.Routes
 import social.hop.ui.LocalNavigator
 import social.hop.ui.avatar.Avatar
 import social.hop.ui.common.friendly
@@ -80,7 +83,11 @@ data class OnboardingState(
     val invite: String = "",
     val inviteError: String? = null,
     val inviter: Profile? = null,
+    /** True when the invite field was filled from a link, a share or the clipboard. */
+    val invitePrefilled: Boolean = false,
     val done: Boolean = false,
+    /** Where to go after Home once onboarding is done (e.g. the invite screen). */
+    val then: String? = null,
 ) {
     val wordCount: Int get() = words.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
 }
@@ -90,16 +97,41 @@ class OnboardingViewModel(private val container: AppContainer) : ViewModel() {
     val state = _state.asStateFlow()
     val isDemo = container.isDemo
 
+    init {
+        // An invite that arrived by link or share before (or during) onboarding.
+        viewModelScope.launch {
+            container.pendingInvite.collect { code ->
+                if (code != null && _state.value.invite.isBlank()) {
+                    _state.update { it.copy(invite = code, invitePrefilled = true, inviteError = null) }
+                }
+            }
+        }
+    }
+
     fun go(step: OnboardingStep) = _state.update { it.copy(step = step, error = null) }
+
+    /** Networking starts as soon as there is an identity; it needs no connection to succeed. */
+    private fun startNode() {
+        container.scope.launch { runCatching { container.backend.start() } }
+    }
 
     fun create() {
         if (_state.value.busy) return
         _state.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
             runCatching { container.session.create() }
-                .onSuccess { me -> _state.update { it.copy(busy = false, me = me, step = OnboardingStep.Reveal) } }
+                .onSuccess { me ->
+                    startNode()
+                    _state.update { it.copy(busy = false, me = me, step = OnboardingStep.Reveal) }
+                }
                 .onFailure { e -> _state.update { it.copy(busy = false, error = e.friendly()) } }
         }
+    }
+
+    /** Offers an invite the user copied (e.g. from a chat) without making them find the Paste button. */
+    fun offerClipboard(text: String?) {
+        val code = InviteCodes.find(text) ?: return
+        if (_state.value.invite.isBlank()) _state.update { it.copy(invite = code, invitePrefilled = true, inviteError = null) }
     }
 
     fun onWords(text: String) = _state.update { it.copy(words = text, error = null) }
@@ -110,20 +142,25 @@ class OnboardingViewModel(private val container: AppContainer) : ViewModel() {
         _state.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
             runCatching { container.session.restore(s.words) }
-                .onSuccess { me -> _state.update { it.copy(busy = false, me = me, restored = true, step = OnboardingStep.Reveal) } }
+                .onSuccess { me ->
+                    startNode()
+                    _state.update { it.copy(busy = false, me = me, restored = true, step = OnboardingStep.Reveal) }
+                }
                 .onFailure { e -> _state.update { it.copy(busy = false, error = e.friendly()) } }
         }
     }
 
-    fun onInvite(text: String) = _state.update { it.copy(invite = text, inviteError = null) }
+    fun onInvite(text: String) = _state.update { it.copy(invite = InviteCodes.find(text) ?: text, inviteError = null, invitePrefilled = false) }
 
     fun accept(code: String) {
         if (_state.value.busy || code.isBlank()) return
-        _state.update { it.copy(busy = true, inviteError = null, invite = code.trim()) }
+        val normalized = InviteCodes.normalize(code)
+        _state.update { it.copy(busy = true, inviteError = null, invite = normalized) }
         viewModelScope.launch {
-            runCatching { container.backend.acceptInvite(code.trim()) }
+            runCatching { container.backend.acceptInvite(normalized) }
                 .onSuccess { p ->
-                    container.toast("You and ${p.name} now follow each other")
+                    container.pendingInvite.value = null
+                    container.toast(acceptedMessage(p))
                     _state.update { it.copy(busy = false, inviter = p) }
                     finish()
                 }
@@ -133,14 +170,20 @@ class OnboardingViewModel(private val container: AppContainer) : ViewModel() {
 
     fun demoInvite(): String = "hop1.demo" + "abcdefghijklmnopqrstuvwxyz234567".take(40)
 
-    fun finish() {
+    fun finish(then: String? = null) {
         viewModelScope.launch {
             container.prefs.setOnboardingDone(true)
             runCatching { container.backend.start() }
-            _state.update { it.copy(done = true) }
+            _state.update { it.copy(done = true, then = then) }
         }
     }
 }
+
+/** What to say after accepting: both follow each other only once the inviter's phone has answered. */
+fun acceptedMessage(p: Profile): String =
+    if (p.followsMe) "You and ${p.name} now follow each other"
+    else "You follow ${p.name}. They'll follow you back as soon as your phones connect."
+
 
 @Composable
 fun OnboardingScreen() {
@@ -148,7 +191,12 @@ fun OnboardingScreen() {
     val state by vm.state.collectAsStateWithLifecycle()
     val nav = LocalNavigator.current
     val c = HopTheme.colors
-    LaunchedEffect(state.done) { if (state.done) nav.toMain() }
+    LaunchedEffect(state.done) {
+        if (state.done) {
+            nav.toMain()
+            state.then?.let { nav.go(it) }
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(c.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
         AnimatedContent(
@@ -310,16 +358,22 @@ private fun Reveal(me: Profile, restored: Boolean, onContinue: () -> Unit) {
 @Composable
 private fun InviteStep(state: OnboardingState, vm: OnboardingViewModel) {
     val c = HopTheme.colors
+    val clipboard = LocalClipboardManager.current
+    LaunchedEffect(Unit) { vm.offerClipboard(runCatching { clipboard.getText()?.text }.getOrNull()) }
     Page(
         content = {
             Spacer(Modifier.height(48.dp))
             Text("Connect with a friend", style = HopTheme.type.display, color = c.text)
             Spacer(Modifier.height(Space.s))
             Text(
-                "Hop grows one friend at a time. Ask someone on Hop for their invite: scan their QR code or paste the code they sent you. You'll follow each other, and their friends become your network.",
+                "Got an invite from a friend? Paste it or scan their QR code. You'll follow each other, and their friends become your network.",
                 style = HopTheme.type.callout,
                 color = c.secondary,
             )
+            if (state.invitePrefilled) {
+                Spacer(Modifier.height(Space.m))
+                Text("Found the invite you were sent. Tap Connect.", style = HopTheme.type.callout, color = c.accentText, modifier = Modifier.testTag("invite-found"))
+            }
             Spacer(Modifier.height(Space.xl))
             AcceptInviteForm(
                 input = state.invite,
@@ -342,7 +396,16 @@ private fun InviteStep(state: OnboardingState, vm: OnboardingViewModel) {
             }
         },
         bottom = {
-            PillButton("Skip for now", vm::finish, style = ButtonStyle.Quiet, modifier = Modifier.fillMaxWidth().testTag("skip-invite"))
+            Text(
+                "First of your friends here? Invite them instead. It works even before anyone else is online.",
+                style = HopTheme.type.caption,
+                color = c.secondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(bottom = Space.s),
+            )
+            PillButton("Invite a friend", { vm.finish(then = Routes.INVITE) }, style = ButtonStyle.Ink, modifier = Modifier.fillMaxWidth().testTag("invite-instead"))
+            Spacer(Modifier.height(Space.s))
+            PillButton("Skip for now", { vm.finish() }, style = ButtonStyle.Quiet, modifier = Modifier.fillMaxWidth().testTag("skip-invite"))
         },
     )
 }

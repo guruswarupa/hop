@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import social.hop.data.InviteCodes
 import social.hop.ui.HopRoot
 import social.hop.ui.Routes
 
@@ -38,9 +39,20 @@ class MainActivity : ComponentActivity() {
     private fun routeFrom(intent: Intent?): String? {
         if (intent == null) return null
         intent.getStringExtra(EXTRA_ROUTE)?.let { return it }
-        val data = intent.data
-        if (data?.scheme == "hop") return Routes.INVITE
-        return null
+        val container = (application as HopApp).container
+        val invite = when {
+            intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "hop" -> intent.dataString
+            intent.action == Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            else -> return null
+        }
+        val code = InviteCodes.find(invite)
+        if (code == null) {
+            container.toast("There's no Hop invite in that. Invites start with hop1.")
+            return null
+        }
+        container.pendingInvite.value = code
+        // Before onboarding the onboarding flow picks the code up itself.
+        return Routes.INVITE
     }
 
     companion object {

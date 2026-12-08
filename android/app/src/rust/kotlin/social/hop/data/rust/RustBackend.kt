@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import social.hop.data.HopBackend
+import social.hop.data.InviteCodes
 import social.hop.data.model.ChatMessage
 import social.hop.data.model.Conversation
 import social.hop.data.model.FeedId
@@ -161,7 +162,7 @@ class RustBackend(
     override suspend fun sendMessage(toFeed: FeedId, text: String): ChatMessage = call { sendMessage(toFeed, text).toApp() }
 
     override suspend fun createInvite(): String = call { createInvite() }
-    override suspend fun acceptInvite(code: String): Profile = call { acceptInvite(code.trim()).toApp() }
+    override suspend fun acceptInvite(code: String): Profile = call { acceptInvite(InviteCodes.normalize(code)).toApp() }
     override suspend fun status(): NodeStatus = call { status().toApp() }
 
     // ---- plumbing --------------------------------------------------------
