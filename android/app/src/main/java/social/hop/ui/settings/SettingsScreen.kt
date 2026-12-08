@@ -90,7 +90,12 @@ import social.hop.ui.theme.Space
 import social.hop.util.Format
 import java.io.File
 
+/** One row of Settings → Pubs. [label]: "Default", "Auto" or "Added by you". */
+data class PubRow(val feed: String, val name: String, val label: String, val connected: Boolean)
+
 data class SettingsState(
+    val pubs: List<PubRow> = emptyList(),
+    val autoPubs: Boolean = true,
     val me: Profile? = null,
     val status: NodeStatus? = null,
     val words: List<String>? = null,
@@ -116,7 +121,28 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
             val status = runCatching { container.backend.status() }.getOrNull()
             val bytes = container.context?.let { ctx -> dirSize(File(ctx.filesDir, "hop")) + dirSize(ctx.getDatabasePath("x").parentFile) } ?: 0L
             _state.update { it.copy(me = me, status = status, storageBytes = bytes) }
+            refreshPubs()
         }
+    }
+
+    private suspend fun refreshPubs() {
+        val defaults = runCatching { container.defaultPubs.list() }.getOrDefault(emptyList())
+        val infos = runCatching { container.backend.pubs() }.getOrDefault(emptyList())
+        val rows = infos.map { i ->
+            val d = defaults.firstOrNull { it.feed == i.feed }
+            PubRow(
+                feed = i.feed,
+                name = i.name ?: d?.name ?: i.feed.take(12) + "…",
+                label = when {
+                    d != null -> "Default"
+                    i.auto -> "Auto"
+                    else -> "Added by you"
+                },
+                connected = i.connected,
+            )
+        }.sortedBy { listOf("Default", "Auto", "Added by you").indexOf(it.label) }
+        val auto = runCatching { container.backend.autoPubsEnabled() }.getOrDefault(true)
+        _state.update { it.copy(pubs = rows, autoPubs = auto) }
     }
 
     fun revealWords() {
@@ -131,18 +157,24 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setMode(mode: SyncMode) = viewModelScope.launch { container.prefs.setSyncMode(mode) }
 
-    fun addPub(address: String) = viewModelScope.launch {
-        val a = address.trim()
-        if (!a.startsWith("hop1.")) {
-            container.toast("Pub addresses look like invites: they start with hop1.")
-            return@launch
-        }
-        container.prefs.setPubs((settings.value.pubs + a).distinct())
-        container.toast("Pub added. It's used the next time Hop starts.")
+    fun addPub(text: String) = viewModelScope.launch {
+        runCatching { container.defaultPubs.add(text) }
+            .onSuccess { container.toast(it) }
+            .onFailure { e -> container.toast(e.message ?: e.friendly()) }
+        refreshPubs()
     }
 
-    fun removePub(address: String) = viewModelScope.launch {
-        container.prefs.setPubs(settings.value.pubs - address)
+    fun removePub(feed: String) = viewModelScope.launch {
+        container.defaultPubs.remove(feed)
+        container.toast("Pub removed")
+        refreshPubs()
+    }
+
+    fun setAutoPubs(on: Boolean) = viewModelScope.launch {
+        runCatching { container.backend.setAutoPubs(on) }.onFailure { e -> container.toast(e.friendly()) }
+        _state.update { it.copy(autoPubs = on) }
+        kotlinx.coroutines.delay(1500)
+        refreshPubs()
     }
 
     fun toast(msg: String) = container.toast(msg)
@@ -265,18 +297,43 @@ fun SettingsScreen() {
 
             Section("Pubs")
             Text(
-                "A pub is an always-on Hop peer anyone can run. It's optional: it helps your posts travel while your friends' phones sleep. Pubs see what your friends can see, nothing private.",
+                "A pub is an always-on Hop peer anyone can run. It keeps your posts moving while your friends' phones sleep. Pubs see what your friends can see, nothing private.",
                 style = HopTheme.type.callout,
                 color = c.secondary,
                 modifier = Modifier.padding(horizontal = Space.page),
             )
             Spacer(Modifier.height(Space.s))
-            settings.pubs.forEach { pub ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(pub, style = HopTheme.type.caption.copy(fontFamily = FontFamily.Monospace), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Text("Remove", style = HopTheme.type.label, color = c.danger, modifier = Modifier.clickable { vm.removePub(pub) }.padding(8.dp))
+            if (state.pubs.isEmpty()) {
+                Text("No pubs yet.", style = HopTheme.type.callout, color = c.tertiary, modifier = Modifier.padding(horizontal = Space.page, vertical = 8.dp))
+            }
+            state.pubs.forEach { pub ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = 8.dp).testTag("pub-row"), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(7.dp).background(if (pub.connected) c.accent else c.tertiary, CircleShape))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(pub.name, style = HopTheme.type.callout, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            pub.label + if (pub.connected) " · connected" else "",
+                            style = HopTheme.type.caption,
+                            color = c.secondary,
+                            modifier = Modifier.testTag("pub-label-${pub.label}"),
+                        )
+                    }
+                    Text("Remove", style = HopTheme.type.label, color = c.danger, modifier = Modifier.clickable { vm.removePub(pub.feed) }.padding(8.dp))
                 }
             }
+            SettingRow(
+                title = "Use community pubs automatically",
+                detail = "Also use up to two extra pubs that other pubs list, picked by how reliably they answer. They make delivery more robust.",
+                trailing = {
+                    Switch(
+                        checked = state.autoPubs,
+                        onCheckedChange = vm::setAutoPubs,
+                        colors = SwitchDefaults.colors(checkedTrackColor = c.accent),
+                        modifier = Modifier.testTag("auto-pubs"),
+                    )
+                },
+            )
             AddPubField(vm::addPub)
 
             Section("This node")
@@ -458,7 +515,7 @@ private fun AddPubField(onAdd: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).border(1.dp, c.hairline, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 11.dp)) {
-            if (text.isEmpty()) Text("Pub address (hop1.…)", style = HopTheme.type.callout, color = c.tertiary)
+            if (text.isEmpty()) Text("Add pub: invite (hop1.…) or node id (@…)", style = HopTheme.type.callout, color = c.tertiary)
             BasicTextField(text, { text = it }, singleLine = true, textStyle = HopTheme.type.callout.copy(color = c.text, fontFamily = FontFamily.Monospace), cursorBrush = SolidColor(c.accent), modifier = Modifier.fillMaxWidth())
         }
         Spacer(Modifier.width(Space.s))

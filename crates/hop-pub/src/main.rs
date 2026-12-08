@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use clap::Parser;
 use hop_core::{HopNode, NetConfig, NodeConfig, NodeOptions, RelayChoice};
-use tracing::info;
+use tracing::{error, info};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -51,6 +51,19 @@ struct Args {
     /// Bytes of members' images to keep (older ones are evicted first), in MB.
     #[arg(long, env = "HOP_PUB_IMAGE_CACHE_MB", default_value_t = 2048)]
     image_cache_mb: u64,
+    /// Don't join the default pubs (a private pub nobody discovers).
+    #[arg(long, env = "HOP_PUB_NO_DEFAULT_PUBS")]
+    no_default_pubs: bool,
+    /// Only accept members who have this pub's invite code (default: anyone
+    /// may join by the pub's node id).
+    #[arg(long, env = "HOP_PUB_INVITE_ONLY")]
+    invite_only: bool,
+    /// Most members accepted.
+    #[arg(long, env = "HOP_PUB_MAX_MEMBERS", default_value_t = 100_000)]
+    max_members: usize,
+    /// Extra pubs to join (invite codes), repeatable.
+    #[arg(long = "pub", env = "HOP_PUB_PEERS", value_delimiter = ',')]
+    pubs: Vec<String>,
 }
 
 fn main() -> Result<()> {
@@ -73,13 +86,26 @@ fn main() -> Result<()> {
         bind_addr: Some(args.listen),
         max_inbound: args.max_inbound,
         max_outbound: 8,
+        is_pub: true,
+        open_joins: !args.invite_only,
+        max_members: args.max_members,
         ..NetConfig::default()
     };
+    // Join the default pubs (so they list this pub in their directory and
+    // phones find it), plus any given with --pub.
+    let mut pubs = args.pubs.clone();
+    if !args.no_default_pubs {
+        std::fs::create_dir_all(&args.data_dir).context("creating data dir")?;
+        pubs.extend(hop_core::default_pubs_cached(&args.data_dir).into_iter().map(|p| p.invite));
+    }
+    for code in &pubs {
+        hop_core::parse_invite(code.clone()).context("bad --pub invite code")?;
+    }
     std::fs::create_dir_all(&args.data_dir).context("creating data dir")?;
     let node = HopNode::open_with(
         &args.data_dir.to_string_lossy(),
         NodeConfig {
-            pubs: vec![],
+            pubs,
             relay_mode: true,
         },
         NodeOptions {
@@ -87,6 +113,7 @@ fn main() -> Result<()> {
             is_pub: true,
             pub_name: Some(args.name.clone()),
             image_cache_limit: Some(args.image_cache_mb.saturating_mul(1_000_000)),
+            pub_maintenance_every: Some(Duration::from_secs(60)),
         },
     )?;
     node.start()?;
@@ -106,6 +133,23 @@ fn main() -> Result<()> {
         "\nHop pub invite (multi-use; share it or put it in clients' pub list):\n\n{invite}\n"
     );
     info!("invite: {invite}");
+    info!(
+        open = !args.invite_only,
+        default_pubs = !args.no_default_pubs,
+        "{}",
+        if args.invite_only {
+            "members need the invite code"
+        } else {
+            "anyone may join this pub by its node id"
+        }
+    );
+    if let Some(seq) = node.own_fork() {
+        error!(
+            seq,
+            "FORK: this pub's feed is forked: another machine runs the same identity. \
+             Publishing is stopped. Stop the other instance and keep one data directory."
+        );
+    }
 
     let stop = Arc::new(AtomicBool::new(false));
     let s2 = stop.clone();
@@ -118,6 +162,12 @@ fn main() -> Result<()> {
             last = Instant::now();
             let s = node.status()?;
             let members = node.hops().map(|h| h.at(1).len()).unwrap_or(0);
+            if let Some(seq) = node.own_fork() {
+                error!(
+                    seq,
+                    "FORK: another machine is running this pub's identity; publishing stopped"
+                );
+            }
             info!(
                 peers = s.peers,
                 members,

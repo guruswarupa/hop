@@ -797,6 +797,12 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_hop_core_checksum_func_has_identity(
     ): Int
+    external fun uniffi_hop_core_checksum_func_parse_invite(
+    ): Int
+    external fun uniffi_hop_core_checksum_func_baked_default_pubs(
+    ): Int
+    external fun uniffi_hop_core_checksum_func_parse_pubs_json(
+    ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_call_accept(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_call_decline(
@@ -859,6 +865,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_profile(
     ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_pubs(
+    ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_replies_by(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_repost(
@@ -886,6 +894,22 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_hop_core_checksum_method_hopnode_unfollow(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_unlike(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_auto_pubs_enabled(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_join_pub(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_maintain_pubs_now(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_own_fork(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_pub_directory(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_pubs_info(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_remove_pub(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_set_auto_pubs(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_create_group(
     ): Int
@@ -1030,6 +1054,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_profile(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_pubs(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_replies_by(`ptr`: Long,`feed`: RustBuffer.ByValue,`limit`: Int,`beforeTs`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_repost(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1057,6 +1083,22 @@ internal object UniffiLib {
     external fun uniffi_hop_core_fn_method_hopnode_unfollow(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_unlike(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_auto_pubs_enabled(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_hop_core_fn_method_hopnode_join_pub(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_maintain_pubs_now(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_own_fork(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_pub_directory(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_pubs_info(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_remove_pub(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_set_auto_pubs(`ptr`: Long,`on`: Byte,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_create_group(`ptr`: Long,`name`: RustBuffer.ByValue,`members`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1100,6 +1142,12 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_hop_core_fn_func_has_identity(`dataDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_hop_core_fn_func_parse_invite(`code`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_func_baked_default_pubs(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_func_parse_pubs_json(`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun ffi_hop_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_hop_core_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
@@ -1222,6 +1270,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hop_core_checksum_func_has_identity() and 0xFFFF) != 19611) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hop_core_checksum_func_parse_invite() and 0xFFFF) != 53260) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_func_baked_default_pubs() and 0xFFFF) != 11598) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_func_parse_pubs_json() and 0xFFFF) != 55200) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_call_accept() and 0xFFFF) != 35225) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1315,6 +1372,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hop_core_checksum_method_hopnode_profile() and 0xFFFF) != 33593) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_pubs() and 0xFFFF) != 12078) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_replies_by() and 0xFFFF) != 27565) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1355,6 +1415,30 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_unlike() and 0xFFFF) != 57283) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_auto_pubs_enabled() and 0xFFFF) != 9635) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_join_pub() and 0xFFFF) != 7390) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_maintain_pubs_now() and 0xFFFF) != 4676) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_own_fork() and 0xFFFF) != 45063) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_pub_directory() and 0xFFFF) != 64182) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_pubs_info() and 0xFFFF) != 17850) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_remove_pub() and 0xFFFF) != 47212) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_set_auto_pubs() and 0xFFFF) != 5316) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_create_group() and 0xFFFF) != 17944) {
@@ -2091,6 +2175,11 @@ public interface HopNodeInterface {
     
     fun `profile`(`feed`: kotlin.String): ProfileView
     
+    /**
+     * Feed ids of the pubs I use.
+     */
+    fun `pubs`(): List<kotlin.String>
+    
     fun `repliesBy`(`feed`: kotlin.String, `limit`: kotlin.UInt, `beforeTs`: kotlin.Long?): List<PostView>
     
     fun `repost`(`id`: kotlin.String)
@@ -2131,6 +2220,47 @@ public interface HopNodeInterface {
     fun `unfollow`(`feed`: kotlin.String)
     
     fun `unlike`(`id`: kotlin.String)
+    
+    fun `autoPubsEnabled`(): kotlin.Boolean
+    
+    /**
+     * Joins a pub by its node id alone (open pubs accept anyone). Used for
+     * a pub found in a directory or typed by the user. Kotlin: `joinPub`.
+     */
+    fun `joinPub`(`feed`: kotlin.String)
+    
+    /**
+     * Runs pub maintenance now (directory, automatic choice) and waits.
+     */
+    fun `maintainPubsNow`()
+    
+    /**
+     * The seq at which my own feed forked (another machine runs my
+     * identity), if it did. Publishing is refused once forked.
+     */
+    fun `ownFork`(): kotlin.ULong?
+    
+    /**
+     * Pubs listed in the directories of the pubs I use.
+     */
+    fun `pubDirectory`(): List<kotlin.String>
+    
+    /**
+     * The pubs I use, configured and automatic.
+     */
+    fun `pubsInfo`(): List<PubInfo>
+    
+    /**
+     * Stops using a pub: no longer dialed, pinned or replicated, and never
+     * chosen automatically again. Remove it from `NodeConfig.pubs` too, or
+     * it is added back on the next open.
+     */
+    fun `removePub`(`feed`: kotlin.String)
+    
+    /**
+     * "Use community pubs automatically" (default on; persisted).
+     */
+    fun `setAutoPubs`(`on`: kotlin.Boolean)
     
     /**
      * Creates a group with me as admin. Members (≤ 31 besides me) must be
@@ -2825,6 +2955,23 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
     
 
     
+    /**
+     * Feed ids of the pubs I use.
+     */
+    @Throws(HopException::class)override fun `pubs`(): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_pubs(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(HopException::class)override fun `repliesBy`(`feed`: kotlin.String, `limit`: kotlin.UInt, `beforeTs`: kotlin.Long?): List<PostView> {
             return FfiConverterSequenceTypePostView.lift(
     callWithHandle {
@@ -3033,6 +3180,138 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
         it,
         
         FfiConverterString.lower(`id`),_status)
+}
+    }
+    
+    
+
+    override fun `autoPubsEnabled`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_auto_pubs_enabled(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Joins a pub by its node id alone (open pubs accept anyone). Used for
+     * a pub found in a directory or typed by the user. Kotlin: `joinPub`.
+     */
+    @Throws(HopException::class)override fun `joinPub`(`feed`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_join_pub(
+        it,
+        
+        FfiConverterString.lower(`feed`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Runs pub maintenance now (directory, automatic choice) and waits.
+     */override fun `maintainPubsNow`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_maintain_pubs_now(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The seq at which my own feed forked (another machine runs my
+     * identity), if it did. Publishing is refused once forked.
+     */override fun `ownFork`(): kotlin.ULong? {
+            return FfiConverterOptionalULong.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_own_fork(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Pubs listed in the directories of the pubs I use.
+     */override fun `pubDirectory`(): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_pub_directory(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The pubs I use, configured and automatic.
+     */
+    @Throws(HopException::class)override fun `pubsInfo`(): List<PubInfo> {
+            return FfiConverterSequenceTypePubInfo.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_pubs_info(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Stops using a pub: no longer dialed, pinned or replicated, and never
+     * chosen automatically again. Remove it from `NodeConfig.pubs` too, or
+     * it is added back on the next open.
+     */
+    @Throws(HopException::class)override fun `removePub`(`feed`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_remove_pub(
+        it,
+        
+        FfiConverterString.lower(`feed`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * "Use community pubs automatically" (default on; persisted).
+     */
+    @Throws(HopException::class)override fun `setAutoPubs`(`on`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_set_auto_pubs(
+        it,
+        
+        FfiConverterBoolean.lower(`on`),_status)
 }
     }
     
@@ -3583,6 +3862,55 @@ public object FfiConverterTypeConversationView: FfiConverterRustBuffer<Conversat
 
 
 
+/**
+ * One entry of `pubs.json`, validated.
+ */
+data class DefaultPub (
+    var `name`: kotlin.String
+    , 
+    var `invite`: kotlin.String
+    , 
+    /**
+     * Feed id of the pub.
+     */
+    var `feed`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDefaultPub: FfiConverterRustBuffer<DefaultPub> {
+    override fun read(buf: ByteBuffer): DefaultPub {
+        return DefaultPub(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DefaultPub) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`invite`) +
+            FfiConverterString.allocationSize(value.`feed`)
+    )
+
+    override fun write(value: DefaultPub, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`invite`, buf)
+            FfiConverterString.write(value.`feed`, buf)
+    }
+}
+
+
+
 data class GroupMessageView (
     var `id`: kotlin.String
     , 
@@ -3834,6 +4162,53 @@ public object FfiConverterTypeImageView: FfiConverterRustBuffer<ImageView> {
             FfiConverterUShort.write(value.`height`, buf)
             FfiConverterByteArray.write(value.`preview`, buf)
             FfiConverterBoolean.write(value.`available`, buf)
+    }
+}
+
+
+
+/**
+ * What an invite code says about its inviter, checked without a node.
+ */
+data class InviteInfo (
+    /**
+     * Feed id (`@…`) of the inviter.
+     */
+    var `inviter`: kotlin.String
+    , 
+    /**
+     * The inviter is a pub (always-on peer).
+     */
+    var `isPub`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeInviteInfo: FfiConverterRustBuffer<InviteInfo> {
+    override fun read(buf: ByteBuffer): InviteInfo {
+        return InviteInfo(
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: InviteInfo) = (
+            FfiConverterString.allocationSize(value.`inviter`) +
+            FfiConverterBoolean.allocationSize(value.`isPub`)
+    )
+
+    override fun write(value: InviteInfo, buf: ByteBuffer) {
+            FfiConverterString.write(value.`inviter`, buf)
+            FfiConverterBoolean.write(value.`isPub`, buf)
     }
 }
 
@@ -4334,6 +4709,63 @@ public object FfiConverterTypeProfileView: FfiConverterRustBuffer<ProfileView> {
             FfiConverterBoolean.write(value.`followsMe`, buf)
             FfiConverterBoolean.write(value.`blocked`, buf)
             FfiConverterOptionalByteArray.write(value.`avatarImage`, buf)
+    }
+}
+
+
+
+/**
+ * A pub this node uses.
+ */
+data class PubInfo (
+    var `feed`: kotlin.String
+    , 
+    /**
+     * Display name from the pub's profile, if known.
+     */
+    var `name`: kotlin.String?
+    , 
+    /**
+     * Chosen automatically from the directory (not configured).
+     */
+    var `auto`: kotlin.Boolean
+    , 
+    var `connected`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePubInfo: FfiConverterRustBuffer<PubInfo> {
+    override fun read(buf: ByteBuffer): PubInfo {
+        return PubInfo(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PubInfo) = (
+            FfiConverterString.allocationSize(value.`feed`) +
+            FfiConverterOptionalString.allocationSize(value.`name`) +
+            FfiConverterBoolean.allocationSize(value.`auto`) +
+            FfiConverterBoolean.allocationSize(value.`connected`)
+    )
+
+    override fun write(value: PubInfo, buf: ByteBuffer) {
+            FfiConverterString.write(value.`feed`, buf)
+            FfiConverterOptionalString.write(value.`name`, buf)
+            FfiConverterBoolean.write(value.`auto`, buf)
+            FfiConverterBoolean.write(value.`connected`, buf)
     }
 }
 
@@ -5385,6 +5817,38 @@ public object FfiConverterOptionalUByte: FfiConverterRustBuffer<kotlin.UByte?> {
 /**
  * @suppress
  */
+public object FfiConverterOptionalULong: FfiConverterRustBuffer<kotlin.ULong?> {
+    override fun read(buf: ByteBuffer): kotlin.ULong? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterULong.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.ULong?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterULong.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.ULong?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterULong.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalLong: FfiConverterRustBuffer<kotlin.Long?> {
     override fun read(buf: ByteBuffer): kotlin.Long? {
         if (buf.get().toInt() == 0) {
@@ -5689,6 +6153,34 @@ public object FfiConverterSequenceTypeConversationView: FfiConverterRustBuffer<L
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeDefaultPub: FfiConverterRustBuffer<List<DefaultPub>> {
+    override fun read(buf: ByteBuffer): List<DefaultPub> {
+        val len = buf.getInt()
+        return List<DefaultPub>(len) {
+            FfiConverterTypeDefaultPub.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<DefaultPub>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeDefaultPub.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<DefaultPub>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeDefaultPub.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeGroupMessageView: FfiConverterRustBuffer<List<GroupMessageView>> {
     override fun read(buf: ByteBuffer): List<GroupMessageView> {
         val len = buf.getInt()
@@ -5906,6 +6398,34 @@ public object FfiConverterSequenceTypeProfileView: FfiConverterRustBuffer<List<P
         }
     }
 }
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypePubInfo: FfiConverterRustBuffer<List<PubInfo>> {
+    override fun read(buf: ByteBuffer): List<PubInfo> {
+        val len = buf.getInt()
+        return List<PubInfo>(len) {
+            FfiConverterTypePubInfo.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PubInfo>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePubInfo.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PubInfo>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePubInfo.write(it, buf)
+        }
+    }
+}
         /**
          * True if `data_dir` already holds an identity (so `HopNode.open` will not
          * create a new one). Kotlin: `uniffi.hop.hasIdentity(dataDir)`.
@@ -5916,6 +6436,53 @@ public object FfiConverterSequenceTypeProfileView: FfiConverterRustBuffer<List<P
     
         
         FfiConverterString.lower(`dataDir`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Validates an invite code (e.g. a default pub from a downloaded list).
+         * Kotlin: `uniffi.hop.parseInvite(code)`.
+         */
+    @Throws(HopException::class) fun `parseInvite`(`code`: kotlin.String): InviteInfo {
+            return FfiConverterTypeInviteInfo.lift(
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_func_parse_invite(
+    
+        
+        FfiConverterString.lower(`code`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The default pubs baked into this build. Kotlin: `uniffi.hop.bakedDefaultPubs()`.
+         */ fun `bakedDefaultPubs`(): List<DefaultPub> {
+            return FfiConverterSequenceTypeDefaultPub.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_func_baked_default_pubs(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Parses a `pubs.json` document strictly:
+         * `{"version":1,"pubs":[{"name":"…","invite":"hop1.…"}, …]}` with at most
+         * 32 pubs, names 1..=64 chars, every invite a valid **pub** invite.
+         * Kotlin: `uniffi.hop.parsePubsJson(text)`.
+         */
+    @Throws(HopException::class) fun `parsePubsJson`(`text`: kotlin.String): List<DefaultPub> {
+            return FfiConverterSequenceTypeDefaultPub.lift(
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_func_parse_pubs_json(
+    
+        
+        FfiConverterString.lower(`text`),_status)
 }
     )
     }

@@ -82,6 +82,11 @@ pub struct NetConfig {
     pub max_feeds: usize,
     /// How long an unanswered call rings (45 s).
     pub ring_timeout: Duration,
+    /// Pub: accept joins from anyone (no invite nonce needed). Off with
+    /// `hop-pub --invite-only`.
+    pub open_joins: bool,
+    /// Pub: most members (feeds it follows) it accepts.
+    pub max_members: usize,
 }
 
 impl Default for NetConfig {
@@ -106,6 +111,8 @@ impl Default for NetConfig {
             prune: true,
             max_feeds: hop_proto::wire::MAX_HELLO_FEEDS,
             ring_timeout: crate::call::RING_TIMEOUT,
+            open_joins: true,
+            max_members: 100_000,
         }
     }
 }
@@ -266,6 +273,27 @@ impl Net {
 
     /// Send an invite acceptance now if connected, otherwise dial (the
     /// acceptance is sent on connect from the pending list).
+    /// Invalid messages received from `peer` (a misbehaving pub is dropped).
+    pub fn bad_data_from(&self, peer: &PublicKey) -> u32 {
+        self.shared.bad_data_from(peer)
+    }
+
+    /// Consecutive failed dials to `peer`.
+    pub fn dial_failures(&self, peer: &PublicKey) -> u32 {
+        self.shared.dial_failures(peer)
+    }
+
+    /// A cheap handle for async work outside the node's lock (pub probes).
+    pub fn handle(&self) -> NetHandle {
+        NetHandle(self.shared.clone())
+    }
+
+    /// While restoring my feed, hold back publishing on behalf of peers
+    /// (invite accepts); `false` replays what waited.
+    pub fn set_restoring(&self, on: bool) {
+        self.shared.set_restoring(on);
+    }
+
     pub fn accept_invite(&self, inviter: PublicKey, nonce: [u8; 16]) {
         self.shared.accept_invite(inviter, nonce);
     }
@@ -393,6 +421,32 @@ impl Drop for Net {
 
 fn call_id(s: &str) -> Result<hop_proto::call::CallId, String> {
     call::parse_call_id(s).ok_or_else(|| "not a call id".to_string())
+}
+
+/// Clonable handle to a running network for async helpers.
+#[derive(Clone)]
+pub struct NetHandle(Arc<Shared>);
+
+impl NetHandle {
+    /// Dials `peer` once on the sync ALPN and reports the handshake time,
+    /// without registering a sync connection (pub health checks).
+    pub async fn probe(&self, peer: PublicKey, timeout: Duration) -> Option<Duration> {
+        let id = iroh::PublicKey::from_bytes(peer.as_bytes()).ok()?;
+        let t = std::time::Instant::now();
+        let conn = tokio::time::timeout(
+            timeout,
+            self.0
+                .endpoint
+                .connect(EndpointAddr::new(id), hop_proto::wire::ALPN),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        let rtt = t.elapsed();
+        conn.close(0u32.into(), b"probe");
+        Some(rtt)
+    }
+
 }
 
 pub fn to_invite_addr(addr: &EndpointAddr) -> InviteAddr {

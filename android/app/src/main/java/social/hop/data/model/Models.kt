@@ -311,6 +311,12 @@ sealed interface HopEvent {
 }
 
 /** Mirrors `HopError` from the core. */
+/** A pub from the default list (`pubs.json`), validated by the core. */
+data class DefaultPub(val name: String, val invite: String, val feed: FeedId)
+
+/** A pub this node uses. [auto]: chosen automatically from a pub directory. */
+data class PubInfo(val feed: FeedId, val name: String?, val auto: Boolean, val connected: Boolean)
+
 sealed class HopException(message: String) : Exception(message) {
     class Invalid(message: String) : HopException(message)
     class NotFound(message: String = "Not found") : HopException(message)

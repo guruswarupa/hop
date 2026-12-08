@@ -133,7 +133,19 @@ pub(crate) struct Shared {
     pub calls: crate::call::Calls,
     /// The runtime the network runs on (API calls may come from other threads).
     pub rt: tokio::runtime::Handle,
+    /// Restoring my own feed from peers (a pub moved to a new machine with
+    /// only its key): publishing now would fork my chain, so invite accepts
+    /// wait in `deferred_accepts` until the restore is over.
+    pub restoring: AtomicBool,
+    pub deferred_accepts: Mutex<Vec<(PublicKey, [u8; 16])>>,
+    /// Pub side: recent new-member joins (rate limit).
+    pub joins: Mutex<std::collections::VecDeque<Instant>>,
+    /// Invalid messages (bad signature, malformed) received per peer.
+    pub bad_data: Mutex<HashMap<PublicKey, u32>>,
 }
+
+/// New members a pub accepts per minute.
+pub(crate) const JOINS_PER_MINUTE: usize = 30;
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -171,6 +183,10 @@ impl Shared {
             fetcher,
             calls: Default::default(),
             rt: tokio::runtime::Handle::current(),
+            restoring: AtomicBool::new(false),
+            deferred_accepts: Mutex::new(Vec::new()),
+            joins: Mutex::new(Default::default()),
+            bad_data: Mutex::new(HashMap::new()),
         });
         shared.compute_set().map_err(NetError::Store)?;
         Ok((shared, fetch_rx))
@@ -265,10 +281,6 @@ impl Shared {
 
     pub fn connected_peers(&self) -> Vec<PublicKey> {
         lock(&self.conns).keys().copied().collect()
-    }
-
-    pub fn outbound_count(&self) -> usize {
-        lock(&self.conns).values().filter(|p| p.outbound).count()
     }
 
     pub fn inbound_count(&self) -> usize {
@@ -435,8 +447,16 @@ impl Shared {
                         add(&self.stats.msgs_rejected, 1);
                         gap = true;
                     }
+                    Err(hop_store::StoreError::Rejected(hop_store::Reject::ForkDetected(seq)))
+                        if self.forked_me(seq) =>
+                    {
+                        add(&self.stats.msgs_rejected, 1);
+                    }
                     Err(e) => {
                         add(&self.stats.msgs_rejected, 1);
+                        if matches!(e, hop_store::StoreError::Invalid(_)) {
+                            *lock(&self.bad_data).entry(from.remote).or_insert(0) += 1;
+                        }
                         tracing::debug!("rejected message from {:?}: {e}", from.remote);
                     }
                 }
@@ -461,17 +481,45 @@ impl Shared {
         let remote = peer.remote;
         let published = {
             let mut store = self.store();
-            match store.has_invite(&nonce) {
-                Ok(true) => {}
-                _ => {
-                    tracing::info!("unknown invite nonce from {remote:?}");
-                    return;
-                }
+            // Open pubs accept anyone (joining by node id alone); otherwise
+            // the nonce must be one of my invites.
+            let known = store.has_invite(&nonce).unwrap_or(false)
+                || (self.cfg.is_pub
+                    && (self.cfg.open_joins
+                        || nonce == hop_proto::invite::pub_nonce(store.identity())));
+            if !known {
+                tracing::info!("unknown invite nonce from {remote:?}");
+                return;
+            }
+            if self.restoring.load(Ordering::Relaxed) {
+                tracing::info!("invite accept from {remote:?} deferred until my feed is restored");
+                lock(&self.deferred_accepts).push((remote, nonce));
+                return;
             }
             if store.is_blocked(&remote).unwrap_or(true) {
                 return;
             }
             let already = store.follows(&self.me, &remote).unwrap_or(false);
+            if !already && self.cfg.is_pub {
+                let members = store.follows_of(&self.me).map(|v| v.len()).unwrap_or(0);
+                if members >= self.cfg.max_members {
+                    tracing::warn!("member limit ({}) reached; not accepting {remote:?}", self.cfg.max_members);
+                    return;
+                }
+                let mut joins = lock(&self.joins);
+                let now = Instant::now();
+                while joins
+                    .front()
+                    .is_some_and(|t| now.duration_since(*t) > std::time::Duration::from_secs(60))
+                {
+                    joins.pop_front();
+                }
+                if joins.len() >= JOINS_PER_MINUTE {
+                    tracing::info!("join rate limit; {remote:?} will retry on its next connection");
+                    return;
+                }
+                joins.push_back(now);
+            }
             let msg = if already {
                 None
             } else {
@@ -490,6 +538,46 @@ impl Shared {
         }
         let _ = peer.control.try_send(Frame::InviteAccepted { nonce });
         self.emit(NetEvent::InviteAccepted { peer: remote });
+    }
+
+    /// True (and a loud error) if my own feed is now forked at `seq`:
+    /// another node is publishing with my key.
+    fn forked_me(&self, seq: u64) -> bool {
+        if self.store().my_fork().ok().flatten().is_none() {
+            return false;
+        }
+        tracing::error!(
+            seq,
+            "FORK: another node is publishing with this node's identity (my feed forked at seq {seq}). \
+             Two machines are running the same identity. Publishing is stopped: stop the other \
+             instance, keep one data directory, and restart."
+        );
+        true
+    }
+
+    /// Invalid messages this peer sent (bad signatures, malformed data).
+    pub fn bad_data_from(&self, peer: &PublicKey) -> u32 {
+        lock(&self.bad_data).get(peer).copied().unwrap_or(0)
+    }
+
+    /// Consecutive failed dials to `peer` (0 once a dial succeeds).
+    pub fn dial_failures(&self, peer: &PublicKey) -> u32 {
+        lock(&self.backoff).get(peer).map(|b| b.failures).unwrap_or(0)
+    }
+
+    /// Restore finished (or started): replay invite accepts that waited.
+    pub fn set_restoring(&self, on: bool) {
+        self.restoring.store(on, Ordering::Relaxed);
+        if on {
+            return;
+        }
+        let deferred: Vec<_> = lock(&self.deferred_accepts).drain(..).collect();
+        for (remote, nonce) in deferred {
+            let peer = lock(&self.conns).get(&remote).cloned();
+            if let Some(p) = peer {
+                self.handle_accept_invite(&p, nonce);
+            }
+        }
     }
 
     pub fn handle_invite_accepted(&self, remote: PublicKey, nonce: [u8; 16]) {
