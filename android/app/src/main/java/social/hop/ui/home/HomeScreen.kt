@@ -134,7 +134,10 @@ fun HomeScreen() {
     val networkList = rememberLazyListState()
     val reach by vm.reach.collectAsStateWithLifecycle()
 
-    LaunchedEffect(justPosted) {
+    // Your new post lands at the top: scroll there once it's in the list (a list
+    // keeps its anchor item in view when rows are inserted above it).
+    val postedInList = justPosted != null && following.items.any { it.id == justPosted }
+    LaunchedEffect(justPosted, postedInList) {
         if (justPosted != null) {
             pager.scrollToPage(0)
             followingList.animateScrollToItem(0)
