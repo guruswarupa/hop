@@ -69,7 +69,7 @@ internal object RustV02 {
     fun groups(n: HopNode): List<Group> = emptyList()
     fun groupMessages(n: HopNode, groupId: String, limit: Int): List<GroupMessage> = old()
     fun sendGroupMessage(n: HopNode, groupId: String, text: String): GroupMessage = old()
-    fun callStart(n: HopNode, feed: FeedId, video: Boolean): String = old()
+    fun callStart(n: HopNode, feed: FeedId, video: Boolean, session: String?): String = old()
     fun callAccept(n: HopNode, callId: String, video: Boolean): Unit = old()
     fun callDecline(n: HopNode, callId: String): Unit = old()
     fun callEnd(n: HopNode, callId: String): Unit = old()

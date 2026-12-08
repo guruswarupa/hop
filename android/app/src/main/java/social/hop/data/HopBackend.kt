@@ -146,8 +146,14 @@ interface HopBackend {
 
     // ---- 0.2: calls ---------------------------------------------------------------
 
-    /** Returns the call id. Progress arrives as [HopEvent.CallChanged]. */
-    suspend fun callStart(feed: FeedId, video: Boolean): String
+    /**
+     * Returns the call id. Progress arrives as [HopEvent.CallChanged]. With a [session] this is one
+     * leg of a group call: a phone may be in several calls at once only within one session.
+     */
+    suspend fun callStart(feed: FeedId, video: Boolean, session: String? = null): String
+
+    /** A fresh id for a new group call (24 lowercase hex characters). */
+    fun callNewSession(): String = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     suspend fun callAccept(callId: String, video: Boolean)
     suspend fun callDecline(callId: String)
     suspend fun callEnd(callId: String)

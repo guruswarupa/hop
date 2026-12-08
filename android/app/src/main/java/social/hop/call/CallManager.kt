@@ -20,6 +20,17 @@ import social.hop.data.model.CallUpdate
 import social.hop.data.model.HopEvent
 import social.hop.data.model.Profile
 
+/** One person's connection in a group call. */
+data class Leg(
+    val callId: String,
+    val peer: Profile,
+    val state: CallState,
+    val remoteMuted: Boolean = false,
+    val remoteCameraOn: Boolean = false,
+    /** Width and height of their picture once decoding starts. */
+    val remoteSize: Pair<Int, Int>? = null,
+)
+
 /** Everything the call screen shows. */
 data class CallUi(
     val callId: String,
@@ -39,9 +50,17 @@ data class CallUi(
     val stats: CallStats? = null,
     /** Width and height of the remote picture once decoding starts. */
     val remoteSize: Pair<Int, Int>? = null,
+    /** Set for a group call: the session id (also this call's [callId]). */
+    val session: String? = null,
+    val groupName: String? = null,
+    /** A group call's connections, one per other person. */
+    val legs: List<Leg> = emptyList(),
 ) {
     val ended: Boolean get() = state is CallState.Ended
     val ringing: Boolean get() = state == CallState.Incoming
+    val isGroup: Boolean get() = session != null
+    /** Everyone still in (or joining) the group call. */
+    val liveLegs: List<Leg> get() = legs.filter { it.state !is CallState.Ended }
 }
 
 /** How the connection is doing, from the core's stats. */
@@ -77,8 +96,12 @@ class CallManager(
     private var audio: AudioEngine? = null
     private var camera: CameraCapture? = null
     private var encoder: H264Encoder? = null
-    private var decoder: H264Decoder? = null
-    private var remoteSurface: Surface? = null
+    /** One video decoder (and the view surface it draws on) per person. */
+    private val decoders = HashMap<String, H264Decoder>()
+    private val surfaces = HashMap<String, Surface>()
+    private val bitrateHints = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** Group calls this phone declined or let ring out: later offers of the mesh are turned away silently. */
+    private val rejectedSessions = HashSet<String>()
     private var statsJob: Job? = null
     private var clearJob: Job? = null
     private var proximity: PowerManager.WakeLock? = null
@@ -88,15 +111,18 @@ class CallManager(
 
     private val media = object : CallMediaListener {
         override fun onAudio(callId: String, pcm: ShortArray) {
-            if (callId == _state.value?.callId) audio?.play(pcm)
+            val s = _state.value ?: return
+            if (s.callId == callId || s.legs.any { it.callId == callId }) audio?.play(callId, pcm)
         }
 
         override fun onVideo(callId: String, frame: ByteArray, keyframe: Boolean, tsUs: Long) {
-            if (callId == _state.value?.callId) synchronized(lock) { decoder }?.push(frame, keyframe, tsUs)
+            synchronized(lock) { decoders[callId] }?.push(frame, keyframe, tsUs)
         }
 
         override fun onBitrateHint(callId: String, kbps: Int) {
-            encoder?.setBitrate(kbps)
+            bitrateHints[callId] = kbps
+            // One encoder feeds everyone: follow the weakest link.
+            encoder?.setBitrate(bitrateHints.values.min())
         }
 
         override fun onKeyframeRequest(callId: String) {
@@ -115,6 +141,7 @@ class CallManager(
         profiles[feed] ?: backend.profile(feed).also { profiles[feed] = it }
 
     private suspend fun onUpdate(u: CallUpdate) {
+        if (u.session != null) return onGroupUpdate(u)
         val current = _state.value
         // A call we already closed locally (hang up, decline) may still echo its end.
         if (current != null && current.callId == u.callId && current.ended) return
@@ -182,6 +209,7 @@ class CallManager(
 
     fun accept(video: Boolean) {
         val s = _state.value ?: return
+        if (s.isGroup) return acceptGroup(s, video)
         answerRequested.value = false
         _state.value = s.copy(cameraOn = video, video = s.video || video, state = CallState.Connecting)
         ringer?.stop()
@@ -193,6 +221,7 @@ class CallManager(
 
     fun decline() {
         val s = _state.value ?: return
+        if (s.isGroup) return declineGroup(s)
         ringer?.stop()
         scope.launch {
             runCatching { backend.callDecline(s.callId) }
@@ -202,6 +231,7 @@ class CallManager(
 
     fun end() {
         val s = _state.value ?: return
+        if (s.isGroup) return endGroup(s)
         scope.launch {
             runCatching { backend.callEnd(s.callId) }
             if (_state.value?.callId == s.callId && _state.value?.ended == false) finish(s.copy(state = CallState.Ended("hangup")), missed = false)
@@ -213,7 +243,7 @@ class CallManager(
         val muted = !s.muted
         audio?.muted = muted
         _state.value = s.copy(muted = muted)
-        scope.launch { runCatching { backend.callSetMuted(s.callId, muted) } }
+        scope.launch { ids(s).forEach { id -> runCatching { backend.callSetMuted(id, muted) } } }
     }
 
     fun setRoute(route: AudioRoute) {
@@ -242,7 +272,7 @@ class CallManager(
             stopCamera()
         }
         updateProximity()
-        scope.launch { runCatching { backend.callSetCamera(s.callId, on) } }
+        scope.launch { ids(s).forEach { id -> runCatching { backend.callSetCamera(id, on) } } }
         CallService.update(context, _state.value!!)
     }
 
@@ -266,37 +296,68 @@ class CallManager(
 
     /** The remote video view's surface is gone; ignored if a newer view has already taken over. */
     fun clearRemoteSurface(surface: Surface) {
+        _state.value?.callId?.let { clearRemoteSurface(it, surface) }
+    }
+
+    fun clearRemoteSurface(callId: String, surface: Surface) {
         synchronized(lock) {
-            if (remoteSurface !== surface) return
-            decoder?.release()
-            decoder = null
-            remoteSurface = null
+            if (surfaces[callId] !== surface) return
+            decoders.remove(callId)?.release()
+            surfaces.remove(callId)
         }
     }
 
     /** The remote video view's surface is ready (or gone, with null). */
     fun setRemoteSurface(surface: Surface?) {
-        synchronized(lock) {
-            decoder?.release()
-            decoder = null
-            remoteSurface = surface
-            if (surface != null) decoder = newDecoder(surface)
-        }
-        _state.value?.let { if (surface != null) runCatching { backend.callRequestKeyframe(it.callId) } }
+        _state.value?.callId?.let { setRemoteSurface(it, surface) }
     }
 
-    private fun newDecoder(surface: Surface): H264Decoder = H264Decoder(
+    /** The surface where [callId]'s picture is drawn (one per person in a group call). */
+    fun setRemoteSurface(callId: String, surface: Surface?) {
+        synchronized(lock) {
+            decoders.remove(callId)?.release()
+            if (surface != null) {
+                surfaces[callId] = surface
+                decoders[callId] = newDecoder(callId, surface)
+            } else {
+                surfaces.remove(callId)
+            }
+        }
+        if (surface != null) scope.launch { runCatching { backend.callRequestKeyframe(callId) } }
+    }
+
+    private fun newDecoder(callId: String, surface: Surface): H264Decoder = H264Decoder(
         surface,
-        onSize = { w, h -> _state.update { it?.copy(remoteSize = w to h) } },
-        needKeyframe = { _state.value?.let { runCatching { backend.callRequestKeyframe(it.callId) } } },
+        onSize = { w, h -> _state.update { cur -> cur?.withRemoteSize(callId, w to h) } },
+        needKeyframe = { runCatching { backend.callRequestKeyframe(callId) } },
     )
+
+    private fun CallUi.withRemoteSize(callId: String, size: Pair<Int, Int>): CallUi =
+        if (isGroup) copy(legs = legs.map { if (it.callId == callId) it.copy(remoteSize = size) else it }) else copy(remoteSize = size)
+
+    private fun releaseDecoder(callId: String) {
+        synchronized(lock) {
+            decoders.remove(callId)?.release()
+            surfaces.remove(callId)
+        }
+        bitrateHints.remove(callId)
+    }
+
+    /** The calls behind the screen: one for a one-to-one call, one per person in a group call. */
+    private fun ids(s: CallUi): List<String> = if (s.isGroup) s.liveLegs.map { it.callId } else listOf(s.callId)
+
+    /** Where microphone and camera go: every connection that is up or coming up. */
+    private fun sendIds(): List<String> {
+        val s = _state.value ?: return emptyList()
+        return if (s.isGroup) s.legs.filter { it.state == CallState.Active || it.state == CallState.Connecting }.map { it.callId } else listOf(s.callId)
+    }
 
     // ---- Media -----------------------------------------------------------------------------
 
     private fun startMedia(s: CallUi) {
         val ctx = context ?: return
         if (audio == null) {
-            audio = AudioEngine(ctx) { pcm -> backend.callSendAudio(s.callId, pcm) }.also {
+            audio = AudioEngine(ctx) { pcm -> sendIds().forEach { id -> backend.callSendAudio(id, pcm) } }.also {
                 it.muted = s.muted
                 it.onRoutesChanged = { route, routes ->
                     _state.update { cur -> cur?.copy(route = route, routes = routes) }
@@ -315,7 +376,7 @@ class CallManager(
         val s = _state.value ?: return
         if (!previewOnly && encoder == null) {
             encoder = runCatching {
-                H264Encoder(surfaceInput = false, kbps = VideoSpec.START_KBPS) { frame, key, ts -> backend.callSendVideo(s.callId, frame, key, ts) }
+                H264Encoder(surfaceInput = false, kbps = VideoSpec.START_KBPS) { frame, key, ts -> sendIds().forEach { id -> backend.callSendVideo(id, frame, key, ts) } }
             }.getOrNull()
         }
         val cam = camera ?: CameraCapture(ctx) { y, u, v, ts -> encoder?.input(y, u, v, ts) }.also { camera = it }
@@ -335,7 +396,8 @@ class CallManager(
             while (isActive) {
                 val s = _state.value ?: break
                 if (s.state != CallState.Active) break
-                runCatching { backend.callStats(s.callId) }.onSuccess { st -> _state.update { it?.copy(stats = st) } }
+                val statsId = if (s.isGroup) s.legs.firstOrNull { it.state == CallState.Active }?.callId else s.callId
+                if (statsId != null) runCatching { backend.callStats(statsId) }.onSuccess { st -> _state.update { it?.copy(stats = st) } }
                 delay(2_000)
             }
         }
@@ -367,9 +429,11 @@ class CallManager(
         encoder?.release()
         encoder = null
         synchronized(lock) {
-            decoder?.release()
-            decoder = null
+            decoders.values.forEach { it.release() }
+            decoders.clear()
+            surfaces.clear()
         }
+        bitrateHints.clear()
         updateProximity()
         proximity?.let { runCatching { it.release() } }
         proximity = null
@@ -388,7 +452,189 @@ class CallManager(
         }
     }
 
+    // ---- Group calls ------------------------------------------------------------------------
+
+    /**
+     * Starts a group call: rings every other member of [group] in one session. The session is the
+     * group's id, so everyone who gets a ring can find the group (and who else to connect to).
+     */
+    suspend fun placeGroup(group: social.hop.data.model.Group, video: Boolean): Result<Unit> = runCatching {
+        if (_state.value?.let { !it.ended } == true) error("You're already in a call")
+        val me = backend.me()
+        val others = group.members.filter { it.feed != me.feed }
+        if (others.isEmpty()) error("There is nobody else in this group")
+        if (others.size + 1 > MAX_GROUP_CALL) error("Group calls are for up to $MAX_GROUP_CALL people")
+        val session = group.id.take(SESSION_LEN)
+        rejectedSessions.remove(session)
+        clearJob?.cancel()
+        minimized.value = false
+        val legs = ArrayList<Leg>()
+        for (m in others) {
+            profiles[m.feed] = m
+            runCatching { backend.callStart(m.feed, video, session) }.onSuccess { legs += Leg(it, m, CallState.Outgoing) }
+        }
+        if (legs.isEmpty()) error("Couldn't reach anyone in the group")
+        _state.value = CallUi(
+            callId = session, peer = legs.first().peer, outgoing = true, state = CallState.Outgoing,
+            video = video, cameraOn = video, session = session, groupName = group.name, legs = legs,
+        )
+        CallService.start(context, _state.value!!)
+        if (video) startCamera(previewOnly = true)
+    }
+
+    private fun aggregate(legs: List<Leg>, cur: CallUi): CallState {
+        val live = legs.filter { it.state !is CallState.Ended }
+        return when {
+            live.isEmpty() -> CallState.Ended((legs.lastOrNull()?.state as? CallState.Ended)?.reason ?: "ended")
+            live.any { it.state == CallState.Active } -> CallState.Active
+            cur.state == CallState.Incoming && live.any { it.state == CallState.Incoming } -> CallState.Incoming
+            live.any { it.state == CallState.Connecting } -> CallState.Connecting
+            live.any { it.state == CallState.Ringing } -> CallState.Ringing
+            else -> CallState.Outgoing
+        }
+    }
+
+    private suspend fun onGroupUpdate(u: CallUpdate) {
+        val session = u.session ?: return
+        val cur = _state.value
+        if (cur == null || cur.ended) {
+            // Only a new invitation starts anything; echoes of calls we closed are ignored.
+            if (u.state != CallState.Incoming) return
+            if (session in rejectedSessions) {
+                runCatching { backend.callDecline(u.callId) }
+                return
+            }
+            val peer = runCatching { profileOf(u.peer) }.getOrNull() ?: return
+            val group = runCatching { backend.groups() }.getOrNull()?.firstOrNull { it.id.startsWith(session) }
+            clearJob?.cancel()
+            minimized.value = false
+            val ui = CallUi(
+                callId = session, peer = peer, outgoing = false, state = CallState.Incoming, video = u.video, cameraOn = false,
+                session = session, groupName = group?.name,
+                legs = listOf(Leg(u.callId, peer, CallState.Incoming, u.remoteMuted, u.remoteCameraOn)),
+            )
+            _state.value = ui
+            ringer?.start()
+            notifications?.incoming(ui)
+            return
+        }
+        if (cur.session != session) {
+            // Busy with another call.
+            if (u.state == CallState.Incoming) runCatching { backend.callDecline(u.callId) }
+            return
+        }
+        val known = cur.legs.firstOrNull { it.callId == u.callId }
+        if (known?.state is CallState.Ended) return
+        val joined = cur.state != CallState.Incoming
+        val dialedUs = known == null && u.state == CallState.Incoming
+        // Someone in the call connects to us as the group forms: we are in, so pick up.
+        if (dialedUs && joined) scope.launch { runCatching { backend.callAccept(u.callId, cur.cameraOn) } }
+        val peer = known?.peer ?: runCatching { profileOf(u.peer) }.getOrNull() ?: return
+        val legState = if (dialedUs && joined) CallState.Connecting else u.state
+        val leg = Leg(u.callId, peer, legState, u.remoteMuted, u.remoteCameraOn, known?.remoteSize)
+        val legs = if (known == null) cur.legs + leg else cur.legs.map { if (it.callId == u.callId) leg else it }
+        val state = aggregate(legs, cur)
+        val next = cur.copy(
+            legs = legs,
+            state = state,
+            video = cur.video || u.video,
+            remoteCameraOn = legs.any { it.remoteCameraOn },
+            remoteMuted = legs.filter { it.state !is CallState.Ended }.let { l -> l.isNotEmpty() && l.all { it.remoteMuted } },
+            activeSince = if (state == CallState.Active) cur.activeSince ?: clock() else cur.activeSince,
+        )
+        _state.value = next
+        if (legState is CallState.Ended) {
+            audio?.removeLeg(u.callId)
+            releaseDecoder(u.callId)
+        }
+        when {
+            state is CallState.Ended -> {
+                if (cur.state == CallState.Incoming) rejectedSessions += session
+                finish(next, missed = cur.state == CallState.Incoming && state.reason != "declined")
+            }
+            state == CallState.Active && cur.state != CallState.Active -> {
+                ringer?.stop()
+                notifications?.cancelIncoming()
+                startMedia(next)
+                if (next.cameraOn && next.video) startCamera()
+                startStats()
+                CallService.update(context, next)
+                connectMesh()
+            }
+            legState == CallState.Active && known?.state != CallState.Active -> {
+                // A newcomer needs a picture to start from.
+                encoder?.requestKeyframe()
+                startStats()
+            }
+        }
+    }
+
+    /**
+     * Connects to the other members we have no connection with yet. Of any two people in a group
+     * call the one with the smaller feed id dials, so each pair is connected exactly once; the
+     * other picks up. Members who turned the call down turn this down silently.
+     */
+    private fun connectMesh() {
+        scope.launch {
+            val s = _state.value ?: return@launch
+            val session = s.session ?: return@launch
+            if (s.ended || s.state == CallState.Incoming) return@launch
+            val me = runCatching { backend.me() }.getOrNull() ?: return@launch
+            val group = runCatching { backend.groups() }.getOrNull()?.firstOrNull { it.id.startsWith(session) } ?: return@launch
+            for (m in group.members) {
+                if (m.feed <= me.feed) continue
+                val cur = _state.value ?: return@launch
+                if (cur.session != session || cur.ended) return@launch
+                if (cur.legs.any { it.peer.feed == m.feed && it.state !is CallState.Ended }) continue
+                profiles[m.feed] = m
+                val id = runCatching { backend.callStart(m.feed, cur.video, session) }.getOrNull() ?: continue
+                _state.update { c ->
+                    if (c?.session == session && c.legs.none { it.callId == id }) c.copy(legs = c.legs + Leg(id, m, CallState.Outgoing)) else c
+                }
+            }
+        }
+    }
+
+    private fun acceptGroup(s: CallUi, video: Boolean) {
+        answerRequested.value = false
+        val incoming = s.legs.filter { it.state == CallState.Incoming }
+        _state.value = s.copy(
+            cameraOn = video, video = s.video || video, state = CallState.Connecting,
+            legs = s.legs.map { if (it.state == CallState.Incoming) it.copy(state = CallState.Connecting) else it },
+        )
+        ringer?.stop()
+        notifications?.cancelIncoming()
+        CallService.start(context, _state.value!!)
+        if (video) startCamera(previewOnly = true)
+        scope.launch {
+            incoming.forEach { runCatching { backend.callAccept(it.callId, video) } }
+            connectMesh()
+        }
+    }
+
+    private fun declineGroup(s: CallUi) {
+        ringer?.stop()
+        rejectedSessions += s.session!!
+        scope.launch {
+            s.liveLegs.forEach { runCatching { backend.callDecline(it.callId) } }
+            if (_state.value?.callId == s.callId && _state.value?.ended == false) finish(s.copy(state = CallState.Ended("declined")), missed = false)
+        }
+    }
+
+    private fun endGroup(s: CallUi) {
+        scope.launch {
+            s.liveLegs.forEach { leg ->
+                runCatching { if (leg.state == CallState.Incoming) backend.callDecline(leg.callId) else backend.callEnd(leg.callId) }
+            }
+            if (_state.value?.callId == s.callId && _state.value?.ended == false) finish(s.copy(state = CallState.Ended("hangup")), missed = false)
+        }
+    }
+
     companion object {
+        /** Most people in one group call, counting yourself. */
+        const val MAX_GROUP_CALL = 4
+        private const val SESSION_LEN = 24
+
         /** How long "Call ended" stays on screen. */
         const val ENDED_LINGER_MS = 1_600L
     }

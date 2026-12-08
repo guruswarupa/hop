@@ -220,8 +220,20 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
         }, "hop-call-speaker").apply { start() }
     }
 
+    /** The legs of a group call, mixed into the one playback stream. */
+    private val mixer = LegMixer { enqueue(it) }
+
+    /** Audio from one leg of the call. With a single leg this is a straight pass-through. */
+    fun play(leg: String, pcm: ShortArray) {
+        if (!running) return
+        mixer.push(leg, pcm)
+    }
+
+    /** A leg left the call. */
+    fun removeLeg(leg: String) = mixer.remove(leg)
+
     /** From the core thread: never blocks. Drops the oldest frame when the queue is full. */
-    fun play(pcm: ShortArray) {
+    private fun enqueue(pcm: ShortArray) {
         if (!running) return
         rxFrames.incrementAndGet()
         if (!incoming.offer(pcm)) {
@@ -292,6 +304,7 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
         track?.release()
         track = null
         incoming.clear()
+        mixer.clear()
         if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice() else {
             am.isSpeakerphoneOn = false
             if (am.isBluetoothScoOn) { am.isBluetoothScoOn = false; am.stopBluetoothSco() }

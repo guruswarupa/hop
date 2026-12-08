@@ -50,6 +50,7 @@ internal object RustV02 {
                 video = e.video,
                 remoteMuted = e.remoteMuted,
                 remoteCameraOn = e.remoteCameraOn,
+                session = e.session,
             ),
         )
     }
@@ -166,7 +167,8 @@ internal object RustV02 {
 
     // ---- calls ----------------------------------------------------------------------
 
-    fun callStart(n: HopNode, feed: FeedId, video: Boolean): String = n.callStart(feed, video)
+    fun callStart(n: HopNode, feed: FeedId, video: Boolean, session: String?): String =
+        if (session == null) n.callStart(feed, video) else n.callStartSession(feed, video, session)
     fun callAccept(n: HopNode, callId: String, video: Boolean) = n.callAccept(callId, video)
     fun callDecline(n: HopNode, callId: String) = n.callDecline(callId)
     fun callEnd(n: HopNode, callId: String) = n.callEnd(callId)

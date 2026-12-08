@@ -1083,7 +1083,7 @@ class FakeBackend(
         override fun onBitrateHint(callId: String, kbps: Int) { mediaListener?.onBitrateHint(callId, kbps) }
     }
 
-    override suspend fun callStart(feed: FeedId, video: Boolean): String {
+    override suspend fun callStart(feed: FeedId, video: Boolean, session: String?): String {
         val c = io {
             requireMe()
             val hop = hopOf(feed)

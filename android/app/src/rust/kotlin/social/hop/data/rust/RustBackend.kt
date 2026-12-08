@@ -206,7 +206,7 @@ class RustBackend(
     override suspend fun groups(): List<Group> = call { RustV02.groups(this) }
     override suspend fun groupMessages(groupId: String, limit: Int): List<GroupMessage> = call { RustV02.groupMessages(this, groupId, limit) }
     override suspend fun sendGroupMessage(groupId: String, text: String): GroupMessage = call { RustV02.sendGroupMessage(this, groupId, text) }
-    override suspend fun callStart(feed: FeedId, video: Boolean): String = call { RustV02.callStart(this, feed, video) }
+    override suspend fun callStart(feed: FeedId, video: Boolean, session: String?): String = call { RustV02.callStart(this, feed, video, session) }
     override suspend fun callAccept(callId: String, video: Boolean) = call { RustV02.callAccept(this, callId, video) }
     override suspend fun callDecline(callId: String) = call { RustV02.callDecline(this, callId) }
     override suspend fun callEnd(callId: String) = call { RustV02.callEnd(this, callId) }
