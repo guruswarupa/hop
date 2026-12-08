@@ -1,5 +1,11 @@
 package social.hop.ui.messages
 
+import social.hop.ui.compose.MentionSuggestions
+import social.hop.ui.compose.MentionSuggest
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.scaleIn
@@ -272,10 +278,32 @@ private fun Bubble(m: ChatMessage, startsGroup: Boolean, endsGroup: Boolean, pen
 }
 
 @Composable
-internal fun Composer(draft: String, enabled: Boolean, canSend: Boolean, onDraft: (String) -> Unit, onSend: () -> Unit) {
+internal fun Composer(
+    draft: String,
+    enabled: Boolean,
+    canSend: Boolean,
+    onDraft: (String) -> Unit,
+    onSend: () -> Unit,
+    /** People who can be tagged with `@`. Empty (the default) turns suggestions off. */
+    members: List<Profile> = emptyList(),
+) {
     val c = HopTheme.colors
+    var selection by remember { mutableStateOf(TextRange(draft.length)) }
+    val cursor = selection.end.coerceAtMost(draft.length)
+    val value = TextFieldValue(draft, TextRange(selection.start.coerceAtMost(draft.length), cursor))
+    val suggestions = remember(members, draft, cursor) {
+        if (members.isEmpty()) emptyList() else MentionSuggest.active(draft, cursor)?.let { MentionSuggest.rank(members, it.query) } ?: emptyList()
+    }
     Column(Modifier.background(c.background).windowInsetsPadding(WindowInsets.navigationBars)) {
         Hairline()
+        if (suggestions.isNotEmpty()) {
+            MentionSuggestions(suggestions) { person ->
+                val (text, at) = MentionSuggest.insert(draft, MentionSuggest.active(draft, cursor)!!, cursor, person.handle)
+                selection = TextRange(at)
+                onDraft(text)
+            }
+            Hairline()
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
             Box(
                 Modifier
@@ -288,8 +316,8 @@ internal fun Composer(draft: String, enabled: Boolean, canSend: Boolean, onDraft
                     Text(if (enabled) "Message" else "Out of reach", style = HopTheme.type.body, color = c.tertiary)
                 }
                 BasicTextField(
-                    value = draft,
-                    onValueChange = onDraft,
+                    value = value,
+                    onValueChange = { selection = it.selection; onDraft(it.text) },
                     enabled = enabled,
                     textStyle = HopTheme.type.body.copy(color = c.text),
                     cursorBrush = SolidColor(c.accent),

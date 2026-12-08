@@ -339,7 +339,7 @@ private fun audienceLine(me: Profile?, replyTo: Post?): String {
 
 /** People matching the `@word` being typed, above the keyboard. Tap one to tag them. */
 @Composable
-private fun MentionSuggestions(people: List<Profile>, onPick: (Profile) -> Unit) {
+internal fun MentionSuggestions(people: List<Profile>, onPick: (Profile) -> Unit) {
     val c = HopTheme.colors
     Column(Modifier.fillMaxWidth().testTag("mention-suggestions")) {
         people.forEach { p ->
