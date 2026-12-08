@@ -98,6 +98,10 @@ class CallManager(
         override fun onBitrateHint(callId: String, kbps: Int) {
             encoder?.setBitrate(kbps)
         }
+
+        override fun onKeyframeRequest(callId: String) {
+            encoder?.requestKeyframe()
+        }
     }
 
     fun start() {

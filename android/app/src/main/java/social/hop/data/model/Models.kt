@@ -270,6 +270,8 @@ interface CallMediaListener {
     /** One encoded H.264 access unit (Annex B). */
     fun onVideo(callId: String, frame: ByteArray, keyframe: Boolean, tsUs: Long)
     fun onBitrateHint(callId: String, kbps: Int)
+    /** The peer needs a keyframe (lost sync, or frames dropped under congestion). */
+    fun onKeyframeRequest(callId: String) {}
 }
 
 data class Conversation(

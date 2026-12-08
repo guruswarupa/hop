@@ -143,8 +143,11 @@ fun callStatus(call: CallUi, now: Long): String = when (val s = call.state) {
     CallState.Active -> duration(now - (call.activeSince ?: now))
     is CallState.Ended -> when (s.reason) {
         "declined" -> if (call.outgoing) "Declined" else "Call ended"
-        "missed", "timeout", "no_answer" -> if (call.outgoing) "No answer" else "Missed call"
+        "missed", "timeout", "no answer", "no_answer" -> if (call.outgoing) "No answer" else "Missed call"
         "busy" -> "Busy"
+        "unreachable" -> "Couldn't reach ${call.peer.name.substringBefore(' ')}"
+        "refused" -> "Calls are only for people within two hops"
+        "connection lost" -> "Connection lost"
         else -> "Call ended"
     }
 }

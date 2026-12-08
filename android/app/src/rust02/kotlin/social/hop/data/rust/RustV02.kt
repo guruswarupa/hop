@@ -204,6 +204,10 @@ internal object RustV02 {
                 override fun onBitrateHint(callId: String, kbps: UInt) {
                     listener()?.onBitrateHint(callId, kbps.toInt())
                 }
+
+                override fun onKeyframeRequest(callId: String) {
+                    listener()?.onKeyframeRequest(callId)
+                }
             },
         )
     }
