@@ -118,6 +118,13 @@ class SyncController(private val context: Context, private val container: AppCon
             return plugged != 0
         }
 
+        /** Whether the phone has any network that claims internet access (false in airplane mode). */
+        fun hasNetwork(context: Context): Boolean {
+            val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+
         fun isOnWifi(context: Context): Boolean {
             val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
             val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false

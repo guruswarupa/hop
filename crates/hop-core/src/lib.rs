@@ -3,11 +3,14 @@
 //! The node owns its tokio runtime; every exported method is blocking from
 //! the caller's point of view (call it from `Dispatchers.IO` on Android).
 
+#[cfg(target_os = "android")]
+mod android;
+mod logging;
 mod node;
 mod types;
 mod views;
 
-pub use node::{HopNode, NodeOptions};
+pub use node::{HopNode, NodeOptions, has_identity};
 pub use types::*;
 
 pub use hop_net::{self, NetConfig, RelayChoice, StatsSnapshot};

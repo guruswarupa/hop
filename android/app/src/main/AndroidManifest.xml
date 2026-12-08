@@ -36,12 +36,18 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Invite codes shared as text: "hop1.<payload>" opened via a hop: link. -->
+            <!-- Invite links: hop://invite/hop1.<payload> -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="hop" />
+            </intent-filter>
+            <!-- An invite message shared to Hop from a chat app ("Share > Join on Hop"). -->
+            <intent-filter android:label="@string/share_target_invite">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 

@@ -104,6 +104,13 @@ pub struct PostView {
     pub reposted_by_me: bool,
     /// Set when shown as a repost in a timeline.
     pub reposted_by: Option<ProfileView>,
+    /// When `reposted_by` reposted it (only set together with `reposted_by`).
+    pub repost_ts: Option<i64>,
+    /// Paging cursor of the list this view came from: pass the smallest
+    /// `sort_ts` of a page as `before_ts` to get the next page. Timelines and
+    /// `posts_by`/`replies_by` sort by `min(ts, received_at)` (or the repost's),
+    /// `likes_by` by the time of the like.
+    pub sort_ts: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

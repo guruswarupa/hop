@@ -1,6 +1,14 @@
 package social.hop.ui.home
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Text
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import social.hop.ui.components.Hairline
+import social.hop.ui.theme.Space
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.ripple
@@ -34,6 +42,7 @@ import social.hop.AppContainer
 import social.hop.data.model.HopEvent
 import social.hop.ui.LocalNavigator
 import social.hop.ui.Routes
+import social.hop.service.SyncController
 import social.hop.ui.common.PostList
 import social.hop.ui.common.PostListViewModel
 import social.hop.ui.common.PostPager
@@ -48,10 +57,16 @@ import social.hop.ui.components.HopTopBar
 import social.hop.ui.theme.HopTheme
 import social.hop.util.rememberHaptics
 
+/** Why nothing may be arriving right now; null when at least one peer is connected. */
+enum class Reach { Offline, Alone, Waiting }
+
 class HomeViewModel(container: AppContainer) : PostListViewModel(container) {
     val following = PostPager(viewModelScope) { limit, before -> backend.homeTimeline(limit, before) }
     val network = PostPager(viewModelScope) { limit, before -> backend.networkTimeline(limit, before) }
     val justPosted = container.justPosted
+    private val _reach = MutableStateFlow<Reach?>(null)
+    val reach = _reach.asStateFlow()
+    private val shownAt = container.clock()
 
     override fun pagers() = listOf(following, network)
 
@@ -64,6 +79,39 @@ class HomeViewModel(container: AppContainer) : PostListViewModel(container) {
                 network.reloadSilently()
             }
         }
+        if (!container.isDemo) {
+            viewModelScope.launch { backend.events.filter { it is HopEvent.StatusChanged }.collect { updateReach() } }
+            viewModelScope.launch {
+                while (true) {
+                    updateReach()
+                    delay(if (container.clock() - shownAt < 60_000) 3_000 else 15_000)
+                }
+            }
+        }
+    }
+
+    private suspend fun updateReach() {
+        val status = runCatching { backend.status() }.getOrNull() ?: return
+        val following = runCatching { backend.me().followingCount }.getOrDefault(0)
+        val elapsed = container.clock() - shownAt
+        // The OS knows about airplane mode / no signal immediately; the node's own view
+        // (relay connection, peers) only notices once connections time out.
+        val noNetwork = container.context?.let { !SyncController.hasNetwork(it) } ?: false
+        _reach.value = when {
+            noNetwork -> Reach.Offline
+            status.peers > 0 -> null
+            !status.online && elapsed > OFFLINE_GRACE_MS -> Reach.Offline
+            following == 0 -> Reach.Alone
+            elapsed > WAITING_GRACE_MS -> Reach.Waiting
+            else -> null
+        }
+    }
+
+    private companion object {
+        /** Give the node a moment to reach its relay before calling the phone offline. */
+        const val OFFLINE_GRACE_MS = 10_000L
+        /** Dialing friends through discovery can take a while on a cold start. */
+        const val WAITING_GRACE_MS = 25_000L
     }
 
     fun trailFinished() {
@@ -84,6 +132,7 @@ fun HomeScreen() {
     val justPosted by vm.justPosted.collectAsStateWithLifecycle()
     val followingList = rememberLazyListState()
     val networkList = rememberLazyListState()
+    val reach by vm.reach.collectAsStateWithLifecycle()
 
     LaunchedEffect(justPosted) {
         if (justPosted != null) {
@@ -113,6 +162,9 @@ fun HomeScreen() {
                 }
             },
         )
+        AnimatedVisibility(visible = reach != null) {
+            reach?.let { ReachBanner(it, onInvite = { nav.go(Routes.INVITE) }) }
+        }
         Box(Modifier.weight(1f)) {
             HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
                 if (page == 0) {
@@ -178,3 +230,32 @@ fun ComposeFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
+/** One calm line about why nothing is arriving, and what happens to what you post meanwhile. */
+@Composable
+fun ReachBanner(reach: Reach, onInvite: () -> Unit) {
+    val c = HopTheme.colors
+    val (title, body) = when (reach) {
+        Reach.Offline -> "You're offline" to "Anything you post is saved on this phone and goes out when you're back online."
+        Reach.Alone -> "Nobody to sync with yet" to "Hop connects phone to phone. Invite a friend and you'll see each other's posts."
+        Reach.Waiting -> "Your friends' phones aren't reachable right now" to "That's normal when they're asleep or offline. Your posts are saved and reach them when one comes online."
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(c.surface)
+            .padding(horizontal = Space.page, vertical = Space.m)
+            .testTag("reach-banner"),
+    ) {
+        Text(title, style = HopTheme.type.label, color = c.text, modifier = Modifier.testTag("reach-${reach.name.lowercase()}"))
+        Text(body, style = HopTheme.type.caption, color = c.secondary)
+        if (reach == Reach.Alone) {
+            Text(
+                "Invite a friend",
+                style = HopTheme.type.label,
+                color = c.accentText,
+                modifier = Modifier.padding(top = Space.xs).clickable(onClick = onInvite).padding(vertical = Space.xs).testTag("reach-invite"),
+            )
+        }
+    }
+    Hairline()
+}

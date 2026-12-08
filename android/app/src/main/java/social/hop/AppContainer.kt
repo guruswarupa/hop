@@ -41,6 +41,12 @@ class AppContainer(
 
     /** The post you just sent: the timeline plays the hop trail on it once. */
     val justPosted = MutableStateFlow<String?>(null)
+
+    /**
+     * An invite code that arrived from outside (a hop: link, text shared to Hop).
+     * Onboarding or the invite screen picks it up and pre-fills it.
+     */
+    val pendingInvite = MutableStateFlow<String?>(null)
 }
 
 /** Opens the node exactly once per process, whoever asks first (UI, worker, service). */

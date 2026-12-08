@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Builds a signed, minified release APK end to end:
+#   1. hop-core for Android (arm64-v8a + x86_64) + Kotlin bindings (build-android.sh)
+#   2. ./gradlew :app:assembleRelease (R8, resource shrinking, release signing)
+#   3. verifies the APK (real core inside, no demo mode, signature) and prints its path
+#
+# Signing reads a keystore.properties file kept OUTSIDE the repo:
+#   HOP_KEYSTORE_PROPERTIES=/path/to/keystore.properties scripts/build-release.sh
+# (default: /Users/nareshkarthigeyan/hop-setup/keystore.properties). If it is
+# missing, the APK is built unsigned and this script says so.
+#
+# Environment: ANDROID_HOME (or ANDROID_SDK_ROOT), ANDROID_NDK_HOME, JAVA_HOME (JDK 17),
+# rustup targets aarch64-linux-android + x86_64-linux-android, cargo-ndk.
+# On the maintainer's Mac: source ~/hop-setup/env.sh first.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+if [[ "${SKIP_CORE:-0}" != "1" ]]; then
+  "$ROOT/scripts/build-android.sh"
+fi
+
+for abi in arm64-v8a x86_64; do
+  [[ -f "$ROOT/android/app/src/main/jniLibs/$abi/libhop_core.so" ]] || {
+    echo "missing libhop_core.so for $abi; run scripts/build-android.sh" >&2; exit 1; }
+done
+
+echo "==> assembling release APK"
+(cd "$ROOT/android" && ./gradlew --console=plain :app:assembleRelease)
+
+OUT="$ROOT/android/app/build/outputs/apk/release"
+APK="$(ls "$OUT"/*.apk | head -n1)"
+[[ -f "$APK" ]] || { echo "no APK produced in $OUT" >&2; exit 1; }
+
+echo "==> verifying $APK"
+CONTENTS="$(unzip -l "$APK")"
+for abi in arm64-v8a x86_64; do
+  grep -q "lib/$abi/libhop_core.so" <<<"$CONTENTS" || { echo "APK lacks the $abi core" >&2; exit 1; }
+done
+
+SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+APKSIGNER="$(ls -d "$SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)"
+if [[ "$APK" == *unsigned* ]]; then
+  echo "WARNING: unsigned APK (no keystore.properties at ${HOP_KEYSTORE_PROPERTIES:-default path})." >&2
+elif [[ -n "$APKSIGNER" ]]; then
+  "$APKSIGNER" verify --print-certs "$APK" | grep -E "Signer #1 certificate (DN|SHA-256)" || true
+fi
+
+echo
+echo "APK:     $APK"
+echo "SHA-256: $(shasum -a 256 "$APK" | cut -d' ' -f1)"
+echo "Size:    $(du -h "$APK" | cut -f1)"

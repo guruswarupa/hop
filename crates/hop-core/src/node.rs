@@ -29,6 +29,8 @@ const META_PUB_NONCE: &str = "pub_invite_nonce";
 /// After this long online with peers, a restore is considered complete even
 /// if no peer held our feed (a brand-new account has nothing to fetch).
 const RESTORE_GRACE: Duration = Duration::from_secs(120);
+/// How long `create_invite` waits for a relay address after `start()`.
+const INVITE_ADDR_WAIT: Duration = Duration::from_secs(6);
 
 /// Rust-side options not exposed over FFI (tests, CLI, pub server).
 #[derive(Clone, Debug, Default)]
@@ -130,6 +132,13 @@ fn write_identity(dir: &Path, id: &Identity) -> Result<(), HopError> {
     Ok(())
 }
 
+/// True if `data_dir` already holds an identity (so `HopNode.open` will not
+/// create a new one). Kotlin: `uniffi.hop.hasIdentity(dataDir)`.
+#[uniffi::export]
+pub fn has_identity(data_dir: String) -> bool {
+    HopNode::has_identity_at(Path::new(&data_dir))
+}
+
 /// Handle to a Hop node. Cheap to share; all methods are thread-safe.
 #[derive(uniffi::Object)]
 pub struct HopNode {
@@ -137,12 +146,18 @@ pub struct HopNode {
 }
 
 impl HopNode {
+    /// See [`has_identity`].
+    pub fn has_identity_at(dir: &Path) -> bool {
+        std::fs::metadata(dir.join(IDENTITY_FILE)).is_ok_and(|m| m.is_file() && m.len() == 32)
+    }
+
     /// Rust constructor with extra options (tests, CLI, pub).
     pub fn open_with(
         data_dir: &str,
         config: NodeConfig,
         opts: NodeOptions,
     ) -> Result<Arc<HopNode>, HopError> {
+        crate::logging::init();
         let dir = PathBuf::from(data_dir);
         std::fs::create_dir_all(&dir)?;
         let identity = load_or_create_identity(&dir)?;
@@ -155,6 +170,7 @@ impl HopNode {
         config: NodeConfig,
         opts: NodeOptions,
     ) -> Result<Arc<HopNode>, HopError> {
+        crate::logging::init();
         let identity = mnemonic::from_mnemonic(words)?;
         let dir = PathBuf::from(data_dir);
         std::fs::create_dir_all(&dir)?;
@@ -377,11 +393,29 @@ impl HopNode {
         Ok(self.invite_code(nonce))
     }
 
+    /// My current addresses. Right after `start()` the endpoint may not have
+    /// connected to its home relay yet; wait briefly for it so invites carry
+    /// a relay URL (the path that works across NATs).
+    fn my_addr_settled(&self) -> hop_proto::InviteAddr {
+        let deadline = Instant::now() + INVITE_ADDR_WAIT;
+        loop {
+            let addr = lock(&self.inner.net).as_ref().map(|n| n.my_addr());
+            match addr {
+                None => return Default::default(),
+                Some(a) if a.relay_url.is_some() || Instant::now() >= deadline => return a,
+                Some(a) if self.inner.opts.net.as_ref().is_some_and(|c| {
+                    c.relay == hop_net::RelayChoice::Disabled
+                }) => return a,
+                // The Sleep must be created inside the runtime, hence the async block.
+                Some(_) => self.block_on(async {
+                    tokio::time::sleep(Duration::from_millis(100)).await
+                }),
+            }
+        }
+    }
+
     fn invite_code(&self, nonce: [u8; 16]) -> String {
-        let addr = lock(&self.inner.net)
-            .as_ref()
-            .map(|n| n.my_addr())
-            .unwrap_or_default();
+        let addr = self.my_addr_settled();
         Invite {
             inviter: self.inner.me,
             addr,
@@ -756,7 +790,9 @@ impl HopNode {
             if let Some(row) = store.post(&it.post)?
                 && ctx.visible(&row)
             {
-                out.push(ctx.post(&row, it.reposted_by.as_ref())?);
+                let mut view = ctx.post(&row, it.reposted_by.as_ref().map(|r| (r, it.sort_ts)))?;
+                view.sort_ts = it.sort_ts;
+                out.push(view);
             }
         }
         Ok(out)
@@ -777,7 +813,9 @@ impl HopNode {
             if let Some(row) = store.post(&it.post)?
                 && ctx.visible(&row)
             {
-                out.push(ctx.post(&row, None)?);
+                let mut view = ctx.post(&row, None)?;
+                view.sort_ts = it.sort_ts;
+                out.push(view);
             }
         }
         Ok(out)

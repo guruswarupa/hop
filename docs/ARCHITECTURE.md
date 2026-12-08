@@ -151,6 +151,7 @@ After `restore`, publishing (post, follow, …) fails with `Invalid` until the n
 fetched its own feed from a peer (or 120 s online), to avoid forking the feed.
 
 ```
+fn has_identity(data_dir: String) -> bool       // top-level (uniffi has no static methods): uniffi.hop.hasIdentity(dir)
 constructor HopNode.open(data_dir: String, config: NodeConfig) -> HopNode   // creates identity if absent
 static      HopNode.restore(data_dir: String, mnemonic: String, config: NodeConfig) -> HopNode
 fn start()                  // begin networking
@@ -197,7 +198,9 @@ PostView { id, author: ProfileView, text: Option<String> /* None if deleted */,
            ts, reply_to: Option<String>, reply_to_handle: Option<String>,
            quote: Option<PostView-lite: QuotedPost>, reply_count, like_count,
            repost_count, liked_by_me, reposted_by_me,
-           reposted_by: Option<ProfileView> /* when shown as a repost in a timeline */ }
+           reposted_by: Option<ProfileView> /* when shown as a repost in a timeline */,
+           repost_ts: Option<i64> /* time of that repost */,
+           sort_ts: i64 /* paging cursor: pass the page's smallest sort_ts as before_ts */ }
 QuotedPost { id, author: ProfileView, text: Option<String>, ts }
 ThreadView { ancestors: Vec<PostView>, post: PostView, replies: Vec<PostView> }
 SearchResults { people: Vec<ProfileView>, posts: Vec<PostView> }
@@ -212,6 +215,14 @@ HopEvent = TimelineChanged | NotificationsChanged | MessagesChanged { with_feed 
 
 Counts (likes, replies, reposts) are computed from the feeds this node holds, so
 they are local views, as in any decentralized network.
+
+Paging: every list taking `before_ts` returns items newest first by its own key,
+reported as `PostView.sort_ts` — `min(ts, received_at)` for posts, the repost's
+for reposts, the like's time for `likes_by`. Pass the smallest `sort_ts` of a page
+as the next `before_ts` (`ts` alone is wrong for reposts and future-dated posts).
+
+Logging: on Android the core sends `tracing` output to logcat under the tag `hop`
+(`adb logcat -s hop`); elsewhere the host program installs its own subscriber.
 
 ## Android
 

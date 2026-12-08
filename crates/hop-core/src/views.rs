@@ -58,7 +58,7 @@ impl<'a> Ctx<'a> {
     pub fn post(
         &self,
         row: &PostRow,
-        reposted_by: Option<&PublicKey>,
+        reposted_by: Option<(&PublicKey, i64)>,
     ) -> Result<PostView, HopError> {
         let stats = self.store.post_stats(&row.id)?;
         let (reply_to, reply_to_handle) = match &row.reply_to {
@@ -86,8 +86,13 @@ impl<'a> Ctx<'a> {
             liked_by_me: stats.liked_by_me,
             reposted_by_me: stats.reposted_by_me,
             reposted_by: match reposted_by {
-                Some(r) => Some(self.profile(r)?),
+                Some((r, _)) => Some(self.profile(r)?),
                 None => None,
+            },
+            repost_ts: reposted_by.map(|(_, ts)| ts),
+            sort_ts: match reposted_by {
+                Some((_, ts)) => ts,
+                None => row.sort_ts,
             },
         })
     }

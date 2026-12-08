@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -28,6 +29,20 @@ val hopCorePresent: Boolean =
     providers.of(HasUniffiBindings::class) { parameters.dirs.from(uniffiDirs.map { file(it) }) }.get() ||
         providers.gradleProperty("hop.core").orNull == "true"
 
+// Release signing: a keystore.properties file OUTSIDE the repo (storeFile,
+// storePassword, keyAlias, keyPassword). Its path comes from the env var or
+// Gradle property HOP_KEYSTORE_PROPERTIES, defaulting to the maintainer's
+// machine. If the file is missing the release build is produced unsigned.
+val keystorePropsPath: String = providers.environmentVariable("HOP_KEYSTORE_PROPERTIES")
+    .orElse(providers.gradleProperty("HOP_KEYSTORE_PROPERTIES"))
+    .orElse("/Users/nareshkarthigeyan/hop-setup/keystore.properties")
+    .get()
+val keystoreProps: Properties? = run {
+    val f = file(keystorePropsPath)
+    val text = providers.fileContents(objects.fileProperty().fileValue(f)).asText.orNull ?: return@run null
+    Properties().apply { load(text.reader()) }
+}
+
 android {
     namespace = "social.hop"
     compileSdk = 35
@@ -43,6 +58,18 @@ android {
         buildConfigField("boolean", "HOP_CORE", hopCorePresent.toString())
     }
 
+    signingConfigs {
+        if (keystoreProps != null) {
+            create("release") {
+                val store = keystoreProps.getProperty("storeFile")
+                storeFile = file(store).let { if (it.isAbsolute) it else file(keystorePropsPath).parentFile.resolve(store) }
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             // Demo mode (in-memory FakeBackend) is only reachable in debug builds.
@@ -50,8 +77,11 @@ android {
         }
         release {
             buildConfigField("boolean", "DEMO_AVAILABLE", "false")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
+            ndk { debugSymbolLevel = "NONE" }
         }
     }
 
@@ -79,6 +109,8 @@ androidComponents {
     onVariants { variant ->
         val dirs = if (hopCorePresent) listOf("src/rust/kotlin", "src/uniffi/kotlin") else listOf("src/rustStub/kotlin")
         dirs.forEach { variant.sources.kotlin?.addStaticSourceDirectory(it) }
+        // Instrumented tests over two real nodes need the core too.
+        if (hopCorePresent) variant.androidTest?.sources?.kotlin?.addStaticSourceDirectory("src/androidTestRust/kotlin")
     }
 }
 
@@ -89,6 +121,7 @@ kotlin {
             "androidx.compose.material3.ExperimentalMaterial3Api",
             "androidx.compose.animation.ExperimentalSharedTransitionApi",
             "androidx.compose.foundation.ExperimentalFoundationApi",
+            "androidx.compose.ui.ExperimentalComposeUiApi",
         )
     }
 }
@@ -129,3 +162,16 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.kotlinx.coroutines.test)
 }
+
+// A release build must carry the real core (no demo mode, no stub backend).
+val checkReleaseCore by tasks.registering {
+    val present = hopCorePresent
+    val libs = listOf("arm64-v8a", "x86_64").map { file("src/main/jniLibs/$it/libhop_core.so") }
+    doLast {
+        if (!present) throw GradleException("Release builds need the Hop core bindings: run scripts/build-android.sh")
+        libs.filterNot { it.isFile }.takeIf { it.isNotEmpty() }?.let {
+            throw GradleException("Missing native core: ${it.joinToString()} (run scripts/build-android.sh)")
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkReleaseCore) }

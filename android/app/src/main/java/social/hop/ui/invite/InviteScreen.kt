@@ -60,7 +60,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import social.hop.AppContainer
+import social.hop.data.InviteCodes
 import social.hop.data.model.Profile
+import social.hop.ui.onboarding.acceptedMessage
 import social.hop.ui.LocalNavigator
 import social.hop.ui.common.copyText
 import social.hop.ui.common.friendly
@@ -83,6 +85,7 @@ data class InviteState(
     val accepting: Boolean = false,
     val accepted: Profile? = null,
     val acceptError: String? = null,
+    val myName: String? = null,
 )
 
 class InviteViewModel(private val container: AppContainer, createOwn: Boolean = true) : ViewModel() {
@@ -90,26 +93,32 @@ class InviteViewModel(private val container: AppContainer, createOwn: Boolean = 
     val state = _state.asStateFlow()
 
     init {
+        // An invite that arrived from a link or a share: pre-fill it.
+        container.pendingInvite.value?.let { code -> _state.update { it.copy(input = code) } }
         if (createOwn) {
             viewModelScope.launch {
                 runCatching { container.backend.createInvite() }
-                    .onSuccess { c -> _state.update { it.copy(code = c) } }
+                    .onSuccess { c ->
+                        val name = runCatching { container.backend.me().name }.getOrNull()
+                        _state.update { it.copy(code = c, myName = name) }
+                    }
                     .onFailure { e -> _state.update { it.copy(error = e.friendly()) } }
             }
         }
     }
 
-    fun onInput(text: String) = _state.update { it.copy(input = text, acceptError = null) }
+    fun onInput(text: String) = _state.update { it.copy(input = InviteCodes.find(text) ?: text, acceptError = null) }
 
     fun accept(code: String = _state.value.input) {
-        val trimmed = code.trim()
-        if (trimmed.isEmpty() || _state.value.accepting) return
-        _state.update { it.copy(input = trimmed, accepting = true, acceptError = null) }
+        if (code.isBlank() || _state.value.accepting) return
+        val normalized = InviteCodes.normalize(code)
+        _state.update { it.copy(input = normalized, accepting = true, acceptError = null) }
         viewModelScope.launch {
-            runCatching { container.backend.acceptInvite(trimmed) }
+            runCatching { container.backend.acceptInvite(normalized) }
                 .onSuccess { p ->
+                    container.pendingInvite.value = null
                     _state.update { it.copy(accepting = false, accepted = p, input = "") }
-                    container.toast("You and ${p.name} now follow each other")
+                    container.toast(acceptedMessage(p))
                 }
                 .onFailure { e -> _state.update { it.copy(accepting = false, acceptError = e.friendly()) } }
         }
@@ -145,7 +154,7 @@ fun InviteScreen() {
             Text("Bring a friend in", style = HopTheme.type.display, color = c.text, textAlign = TextAlign.Center)
             Spacer(Modifier.height(Space.s))
             Text(
-                "Hop has no sign-up server. A friend joins by scanning this code: your phones connect directly and follow each other.",
+                "Hop has no sign-up server. Your friend installs Hop and scans this code, or you send them the invite. Your phones connect directly and follow each other.",
                 style = HopTheme.type.callout,
                 color = c.secondary,
                 textAlign = TextAlign.Center,
@@ -179,8 +188,8 @@ fun InviteScreen() {
                 )
                 Spacer(Modifier.height(Space.l))
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    PillButton("Copy", { copyText(context, code, "Hop invite"); container.toast("Invite copied") }, style = ButtonStyle.Outline, leading = HopIcons.Copy)
-                    PillButton("Share", { shareText(context, "Join me on Hop, the social network with no servers. Open Hop and paste this invite:\n\n$code") }, style = ButtonStyle.Ink, leading = HopIcons.Share)
+                    PillButton("Copy", { copyText(context, code, "Hop invite"); container.toast("Invite copied. Send it to a friend.") }, style = ButtonStyle.Outline, leading = HopIcons.Copy, modifier = Modifier.testTag("invite-copy"))
+                    PillButton("Share", { shareText(context, InviteCodes.shareMessage(code, state.myName)) }, style = ButtonStyle.Ink, leading = HopIcons.Share, modifier = Modifier.testTag("invite-share"))
                 }
             }
             Spacer(Modifier.height(Space.xxl))
@@ -251,7 +260,7 @@ fun AcceptInviteForm(
                 )
             }, style = ButtonStyle.Outline, leading = HopIcons.Scan, small = true)
             PillButton("Paste", {
-                clipboard.getText()?.text?.let { onInput(it.trim()) }
+                clipboard.getText()?.text?.let { onInput(InviteCodes.find(it) ?: it.trim()) }
             }, style = ButtonStyle.Outline, leading = HopIcons.Paste, small = true)
             Spacer(Modifier.weight(1f))
             if (accepting) HopLoader(width = 36.dp)

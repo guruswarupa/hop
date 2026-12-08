@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -191,13 +192,16 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
     val ready = route != null && route != Routes.SPLASH && route != Routes.ONBOARDING
     LaunchedEffect(deepLink, ready) {
         if (deepLink != null && ready) {
-            if (deepLink in Routes.tabs) nav.tabFresh(deepLink) else nav.go(deepLink)
+            // An invite link that onboarding already used needs no second screen.
+            val stale = deepLink == Routes.INVITE && container.pendingInvite.value == null
+            if (stale) Unit else if (deepLink in Routes.tabs) nav.tabFresh(deepLink) else nav.go(deepLink)
             onDeepLinkHandled()
         }
     }
     NotificationPermissionOnce(route == Routes.HOME)
 
-    Box(Modifier.fillMaxSize().background(c.background)) {
+    // testTagsAsResourceId: UI automation (uiautomator, the adb e2e script) finds elements by test tag.
+    Box(Modifier.fillMaxSize().background(c.background).semantics { testTagsAsResourceId = true }) {
         Column(Modifier.fillMaxSize()) {
             SharedTransitionLayout(Modifier.weight(1f)) {
                 CompositionLocalProvider(LocalSharedScope provides this) {

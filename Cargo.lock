@@ -1315,6 +1315,7 @@ dependencies = [
  "hop-net",
  "hop-proto",
  "hop-store",
+ "jni-sys 0.4.1",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

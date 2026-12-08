@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import social.hop.data.HopBackend
+import social.hop.data.InviteCodes
 import social.hop.data.model.ChatMessage
 import social.hop.data.model.Conversation
 import social.hop.data.model.FeedId
@@ -68,7 +69,14 @@ class RustBackend(
 
     // ---- lifecycle -------------------------------------------------------
 
-    override suspend fun hasIdentity(): Boolean = withContext(io) { File(dataDir, IDENTITY_FILE).isFile }
+    override suspend fun hasIdentity(): Boolean = withContext(io) {
+        try {
+            uniffi.hop.hasIdentity(dataDir.path)
+        } catch (e: UnsatisfiedLinkError) {
+            // Without the native library nothing can be opened anyway; fall back to the file check.
+            File(dataDir, IDENTITY_FILE).isFile
+        }
+    }
 
     override suspend fun createIdentity(config: NodeConfig): Profile =
         openWith { HopNode.open(dataDir.path, config.toCore()) }
@@ -97,6 +105,17 @@ class RustBackend(
                 node = opened
                 opened.me().toApp()
             }
+        }
+    }
+
+    /** Stops networking and releases the node (tests; the app keeps one node per process). */
+    suspend fun close() = openLock.withLock {
+        withContext(io) {
+            node?.let { n ->
+                runCatching { n.stop() }
+                n.close()
+            }
+            node = null
         }
     }
 
@@ -154,7 +173,7 @@ class RustBackend(
     override suspend fun sendMessage(toFeed: FeedId, text: String): ChatMessage = call { sendMessage(toFeed, text).toApp() }
 
     override suspend fun createInvite(): String = call { createInvite() }
-    override suspend fun acceptInvite(code: String): Profile = call { acceptInvite(code.trim()).toApp() }
+    override suspend fun acceptInvite(code: String): Profile = call { acceptInvite(InviteCodes.normalize(code)).toApp() }
     override suspend fun status(): NodeStatus = call { status().toApp() }
 
     // ---- plumbing --------------------------------------------------------
@@ -232,8 +251,8 @@ internal fun PostView.toApp() = Post(
     likedByMe = likedByMe,
     repostedByMe = repostedByMe,
     repostedBy = repostedBy?.toApp(),
-    // PostView has no repost time yet; rows fall back to the post's own ts.
-    repostTs = null,
+    repostTs = repostTs,
+    sortTs = sortTs,
 )
 
 internal fun ThreadView.toApp() = Thread(

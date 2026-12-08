@@ -86,6 +86,10 @@ enum Cmd {
         /// Print status every N seconds.
         #[arg(long, default_value_t = 10)]
         every: u64,
+        /// Read commands from stdin while running (one per line; `help` lists
+        /// them). Lets scripts drive a live node: `tail -f cmds | hop run --control`.
+        #[arg(long)]
+        control: bool,
     },
     /// In-process multi-node simulation and convergence eval.
     Sim(sim::SimArgs),
@@ -168,6 +172,110 @@ fn start_and_settle(node: &HopNode, wait: Duration) -> Result<()> {
         std::thread::sleep(Duration::from_millis(200));
     }
     Ok(())
+}
+
+/// One line per post for scripts: `post <id> <author> <likes> <replies> <text>`.
+fn post_line(p: &PostView) -> String {
+    format!(
+        "post {} {} {} {} {}",
+        p.id,
+        p.author.feed,
+        p.like_count,
+        p.reply_count,
+        p.text.as_deref().unwrap_or("[deleted]").replace('\n', " ")
+    )
+}
+
+/// Executes one `hop run --control` command. Returns false on `quit`.
+fn control_command(node: &HopNode, line: &str) -> Result<bool> {
+    let (cmd, rest) = line.split_once(' ').unwrap_or((line, ""));
+    let rest = rest.trim();
+    let arg2 = || -> Result<(String, String)> {
+        let (a, b) = rest.split_once(' ').context("needs two arguments")?;
+        Ok((a.to_string(), b.trim().to_string()))
+    };
+    match cmd {
+        "" => {}
+        "help" => println!(
+            "commands: post TEXT | reply ID TEXT | like ID | follow FEED | unfollow FEED | \
+             block FEED | unblock FEED | name TEXT | invite | accept CODE | dm FEED TEXT | \
+             inbox FEED | timeline | network | hops | status | quit"
+        ),
+        "post" => println!("posted {}", node.post(rest.to_string(), None, None)?.id),
+        "reply" => {
+            let (id, text) = arg2()?;
+            println!("posted {}", node.post(text, Some(id), None)?.id);
+        }
+        "like" => {
+            node.like(rest.to_string())?;
+            println!("ok like");
+        }
+        "follow" => {
+            node.follow(rest.to_string())?;
+            println!("ok follow");
+        }
+        "unfollow" => {
+            node.unfollow(rest.to_string())?;
+            println!("ok unfollow");
+        }
+        "block" => {
+            node.block(rest.to_string())?;
+            println!("ok block");
+        }
+        "unblock" => {
+            node.unblock(rest.to_string())?;
+            println!("ok unblock");
+        }
+        "name" => {
+            let me = node.me()?;
+            node.set_profile(Some(rest.to_string()), me.bio)?;
+            println!("ok name");
+        }
+        "invite" => println!("invite {}", node.create_invite()?),
+        "accept" => println!("accepted {}", node.accept_invite(rest.to_string())?.feed),
+        "dm" => {
+            let (feed, text) = arg2()?;
+            println!("sent {}", node.send_message(feed, text)?.id);
+        }
+        "inbox" => {
+            for m in node.messages(rest.to_string(), 100)? {
+                println!("msg {} {}", if m.from_me { "me" } else { "them" }, m.text);
+            }
+            println!("end inbox");
+        }
+        "timeline" | "network" => {
+            let posts = if cmd == "network" {
+                node.network_timeline(100, None)?
+            } else {
+                node.home_timeline(100, None)?
+            };
+            for p in &posts {
+                println!("{}", post_line(p));
+            }
+            println!("end {cmd}");
+        }
+        "hops" => {
+            let hops = node.hops()?;
+            for h in 0..=2u8 {
+                for f in hops.at(h) {
+                    println!("hop {h} {}", f.to_feed_id());
+                }
+            }
+            println!("end hops");
+        }
+        "status" => {
+            let s = node.status()?;
+            println!(
+                "status online={} peers={} feeds={} messages={}",
+                s.online, s.peers, s.feeds, s.messages
+            );
+        }
+        "quit" | "exit" => return Ok(false),
+        other => bail!("unknown command {other:?} (try help)"),
+    }
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    Ok(true)
 }
 
 fn main() -> Result<()> {
@@ -324,7 +432,7 @@ fn main() -> Result<()> {
                 }
             }
         }
-        Cmd::Run { every } => {
+        Cmd::Run { every, control } => {
             let node = open(&cli)?;
             node.start()?;
             let stop = Arc::new(AtomicBool::new(false));
@@ -332,6 +440,24 @@ fn main() -> Result<()> {
             ctrlc::set_handler(move || s2.store(true, Ordering::SeqCst))
                 .context("installing Ctrl-C handler")?;
             println!("running as {} (Ctrl-C to stop)", node.feed_id());
+            if *control {
+                let node = node.clone();
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    use std::io::BufRead;
+                    for line in std::io::stdin().lock().lines() {
+                        let Ok(line) = line else { break };
+                        match control_command(&node, line.trim()) {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                stop.store(true, Ordering::SeqCst);
+                                break;
+                            }
+                            Err(e) => println!("error {e:#}"),
+                        }
+                    }
+                });
+            }
             let mut last = Instant::now() - Duration::from_secs(*every);
             while !stop.load(Ordering::SeqCst) {
                 if last.elapsed() >= Duration::from_secs(*every) {

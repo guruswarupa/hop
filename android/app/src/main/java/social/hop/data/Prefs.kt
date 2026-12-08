@@ -30,7 +30,9 @@ enum class SyncMode(val title: String, val detail: String) {
 }
 
 data class AppSettings(
-    val syncMode: SyncMode = SyncMode.FullRelay,
+    // Always on by default: with no servers, posts and messages only flow while
+    // some phone is online, and new users judge Hop by whether things arrive.
+    val syncMode: SyncMode = SyncMode.AlwaysOn,
     val pubs: List<String> = emptyList(),
     val onboardingDone: Boolean = false,
     val demoMode: Boolean = false,
@@ -58,7 +60,7 @@ class DataStorePrefs(private val context: Context, private val demoDefault: Bool
 
     override val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
         AppSettings(
-            syncMode = p[Keys.syncMode]?.let { runCatching { SyncMode.valueOf(it) }.getOrNull() } ?: SyncMode.FullRelay,
+            syncMode = p[Keys.syncMode]?.let { runCatching { SyncMode.valueOf(it) }.getOrNull() } ?: SyncMode.AlwaysOn,
             pubs = p[Keys.pubs]?.sorted() ?: emptyList(),
             onboardingDone = p[Keys.onboardingDone] ?: false,
             demoMode = p[Keys.demoMode] ?: demoDefault,
