@@ -198,6 +198,9 @@ if [ "$ACTION" = uninstall ]; then
       fi
     fi
     say "Removed the pub, its data and its identity."
+    for d in "$DATA".replaced-*; do
+      [ -d "$d" ] && say "Older data set aside by --identity is still in $d (sudo rm -rf it if unneeded)."
+    done
   else
     say "Removed the pub service and binaries."
     if $SUDO test -d "$DATA"; then
@@ -446,7 +449,9 @@ say "Hop pub ${REL_VERSION:+$REL_VERSION }installed for $PLATFORM."
 say "  name:      $NAME${EXTRA_ARGS:+  (flags: $EXTRA_ARGS)}"
 say "  binaries:  $BIN_DIR/hop-pub, $BIN_DIR/hop"
 say "  data:      $DATA"
-if [ "$FRESH" = 1 ]; then
+if [ -n "$IDENTITY" ]; then
+  say "  identity:  $DATA/identity.key (copied from $IDENTITY)"
+elif [ "$FRESH" = 1 ]; then
   say "  identity:  $DATA/identity.key (new). Back it up: it IS the pub."
 else
   say "  identity:  $DATA/identity.key (kept)"

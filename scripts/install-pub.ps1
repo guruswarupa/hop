@@ -265,7 +265,8 @@ goto loop
   Say "  name:      $Name$(if ($PubArgs) { "  (flags: $PubArgs)" })"
   Say "  binaries:  $BinDir   (task runs as $RunAs)"
   Say "  data:      $Data"
-  if ($fresh) { Say "  identity:  $Data\identity.key (new). Back it up: it IS the pub." }
+  if ($Identity) { Say "  identity:  $Data\identity.key (copied from $Identity)" }
+  elseif ($fresh) { Say "  identity:  $Data\identity.key (new). Back it up: it IS the pub." }
   else        { Say "  identity:  $Data\identity.key (kept)" }
   Say "  status:    task $state, process $(if ($proc) { "running (pid $($proc.Id))" } else { 'not running' })   (Get-ScheduledTask -TaskPath '\Hop\')"
   Say "  logs:      $LogFile   (Get-Content -Wait -Tail 20 '$LogFile')"
