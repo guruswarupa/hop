@@ -421,11 +421,14 @@ private fun VideoCall(calls: CallManager, call: CallUi, accept: (Boolean) -> Uni
             // Before the other side's picture arrives, your own camera fills the screen.
             LocalPreview(calls, Modifier.fillMaxSize().testTag("local-full"))
         }
-        if (call.state == CallState.Active && !call.remoteCameraOn) {
+        if (!remoteVisible && !(call.cameraOn && call.state != CallState.Active)) {
+            // Nothing to show yet (or their camera is off): their face, quietly.
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 Avatar(call.peer, 112.dp)
-                Spacer(Modifier.height(Space.m))
-                Text("Camera off", style = HopTheme.type.callout, color = Color.White.copy(alpha = 0.8f))
+                if (call.state == CallState.Active) {
+                    Spacer(Modifier.height(Space.m))
+                    Text("Camera off", style = HopTheme.type.callout, color = Color.White.copy(alpha = 0.8f))
+                }
             }
         }
         // Top: name and status over a soft scrim.

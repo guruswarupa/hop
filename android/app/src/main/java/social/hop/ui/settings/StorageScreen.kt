@@ -136,19 +136,32 @@ fun StorageScreen() {
                     color = c.secondary,
                     modifier = Modifier.padding(top = 2.dp),
                 )
+                val sliderColors = SliderDefaults.colors(
+                    thumbColor = c.text,
+                    activeTrackColor = c.text,
+                    inactiveTrackColor = c.hairline,
+                    activeTickColor = Color.Transparent,
+                    inactiveTickColor = Color.Transparent,
+                )
                 Slider(
                     value = index,
                     onValueChange = { index = it },
                     onValueChangeFinished = { vm.setLimit(CacheSteps.stops[index.toInt()]) },
                     valueRange = 0f..(CacheSteps.stops.size - 1).toFloat(),
                     steps = CacheSteps.stops.size - 2,
-                    colors = SliderDefaults.colors(
-                        thumbColor = c.text,
-                        activeTrackColor = c.text,
-                        inactiveTrackColor = c.hairline,
-                        activeTickColor = Color.Transparent,
-                        inactiveTickColor = Color.Transparent,
-                    ),
+                    colors = sliderColors,
+                    // A thin hairline track and a small round thumb: calmer than the default.
+                    thumb = { Box(Modifier.size(20.dp).background(c.text, CircleShape)) },
+                    track = { st ->
+                        SliderDefaults.Track(
+                            sliderState = st,
+                            colors = sliderColors,
+                            modifier = Modifier.height(3.dp),
+                            thumbTrackGapSize = 0.dp,
+                            drawStopIndicator = null,
+                            drawTick = { _, _ -> },
+                        )
+                    },
                     modifier = Modifier.padding(top = Space.s).testTag("cache-slider"),
                 )
                 Row {

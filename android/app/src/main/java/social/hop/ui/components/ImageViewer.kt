@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -114,7 +115,8 @@ fun ImageViewer(request: ViewerRequest, onDismiss: () -> Unit) {
 private fun ZoomableImage(image: PostImage, onDrag: (Float) -> Unit, onDragEnd: () -> Unit, translationY: Float) {
     val store = LocalAppContainer.current.images
     var bitmap by remember(image.hash) { mutableStateOf<ImageBitmap?>(store.cachedFull(image.hash) ?: store.preview(image)) }
-    LaunchedEffect(image.hash) { store.full(image.hash, 2048)?.let { bitmap = it } }
+    var isFull by remember(image.hash) { mutableStateOf(store.cachedFull(image.hash) != null) }
+    LaunchedEffect(image.hash) { store.full(image.hash, 2048)?.let { bitmap = it; isFull = true } }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val scope = rememberCoroutineScope()
@@ -193,8 +195,15 @@ private fun ZoomableImage(image: PostImage, onDrag: (Float) -> Unit, onDragEnd: 
                         scaleY = scale
                         translationX = offset.x
                         this.translationY = offset.y + translationY
+                        // Until the full image is here, the tiny preview is shown soft, never blocky.
+                        if (!isFull && android.os.Build.VERSION.SDK_INT >= 31) {
+                            renderEffect = android.graphics.RenderEffect.createBlurEffect(60f, 60f, android.graphics.Shader.TileMode.CLAMP).asComposeRenderEffect()
+                            clip = true
+                        } else {
+                            renderEffect = null
+                        }
                     }
-                    .testTag("viewer-image"),
+                    .testTag(if (isFull) "viewer-full" else "viewer-image"),
             )
         }
     }
