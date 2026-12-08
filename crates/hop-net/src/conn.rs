@@ -178,20 +178,22 @@ impl Writer {
                 .map(|(_, n)| n)
                 .collect();
             let wants_me = self.peer.wants().contains_key(&me);
-            let hint = if wants_me {
-                None
+            let hints: Vec<Vec<u8>> = if wants_me {
+                Vec::new()
             } else {
-                store
+                let dm = store
                     .my_dms_to(&self.peer.remote, 1)
                     .ok()
-                    .and_then(|mut v| v.pop())
+                    .and_then(|mut v| v.pop());
+                let group = store.my_group_msg_for(&self.peer.remote).ok().flatten();
+                dm.into_iter().chain(group).collect()
             };
-            (pending, hint)
+            (pending, hints)
         };
         for nonce in pending {
             self.write(&Frame::AcceptInvite { nonce }).await?;
         }
-        if let Some(raw) = dm_hint {
+        for raw in dm_hint {
             self.write(&Frame::DmNotify(raw)).await?;
         }
         Ok(())

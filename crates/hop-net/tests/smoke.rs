@@ -9,9 +9,18 @@ use hop_store::Store;
 async fn node(lookup: &MemoryLookup) -> (Identity, Arc<Mutex<Store>>, Net) {
     let id = Identity::generate();
     let store = Arc::new(Mutex::new(Store::open_in_memory(id.clone()).unwrap()));
-    let net = Net::start(store.clone(), &id, NetConfig::local_test(lookup.clone()))
-        .await
-        .unwrap();
+    let dir = tempfile::tempdir().unwrap().keep();
+    let blobs = Arc::new(Mutex::new(
+        hop_store::BlobStore::open(&dir, 1 << 20).unwrap(),
+    ));
+    let net = Net::start(
+        store.clone(),
+        blobs,
+        &id,
+        NetConfig::local_test(lookup.clone()),
+    )
+    .await
+    .unwrap();
     (id, store, net)
 }
 

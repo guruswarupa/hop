@@ -5,9 +5,11 @@
 
 #[cfg(target_os = "android")]
 mod android;
+mod calls;
 mod logging;
 mod node;
 mod types;
+mod v02;
 mod views;
 
 pub use node::{HopNode, NodeOptions, has_identity};

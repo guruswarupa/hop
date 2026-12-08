@@ -14,7 +14,7 @@ use hop_proto::{
     Content, ContentKind, Hash, Identity, Invite, Message, PublicKey, dm, keys::random_bytes,
     mnemonic,
 };
-use hop_store::Store;
+use hop_store::{BlobStore, Store};
 use tokio::runtime::{Handle, Runtime};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::task::JoinHandle;
@@ -26,6 +26,9 @@ const IDENTITY_FILE: &str = "identity.key";
 const DB_FILE: &str = "hop.db";
 const META_RESTORE: &str = "restore_pending";
 const META_PUB_NONCE: &str = "pub_invite_nonce";
+pub(crate) const META_IMAGE_LIMIT: &str = "image_cache_limit";
+pub(crate) const META_AUTO_NETWORK: &str = "auto_download_network";
+const BLOBS_DIR: &str = "blobs";
 /// After this long online with peers, a restore is considered complete even
 /// if no peer held our feed (a brand-new account has nothing to fetch).
 const RESTORE_GRACE: Duration = Duration::from_secs(120);
@@ -41,22 +44,29 @@ pub struct NodeOptions {
     pub is_pub: bool,
     /// Display name published by a pub.
     pub pub_name: Option<String>,
+    /// Image cache limit override (pubs cache members' images; default 200 MB).
+    pub image_cache_limit: Option<u64>,
 }
 
 type Listener = Arc<Mutex<Option<Arc<dyn HopListener>>>>;
 
-struct Inner {
-    rt: Option<Runtime>,
-    handle: Handle,
-    identity: Identity,
-    me: PublicKey,
-    store: Arc<Mutex<Store>>,
-    config: NodeConfig,
-    opts: NodeOptions,
-    net: Mutex<Option<Net>>,
-    listener: Listener,
-    pump: Mutex<Option<JoinHandle<()>>>,
-    restoring: Arc<AtomicBool>,
+pub(crate) struct Inner {
+    pub(crate) rt: Option<Runtime>,
+    pub(crate) handle: Handle,
+    pub(crate) identity: Identity,
+    pub(crate) me: PublicKey,
+    pub(crate) store: Arc<Mutex<Store>>,
+    pub(crate) config: NodeConfig,
+    pub(crate) opts: NodeOptions,
+    pub(crate) net: Mutex<Option<Net>>,
+    pub(crate) listener: Listener,
+    pub(crate) pump: Mutex<Option<JoinHandle<()>>>,
+    pub(crate) restoring: Arc<AtomicBool>,
+    pub(crate) blobs: Arc<Mutex<BlobStore>>,
+    /// Client says the network is metered (default: assume metered).
+    pub(crate) metered: Arc<AtomicBool>,
+    pub(crate) auto_download_network: Arc<AtomicBool>,
+    pub(crate) media: Mutex<Option<Arc<dyn hop_net::MediaSink>>>,
 }
 
 impl Drop for Inner {
@@ -79,7 +89,7 @@ impl Drop for Inner {
     }
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -142,7 +152,7 @@ pub fn has_identity(data_dir: String) -> bool {
 /// Handle to a Hop node. Cheap to share; all methods are thread-safe.
 #[derive(uniffi::Object)]
 pub struct HopNode {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
 }
 
 impl HopNode {
@@ -220,6 +230,16 @@ impl HopNode {
                 Err(e) => tracing::warn!("ignoring bad pub address: {e}"),
             }
         }
+        let limit = match opts.image_cache_limit {
+            Some(l) => l,
+            None => store
+                .meta_get(META_IMAGE_LIMIT)?
+                .and_then(|v| <[u8; 8]>::try_from(v.as_slice()).ok())
+                .map(u64::from_be_bytes)
+                .unwrap_or(hop_store::blobs::DEFAULT_CACHE_LIMIT),
+        };
+        let blobs = BlobStore::open(&dir.join(BLOBS_DIR), limit)?;
+        let auto_network = store.meta_get(META_AUTO_NETWORK)?.as_deref() == Some(b"1");
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(if opts.is_pub { 4 } else { 2 })
             .thread_name("hop-rt")
@@ -239,6 +259,10 @@ impl HopNode {
                 listener: Arc::new(Mutex::new(None)),
                 pump: Mutex::new(None),
                 restoring: Arc::new(AtomicBool::new(restoring)),
+                blobs: Arc::new(Mutex::new(blobs)),
+                metered: Arc::new(AtomicBool::new(true)),
+                auto_download_network: Arc::new(AtomicBool::new(auto_network)),
+                media: Mutex::new(None),
             }),
         });
         if node.inner.opts.is_pub {
@@ -270,8 +294,16 @@ impl HopNode {
         lock(&self.inner.store)
     }
 
+    pub(crate) fn blobs(&self) -> MutexGuard<'_, BlobStore> {
+        lock(&self.inner.blobs)
+    }
+
+    pub(crate) fn with_net<R>(&self, f: impl FnOnce(&Net) -> R) -> Option<R> {
+        lock(&self.inner.net).as_ref().map(f)
+    }
+
     /// Runs a future on the node's runtime from any thread.
-    fn block_on<F>(&self, f: F) -> F::Output
+    pub(crate) fn block_on<F>(&self, f: F) -> F::Output
     where
         F: Future + Send,
         F::Output: Send,
@@ -288,7 +320,7 @@ impl HopNode {
         }
     }
 
-    fn emit(&self, events: Vec<HopEvent>) {
+    pub(crate) fn emit(&self, events: Vec<HopEvent>) {
         let l = lock(&self.inner.listener).clone();
         if let Some(l) = l {
             self.inner.handle.spawn_blocking(move || {
@@ -300,7 +332,7 @@ impl HopNode {
     }
 
     /// Publishes without the restore guard (internal bookkeeping).
-    fn publish_raw(&self, content: Content) -> Result<Message, HopError> {
+    pub(crate) fn publish_raw(&self, content: Content) -> Result<Message, HopError> {
         let kind = content.kind();
         let msg = self.store().publish(content)?;
         let graph = matches!(
@@ -310,6 +342,7 @@ impl HopNode {
                 | ContentKind::Block
                 | ContentKind::Unblock
                 | ContentKind::Profile
+                | ContentKind::GroupMsg
         );
         if let Some(net) = lock(&self.inner.net).as_ref() {
             net.announce(&msg, graph);
@@ -317,7 +350,7 @@ impl HopNode {
         Ok(msg)
     }
 
-    fn publish(&self, content: Content) -> Result<Message, HopError> {
+    pub(crate) fn publish(&self, content: Content) -> Result<Message, HopError> {
         if self.inner.restoring.load(Ordering::Relaxed) {
             return Err(HopError::invalid(
                 "still restoring your feed from the network; try again shortly",
@@ -454,9 +487,7 @@ impl HopNode {
 
     fn spawn_pump(&self, net: &Net) -> JoinHandle<()> {
         let mut rx = net.subscribe();
-        let listener = self.inner.listener.clone();
-        let store = self.inner.store.clone();
-        let restoring = self.inner.restoring.clone();
+        let weak = Arc::downgrade(&self.inner);
         self.inner.handle.spawn(async move {
             let mut online_since: Option<Instant> = None;
             loop {
@@ -467,75 +498,35 @@ impl HopNode {
                 };
                 let mut batch = first;
                 let lagged = batch.is_empty();
-                // Coalesce bursts.
-                let deadline = tokio::time::sleep(Duration::from_millis(150));
-                tokio::pin!(deadline);
-                loop {
-                    tokio::select! {
-                        _ = &mut deadline => break,
-                        r = rx.recv() => match r {
-                            Ok(e) => batch.push(e),
-                            Err(RecvError::Lagged(_)) => continue,
-                            Err(RecvError::Closed) => break,
+                // Coalesce bursts (call-state changes go out at once).
+                let urgent = batch.iter().any(|e| matches!(e, NetEvent::Call(_)));
+                if !urgent {
+                    let deadline = tokio::time::sleep(Duration::from_millis(150));
+                    tokio::pin!(deadline);
+                    loop {
+                        tokio::select! {
+                            _ = &mut deadline => break,
+                            r = rx.recv() => match r {
+                                Ok(e) => {
+                                    let call = matches!(e, NetEvent::Call(_));
+                                    batch.push(e);
+                                    if call {
+                                        break;
+                                    }
+                                }
+                                Err(RecvError::Lagged(_)) => continue,
+                                Err(RecvError::Closed) => break,
+                            }
                         }
                     }
                 }
-                let mut out: Vec<HopEvent> = Vec::new();
-                let mut push = |e: HopEvent| {
-                    if !out.contains(&e) {
-                        out.push(e);
-                    }
+                let Some(inner) = weak.upgrade() else {
+                    return;
                 };
-                if lagged {
-                    push(HopEvent::TimelineChanged);
-                    push(HopEvent::NotificationsChanged);
-                    push(HopEvent::StatusChanged);
-                }
-                for e in batch {
-                    match e {
-                        NetEvent::Ingested(list) => {
-                            for i in list {
-                                match i.kind {
-                                    ContentKind::Dm | ContentKind::Invite => {}
-                                    _ => push(HopEvent::TimelineChanged),
-                                }
-                                if i.notified {
-                                    push(HopEvent::NotificationsChanged);
-                                }
-                                if let Some(p) = i.dm_with {
-                                    push(HopEvent::MessagesChanged {
-                                        with_feed: p.to_feed_id(),
-                                    });
-                                }
-                            }
-                        }
-                        NetEvent::PeersChanged => {
-                            if online_since.is_none() {
-                                online_since = Some(Instant::now());
-                            }
-                            push(HopEvent::StatusChanged);
-                        }
-                        NetEvent::SyncDone { has_my_feed, .. } => {
-                            if has_my_feed && restoring.swap(false, Ordering::Relaxed) {
-                                let _ = lock(&store).meta_delete(META_RESTORE);
-                                tracing::info!("restore complete");
-                                push(HopEvent::TimelineChanged);
-                            }
-                        }
-                        NetEvent::InviteAccepted { .. } => {
-                            push(HopEvent::NotificationsChanged);
-                            push(HopEvent::TimelineChanged);
-                        }
-                        NetEvent::InviteConfirmed { .. } => push(HopEvent::TimelineChanged),
-                    }
-                }
-                if restoring.load(Ordering::Relaxed)
-                    && online_since.is_some_and(|t| t.elapsed() > RESTORE_GRACE)
-                {
-                    restoring.store(false, Ordering::Relaxed);
-                    let _ = lock(&store).meta_delete(META_RESTORE);
-                }
-                let l = lock(&listener).clone();
+                let node = HopNode { inner };
+                let out = node.process_events(batch, lagged, &mut online_since);
+                let l = lock(&node.inner.listener).clone();
+                drop(node);
                 if let (Some(l), false) = (l, out.is_empty()) {
                     let _ = tokio::task::spawn_blocking(move || {
                         for e in out {
@@ -546,6 +537,187 @@ impl HopNode {
                 }
             }
         })
+    }
+
+    /// Turns network events into app events; applies the image fetch policy.
+    fn process_events(
+        &self,
+        batch: Vec<NetEvent>,
+        lagged: bool,
+        online_since: &mut Option<Instant>,
+    ) -> Vec<HopEvent> {
+        let mut out: Vec<HopEvent> = Vec::new();
+        let push = |out: &mut Vec<HopEvent>, e: HopEvent| {
+            if !out.contains(&e) {
+                out.push(e);
+            }
+        };
+        if lagged {
+            push(&mut out, HopEvent::TimelineChanged);
+            push(&mut out, HopEvent::NotificationsChanged);
+            push(&mut out, HopEvent::StatusChanged);
+        }
+        let restoring = &self.inner.restoring;
+        let mut profiles: Vec<String> = Vec::new();
+        let mut images: Vec<(PublicKey, [u8; 32], u32)> = Vec::new();
+        for e in batch {
+            match e {
+                NetEvent::Ingested(list) => {
+                    for i in list {
+                        match i.kind {
+                            ContentKind::Dm | ContentKind::Invite | ContentKind::GroupMsg => {}
+                            _ => push(&mut out, HopEvent::TimelineChanged),
+                        }
+                        if i.notified {
+                            push(&mut out, HopEvent::NotificationsChanged);
+                        }
+                        if let Some(p) = i.dm_with {
+                            push(
+                                &mut out,
+                                HopEvent::MessagesChanged {
+                                    with_feed: p.to_feed_id(),
+                                },
+                            );
+                        }
+                        if let Some(g) = i.group {
+                            push(
+                                &mut out,
+                                HopEvent::GroupsChanged {
+                                    group_id: crate::views::hex(&g),
+                                },
+                            );
+                        }
+                        if i.profile_changed {
+                            let f = i.author.to_feed_id();
+                            if !profiles.contains(&f) {
+                                profiles.push(f);
+                            }
+                        }
+                        for (h, size) in i.images {
+                            images.push((i.author, h, size));
+                        }
+                    }
+                }
+                NetEvent::PeersChanged => {
+                    if online_since.is_none() {
+                        *online_since = Some(Instant::now());
+                    }
+                    push(&mut out, HopEvent::StatusChanged);
+                }
+                NetEvent::SyncDone { has_my_feed, .. } => {
+                    if has_my_feed && restoring.swap(false, Ordering::Relaxed) {
+                        let _ = self.store().meta_delete(META_RESTORE);
+                        tracing::info!("restore complete");
+                        push(&mut out, HopEvent::TimelineChanged);
+                        self.requeue_images();
+                    }
+                }
+                NetEvent::InviteAccepted { .. } => {
+                    push(&mut out, HopEvent::NotificationsChanged);
+                    push(&mut out, HopEvent::TimelineChanged);
+                }
+                NetEvent::InviteConfirmed { .. } => push(&mut out, HopEvent::TimelineChanged),
+                NetEvent::BlobReady { hash } => {
+                    // My own image fetched back (after a restore): pin it.
+                    let mine = self
+                        .store()
+                        .my_image_hashes()
+                        .map(|v| v.contains(&hash))
+                        .unwrap_or(false);
+                    if mine {
+                        self.blobs().pin(&hash);
+                    }
+                    push(
+                        &mut out,
+                        HopEvent::ImageReady {
+                            hash: crate::views::hex(&hash),
+                        },
+                    );
+                }
+                NetEvent::Call(info) => out.push(crate::calls::call_event(info)),
+            }
+        }
+        if !profiles.is_empty() {
+            push(&mut out, HopEvent::ProfilesChanged { feeds: profiles });
+        }
+        if !images.is_empty() {
+            self.auto_fetch(images);
+        }
+        if restoring.load(Ordering::Relaxed)
+            && online_since.is_some_and(|t| t.elapsed() > RESTORE_GRACE)
+        {
+            restoring.store(false, Ordering::Relaxed);
+            let _ = self.store().meta_delete(META_RESTORE);
+        }
+        out
+    }
+
+    /// Image fetch policy: hops 0..1 always; hop 2 only with
+    /// `auto_download_network` on an unmetered network; pubs fetch every
+    /// image of the feeds they replicate.
+    fn auto_fetch(&self, images: Vec<(PublicKey, [u8; 32], u32)>) {
+        let hops = match self.store().hops() {
+            Ok(h) => h,
+            Err(_) => return,
+        };
+        let network_ok = self.inner.auto_download_network.load(Ordering::Relaxed)
+            && !self.inner.metered.load(Ordering::Relaxed);
+        let wanted: Vec<_> = images
+            .into_iter()
+            .filter(|(author, _, _)| {
+                self.inner.opts.is_pub
+                    || match hops.get(author) {
+                        Some(h) if h <= 1 => true,
+                        Some(2) => network_ok,
+                        _ => false,
+                    }
+            })
+            .filter(|(_, h, _)| !self.blobs().has(h))
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        self.with_net(|net| {
+            for (author, h, size) in wanted {
+                net.fetch_blob(h, size, vec![author]);
+            }
+        });
+    }
+
+    /// Re-queues recent images that the policy wants but we do not hold
+    /// (after start, restore, or a policy change).
+    pub(crate) fn requeue_images(&self) {
+        let found = {
+            let mut store = self.store();
+            let Ok(hops) = store.hops() else {
+                return;
+            };
+            let mut authors = hops.at(0);
+            authors.extend(hops.at(1));
+            let network_ok = self.inner.auto_download_network.load(Ordering::Relaxed)
+                && !self.inner.metered.load(Ordering::Relaxed);
+            if self.inner.opts.is_pub {
+                authors = store.held_feeds().unwrap_or_default();
+            } else if network_ok {
+                authors.extend(hops.at(2));
+            }
+            store.recent_images_by(&authors, 500).unwrap_or_default()
+        };
+        let missing: Vec<_> = {
+            let blobs = self.blobs();
+            found
+                .into_iter()
+                .filter(|(h, _, _)| !blobs.has(h))
+                .collect()
+        };
+        if missing.is_empty() {
+            return;
+        }
+        self.with_net(|net| {
+            for (h, size, author) in missing {
+                net.fetch_blob(h, size, vec![author]);
+            }
+        });
     }
 
     fn require_post(&self, id: &Hash) -> Result<hop_store::PostRow, HopError> {
@@ -578,10 +750,12 @@ impl HopNode {
         }
         let cfg = self.net_config();
         let store = self.inner.store.clone();
+        let blobs = self.inner.blobs.clone();
         let identity = self.inner.identity.clone();
         let net = self
-            .block_on(async move { Net::start(store, &identity, cfg).await })
+            .block_on(async move { Net::start(store, blobs, &identity, cfg).await })
             .map_err(|e| HopError::Network { msg: e.to_string() })?;
+        net.set_media_sink(lock(&self.inner.media).clone());
         for code in &self.inner.config.pubs {
             if let Ok(inv) = Invite::decode(code) {
                 net.add_peer_addr(inv.inviter, &inv.addr);
@@ -598,6 +772,7 @@ impl HopNode {
         }
         *guard = Some(net);
         drop(guard);
+        self.requeue_images();
         self.emit(vec![HopEvent::StatusChanged]);
         Ok(())
     }
@@ -621,7 +796,8 @@ impl HopNode {
 
     pub fn me(&self) -> Result<ProfileView, HopError> {
         let store = self.store();
-        Ctx::new(&store)?.profile(&self.inner.me)
+        let blobs = self.blobs();
+        Ctx::new(&store, &blobs)?.profile(&self.inner.me)
     }
 
     pub fn export_mnemonic(&self) -> String {
@@ -648,7 +824,8 @@ impl HopNode {
         let msg = self.publish(Content::post(text.trim(), reply_to, root, quote))?;
         let store = self.store();
         let row = store.post(&msg.id)?.ok_or(HopError::NotFound)?;
-        Ctx::new(&store)?.post(&row, None)
+        let blobs = self.blobs();
+        Ctx::new(&store, &blobs)?.post(&row, None)
     }
 
     pub fn like(&self, id: String) -> Result<(), HopError> {
@@ -788,7 +965,8 @@ impl HopNode {
         let mut authors = hops.at(0);
         authors.extend(hops.at(1));
         let items = store.timeline(&authors, true, limit, before_ts)?;
-        let ctx = Ctx::new(&store)?;
+        let blobs = self.blobs();
+        let ctx = Ctx::new(&store, &blobs)?;
         let mut out = Vec::with_capacity(items.len());
         for it in items {
             if let Some(row) = store.post(&it.post)?
@@ -811,7 +989,8 @@ impl HopNode {
         let mut store = self.store();
         let authors = store.hops()?.at(2);
         let items = store.timeline(&authors, false, limit, before_ts)?;
-        let ctx = Ctx::new(&store)?;
+        let blobs = self.blobs();
+        let ctx = Ctx::new(&store, &blobs)?;
         let mut out = Vec::with_capacity(items.len());
         for it in items {
             if let Some(row) = store.post(&it.post)?
@@ -828,7 +1007,8 @@ impl HopNode {
     pub fn thread(&self, id: String) -> Result<ThreadView, HopError> {
         let target = parse_msg(&id)?;
         let store = self.store();
-        let ctx = Ctx::new(&store)?;
+        let blobs = self.blobs();
+        let ctx = Ctx::new(&store, &blobs)?;
         let row = store.post(&target)?.ok_or(HopError::NotFound)?;
         if !ctx.visible(&row) {
             return Err(HopError::NotFound);
@@ -862,7 +1042,8 @@ impl HopNode {
     pub fn profile(&self, feed: String) -> Result<ProfileView, HopError> {
         let pk = parse_feed(&feed)?;
         let store = self.store();
-        Ctx::new(&store)?.profile(&pk)
+        let blobs = self.blobs();
+        Ctx::new(&store, &blobs)?.profile(&pk)
     }
 
     pub fn posts_by(
@@ -873,7 +1054,8 @@ impl HopNode {
     ) -> Result<Vec<PostView>, HopError> {
         let pk = parse_feed(&feed)?;
         let store = self.store();
-        Ctx::new(&store)?.posts(&store.posts_by(&pk, false, limit, before_ts)?)
+        let blobs = self.blobs();
+        Ctx::new(&store, &blobs)?.posts(&store.posts_by(&pk, false, limit, before_ts)?)
     }
 
     pub fn replies_by(
@@ -884,7 +1066,8 @@ impl HopNode {
     ) -> Result<Vec<PostView>, HopError> {
         let pk = parse_feed(&feed)?;
         let store = self.store();
-        Ctx::new(&store)?.posts(&store.posts_by(&pk, true, limit, before_ts)?)
+        let blobs = self.blobs();
+        Ctx::new(&store, &blobs)?.posts(&store.posts_by(&pk, true, limit, before_ts)?)
     }
 
     pub fn likes_by(
@@ -895,13 +1078,15 @@ impl HopNode {
     ) -> Result<Vec<PostView>, HopError> {
         let pk = parse_feed(&feed)?;
         let store = self.store();
-        Ctx::new(&store)?.posts(&store.likes_by(&pk, limit, before_ts)?)
+        let blobs = self.blobs();
+        Ctx::new(&store, &blobs)?.posts(&store.likes_by(&pk, limit, before_ts)?)
     }
 
     pub fn following(&self, feed: String) -> Result<Vec<ProfileView>, HopError> {
         let pk = parse_feed(&feed)?;
         let store = self.store();
-        let ctx = Ctx::new(&store)?;
+        let blobs = self.blobs();
+        let ctx = Ctx::new(&store, &blobs)?;
         store
             .follows_of(&pk)?
             .iter()
@@ -913,7 +1098,8 @@ impl HopNode {
     pub fn followers(&self, feed: String) -> Result<Vec<ProfileView>, HopError> {
         let pk = parse_feed(&feed)?;
         let store = self.store();
-        let ctx = Ctx::new(&store)?;
+        let blobs = self.blobs();
+        let ctx = Ctx::new(&store, &blobs)?;
         store
             .followers_of(&pk)?
             .iter()
@@ -925,7 +1111,8 @@ impl HopNode {
     /// Hop-2 feeds I don't follow, ranked by how many people I follow follow them.
     pub fn suggestions(&self, limit: u32) -> Result<Vec<ProfileView>, HopError> {
         let store = self.store();
-        let ctx = Ctx::new(&store)?;
+        let blobs = self.blobs();
+        let ctx = Ctx::new(&store, &blobs)?;
         let pubs = store.pub_marked_feeds()?;
         let hop1: HashSet<PublicKey> = ctx.hops.at(1).into_iter().collect();
         let mut ranked: Vec<(usize, PublicKey)> = Vec::new();
@@ -957,7 +1144,8 @@ impl HopNode {
             });
         }
         let store = self.store();
-        let ctx = Ctx::new(&store)?;
+        let blobs = self.blobs();
+        let ctx = Ctx::new(&store, &blobs)?;
         let mut people_keys = store.search_people(q, 50)?;
         // An exact feed id finds that profile even if we hold nothing of it.
         if let Ok(pk) = PublicKey::parse(q)
@@ -976,7 +1164,8 @@ impl HopNode {
 
     pub fn notifications(&self, limit: u32) -> Result<Vec<NotificationView>, HopError> {
         let store = self.store();
-        let ctx = Ctx::new(&store)?;
+        let blobs = self.blobs();
+        let ctx = Ctx::new(&store, &blobs)?;
         let mut out = Vec::new();
         for n in store.notifications(limit)? {
             if ctx.blocked.contains(&n.actor) {
@@ -989,9 +1178,11 @@ impl HopNode {
                 },
                 None => None,
             };
+            let kind: NotificationKind = n.kind.into();
             out.push(NotificationView {
                 id: n.id.to_string(),
-                kind: n.kind.into(),
+                kind,
+                priority: kind.priority(),
                 actor: ctx.profile(&n.actor)?,
                 post,
                 ts: n.ts,
@@ -1009,7 +1200,8 @@ impl HopNode {
 
     pub fn conversations(&self) -> Result<Vec<ConversationView>, HopError> {
         let store = self.store();
-        let ctx = Ctx::new(&store)?;
+        let blobs = self.blobs();
+        let ctx = Ctx::new(&store, &blobs)?;
         store
             .conversations()?
             .into_iter()
@@ -1145,7 +1337,8 @@ impl HopNode {
         }
         self.emit(vec![HopEvent::TimelineChanged]);
         let store = self.store();
-        Ctx::new(&store)?.profile(&inviter)
+        let blobs = self.blobs();
+        Ctx::new(&store, &blobs)?.profile(&inviter)
     }
 
     pub fn status(&self) -> Result<NodeStatus, HopError> {

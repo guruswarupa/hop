@@ -28,6 +28,7 @@ impl Net {
             net: Some(NetConfig::local_test(self.lookup.clone())),
             is_pub,
             pub_name: None,
+            image_cache_limit: None,
         }
     }
 
