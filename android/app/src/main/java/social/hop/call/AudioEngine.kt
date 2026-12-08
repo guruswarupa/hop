@@ -54,7 +54,8 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
 
     /** Called (on the main thread) when a headset is plugged in or removed and the route changed with it. */
     var onRoutesChanged: ((route: AudioRoute, routes: List<AudioRoute>) -> Unit)? = null
-    private var video = false
+    /** The camera is on: when a headset is unplugged, fall back to the speaker rather than the earpiece. */
+    @Volatile var video = false
 
     private val deviceCallback = object : android.media.AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
