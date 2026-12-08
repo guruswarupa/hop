@@ -354,7 +354,11 @@ mod tests {
         for tick in 0..n as u64 {
             let now = tick * 20;
             while next < arrivals.len() && arrivals[next].0 <= now {
-                jb.push(arrivals[next].1, pkt(arrivals[next].1), t0 + Duration::from_millis(arrivals[next].0));
+                jb.push(
+                    arrivals[next].1,
+                    pkt(arrivals[next].1),
+                    t0 + Duration::from_millis(arrivals[next].0),
+                );
                 next += 1;
             }
             jb.pop();

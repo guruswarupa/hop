@@ -281,24 +281,26 @@ impl Call {
             let id = call.id_str.clone();
             let shared = calls.clone();
             let fallback = sink.clone();
-            let _ = std::thread::Builder::new().name(name.into()).spawn(move || {
-                while let Ok(o) = rx.recv() {
-                    let sink = shared
-                        .calls
-                        .sink
-                        .read()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .clone()
-                        .or_else(|| fallback.clone());
-                    let Some(sink) = sink else { continue };
-                    match o {
-                        Out::Audio(pcm) => sink.on_audio(&id, pcm),
-                        Out::Video(f, k, ts) => sink.on_video(&id, f, k, ts),
-                        Out::Bitrate(k) => sink.on_bitrate_hint(&id, k),
-                        Out::Keyframe => sink.on_keyframe_request(&id),
+            let _ = std::thread::Builder::new()
+                .name(name.into())
+                .spawn(move || {
+                    while let Ok(o) = rx.recv() {
+                        let sink = shared
+                            .calls
+                            .sink
+                            .read()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone()
+                            .or_else(|| fallback.clone());
+                        let Some(sink) = sink else { continue };
+                        match o {
+                            Out::Audio(pcm) => sink.on_audio(&id, pcm),
+                            Out::Video(f, k, ts) => sink.on_video(&id, f, k, ts),
+                            Out::Bitrate(k) => sink.on_bitrate_hint(&id, k),
+                            Out::Keyframe => sink.on_keyframe_request(&id),
+                        }
                     }
-                }
-            });
+                });
         }
         call
     }

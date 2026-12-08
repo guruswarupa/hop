@@ -366,7 +366,11 @@ mod tests {
             let packets: Vec<Vec<u8>> = (0..120).map(|_| enc.encode(&silence).unwrap()).collect();
             for (i, p) in packets.iter().enumerate() {
                 let out = if i % 7 == 3 {
-                    if fec { dec.decode_fec(&packets[i + 1]) } else { dec.conceal() }
+                    if fec {
+                        dec.decode_fec(&packets[i + 1])
+                    } else {
+                        dec.conceal()
+                    }
                 } else {
                     dec.decode(p)
                 };
