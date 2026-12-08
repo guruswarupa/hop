@@ -63,12 +63,12 @@ impl Drop for Inner {
             p.abort();
         }
         let net = lock(&self.net).take();
-        if let Some(net) = net {
-            if Handle::try_current().is_err() {
-                let _ = self.handle.block_on(async {
-                    tokio::time::timeout(Duration::from_secs(5), net.shutdown()).await
-                });
-            }
+        if let Some(net) = net
+            && Handle::try_current().is_err()
+        {
+            let _ = self.handle.block_on(async {
+                tokio::time::timeout(Duration::from_secs(5), net.shutdown()).await
+            });
         }
         let _ = lock(&self.store).checkpoint();
         if let Some(rt) = self.rt.take() {
@@ -753,10 +753,10 @@ impl HopNode {
         let ctx = Ctx::new(&store)?;
         let mut out = Vec::with_capacity(items.len());
         for it in items {
-            if let Some(row) = store.post(&it.post)? {
-                if ctx.visible(&row) {
-                    out.push(ctx.post(&row, it.reposted_by.as_ref())?);
-                }
+            if let Some(row) = store.post(&it.post)?
+                && ctx.visible(&row)
+            {
+                out.push(ctx.post(&row, it.reposted_by.as_ref())?);
             }
         }
         Ok(out)
@@ -774,10 +774,10 @@ impl HopNode {
         let ctx = Ctx::new(&store)?;
         let mut out = Vec::with_capacity(items.len());
         for it in items {
-            if let Some(row) = store.post(&it.post)? {
-                if ctx.visible(&row) {
-                    out.push(ctx.post(&row, None)?);
-                }
+            if let Some(row) = store.post(&it.post)?
+                && ctx.visible(&row)
+            {
+                out.push(ctx.post(&row, None)?);
             }
         }
         Ok(out)
@@ -918,10 +918,10 @@ impl HopNode {
         let ctx = Ctx::new(&store)?;
         let mut people_keys = store.search_people(q, 50)?;
         // An exact feed id finds that profile even if we hold nothing of it.
-        if let Ok(pk) = PublicKey::parse(q) {
-            if !people_keys.contains(&pk) {
-                people_keys.insert(0, pk);
-            }
+        if let Ok(pk) = PublicKey::parse(q)
+            && !people_keys.contains(&pk)
+        {
+            people_keys.insert(0, pk);
         }
         let people = people_keys
             .iter()

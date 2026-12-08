@@ -329,10 +329,8 @@ impl Shared {
         if let Some(ea) = to_endpoint_addr(&peer, addr) {
             self.lookup.add_endpoint_info(ea);
         }
-        if persist {
-            if let Ok(bytes) = postcard_addr(addr) {
-                let _ = self.store().set_addr(&peer, &bytes);
-            }
+        if persist && let Ok(bytes) = postcard_addr(addr) {
+            let _ = self.store().set_addr(&peer, &bytes);
         }
     }
 

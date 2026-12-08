@@ -187,10 +187,47 @@ impl Sim {
         (leak, missing)
     }
 
-    fn converge(&self, name: &'static str, timeout: Duration) -> PhaseResult {
-        let before = self.total_stats();
-        let start = Instant::now();
+    /// Describe up to `max` missing (node, feed) pairs, for HOP_SIM_DEBUG.
+    fn describe_missing(&self, max: usize) -> Vec<String> {
+        let mut out = Vec::new();
+        for (i, n) in self.nodes.iter().enumerate() {
+            let conns = n.connected_peers();
+            for e in self.model.expected(i) {
+                let want = self.nodes[e].head_seq(&self.keys[e]);
+                let have = n.head_seq(&self.keys[e]);
+                if want != 0 && have != want && out.len() < max {
+                    let holders: Vec<usize> = conns
+                        .iter()
+                        .filter_map(|c| self.index.get(c).copied())
+                        .filter(|c| self.model.expected(*c).contains(&e))
+                        .collect();
+                    out.push(format!(
+                        "node {i} feed {e}: have {have}/{want}, follows={}, direct={}, conns={}, connected holders={holders:?}",
+                        self.model.follows[i].contains(&e),
+                        conns.contains(&self.keys[e]),
+                        conns.len()
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    /// Baseline taken before a phase's actions, so background sync that starts
+    /// while the actions run is included in the phase's time and traffic.
+    fn begin(&self) -> (Instant, StatsSnapshot) {
+        (Instant::now(), self.total_stats())
+    }
+
+    fn converge(
+        &self,
+        name: &'static str,
+        (start, before): (Instant, StatsSnapshot),
+        timeout: Duration,
+    ) -> PhaseResult {
         let mut max_leak = 0;
+        let debug = std::env::var_os("HOP_SIM_DEBUG").is_some();
+        let mut next_debug = Duration::from_secs(1);
         let (converged, leak, missing) = loop {
             let (leak, missing) = self.check();
             max_leak = max_leak.max(leak);
@@ -200,7 +237,17 @@ impl Sim {
             if start.elapsed() > timeout {
                 break (false, leak, missing);
             }
-            std::thread::sleep(Duration::from_millis(100));
+            if debug && start.elapsed() > next_debug {
+                next_debug += Duration::from_secs(1);
+                eprintln!(
+                    "[{name}] {:.1}s leak={leak} missing={missing}",
+                    start.elapsed().as_secs_f64()
+                );
+                for line in self.describe_missing(8) {
+                    eprintln!("  {line}");
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
         };
         let time = start.elapsed();
         // Let in-flight duplicates land so byte counts are complete.
@@ -223,11 +270,7 @@ pub fn run(args: &SimArgs) -> Result<()> {
     }
     let mut rng = Rng(args.seed ^ 0xA5A5_5A5A_DEAD_BEEF);
     let lookup = MemoryLookup::new();
-    let base = std::env::temp_dir().join(format!(
-        "hop-sim-{}-{}",
-        args.seed,
-        std::process::id()
-    ));
+    let base = std::env::temp_dir().join(format!("hop-sim-{}-{}", args.seed, std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base)?;
     let mut cfg = NetConfig::local_test(lookup.clone());
@@ -270,6 +313,7 @@ pub fn run(args: &SimArgs) -> Result<()> {
     let mut results = Vec::new();
 
     // Phase 1: random follow graph + posts.
+    let phase = sim.begin();
     let mut posts: Vec<Vec<String>> = vec![Vec::new(); n];
     for i in 0..n {
         let k = 1 + rng.below(2 * args.follows.max(1) - 1);
@@ -288,10 +332,14 @@ pub fn run(args: &SimArgs) -> Result<()> {
         }
     }
     let edges: usize = sim.model.follows.iter().map(|f| f.len()).sum();
-    results.push(sim.converge("follows + posts", timeout));
-    eprintln!("phase 1: {:?}", results.last().map(|r| (r.converged, r.time)));
+    results.push(sim.converge("follows + posts", phase, timeout));
+    eprintln!(
+        "phase 1: {:?}",
+        results.last().map(|r| (r.converged, r.time))
+    );
 
     // Phase 2: likes and replies on followees' posts, DMs within 2 hops.
+    let phase = sim.begin();
     let mut dms = Vec::new();
     for i in 0..n {
         let followees: Vec<usize> = sim.model.follows[i].iter().copied().collect();
@@ -322,8 +370,11 @@ pub fn run(args: &SimArgs) -> Result<()> {
             }
         }
     }
-    results.push(sim.converge("likes + replies + DMs", timeout));
-    eprintln!("phase 2: {:?}", results.last().map(|r| (r.converged, r.time)));
+    results.push(sim.converge("likes + replies + DMs", phase, timeout));
+    eprintln!(
+        "phase 2: {:?}",
+        results.last().map(|r| (r.converged, r.time))
+    );
     let delivered = dms
         .iter()
         .filter(|(s, r, text)| {
@@ -335,14 +386,16 @@ pub fn run(args: &SimArgs) -> Result<()> {
         .count();
     // Nobody but sender and recipient can read a DM.
     let mut dm_leaks = 0;
-    for (s, r, _) in &dms {
+    for (s, r, text) in &dms {
         for (k, node) in sim.nodes.iter().enumerate() {
             if k == *s || k == *r {
                 continue;
             }
+            // Texts are unique per DM, so seeing this one anywhere else is a leak
+            // (k may legitimately have its own conversation with s).
             if node
                 .messages(sim.keys[*s].to_feed_id(), 100)
-                .map(|m| !m.is_empty())
+                .map(|m| m.iter().any(|x| &x.text == text))
                 .unwrap_or(false)
             {
                 dm_leaks += 1;
@@ -352,6 +405,7 @@ pub fn run(args: &SimArgs) -> Result<()> {
 
     // Phase 3: churn — some unfollows and blocks.
     if !args.no_churn {
+        let phase = sim.begin();
         for i in 0..n {
             if rng.percent(20) && !sim.model.follows[i].is_empty() {
                 let f: Vec<usize> = sim.model.follows[i].iter().copied().collect();
@@ -374,8 +428,11 @@ pub fn run(args: &SimArgs) -> Result<()> {
                 }
             }
         }
-        results.push(sim.converge("unfollow + block churn", timeout));
-        eprintln!("phase 3: {:?}", results.last().map(|r| (r.converged, r.time)));
+        results.push(sim.converge("unfollow + block churn", phase, timeout));
+        eprintln!(
+            "phase 3: {:?}",
+            results.last().map(|r| (r.converged, r.time))
+        );
     }
 
     let sizes: Vec<usize> = (0..n).map(|i| sim.model.expected(i).len()).collect();
@@ -401,12 +458,12 @@ pub fn run(args: &SimArgs) -> Result<()> {
             dm_leaks
         );
         println!(
-            "| phase | converged | time | leaked feeds (max seen / final) | missing at end | msgs sent | new | dup | unwanted | KiB sent | dials ok/failed |"
+            "| phase | converged | time | leaked feeds (max seen / final) | missing at end | msgs sent | new | dup | rejected | unwanted | KiB sent | dials ok/failed |"
         );
-        println!("|---|---|---|---|---|---|---|---|---|---|---|");
+        println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
         for r in &results {
             println!(
-                "| {} | {} | {:.2}s | {} / {} | {} | {} | {} | {} | {} | {:.1} | {}/{} |",
+                "| {} | {} | {:.2}s | {} / {} | {} | {} | {} | {} | {} | {} | {:.1} | {}/{} |",
                 r.name,
                 if r.converged { "yes" } else { "NO" },
                 r.time.as_secs_f64(),
@@ -416,6 +473,7 @@ pub fn run(args: &SimArgs) -> Result<()> {
                 r.stats.msgs_sent,
                 r.stats.msgs_new,
                 r.stats.msgs_dup,
+                r.stats.msgs_rejected,
                 r.stats.msgs_unwanted,
                 r.stats.bytes_sent as f64 / 1024.0,
                 r.stats.dials_ok,
@@ -447,13 +505,34 @@ pub fn run(args: &SimArgs) -> Result<()> {
         println!("{}", if all_ok { "PASS" } else { "FAIL" });
     }
 
-    for node in &sim.nodes {
-        node.stop();
-    }
+    // Stop in parallel: each node's endpoint close waits briefly for its peers.
+    std::thread::scope(|sc| {
+        for node in &sim.nodes {
+            sc.spawn(move || node.stop());
+        }
+    });
     drop(sim);
     let _ = std::fs::remove_dir_all(&base);
     if !all_ok {
         bail!("simulation did not converge cleanly");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Wrap {
+        #[command(flatten)]
+        sim: SimArgs,
+    }
+
+    #[test]
+    fn small_simulation_converges_without_leaks() {
+        let w = Wrap::parse_from(["sim", "--nodes", "12", "--seed", "3", "--timeout", "60"]);
+        run(&w.sim).expect("simulation converges with zero leakage");
+    }
 }

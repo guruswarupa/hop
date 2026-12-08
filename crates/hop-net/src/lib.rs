@@ -282,8 +282,13 @@ impl Net {
     pub async fn shutdown(mut self) {
         self.shared.cancel.cancel();
         self.shared.close_all();
+        // Tasks watch the cancel token; give them one shared deadline, then abort.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
         for t in self.tasks.drain(..) {
-            let _ = tokio::time::timeout(Duration::from_secs(2), t).await;
+            let abort = t.abort_handle();
+            if tokio::time::timeout_at(deadline, t).await.is_err() {
+                abort.abort();
+            }
         }
         let _ = tokio::time::timeout(Duration::from_secs(3), self.shared.endpoint.close()).await;
     }

@@ -20,6 +20,8 @@ use crate::shared::{Peer, Shared, add};
 /// At most this many ingest-triggered Hellos per window (fixpoint round cap).
 const MAX_ROUNDS: u32 = 8;
 const ROUND_WINDOW: Duration = Duration::from_secs(10);
+/// Past the cap, pending re-Hellos are coalesced and sent at most this often.
+const REHELLO_DEBOUNCE: Duration = Duration::from_millis(500);
 
 pub(crate) async fn read_frame(recv: &mut RecvStream) -> Result<Option<Frame>, String> {
     let mut len = [0u8; 4];
@@ -45,6 +47,7 @@ struct Writer {
     rounds_in_window: u32,
     window_start: Instant,
     hello_pending: bool,
+    last_hello: Instant,
 }
 
 impl Writer {
@@ -75,6 +78,7 @@ impl Writer {
             0
         };
         self.hello_pending = false;
+        self.last_hello = Instant::now();
         self.write(&Frame::Hello {
             version: PROTOCOL_VERSION,
             heads,
@@ -228,6 +232,10 @@ impl Writer {
                     }
                     self.send_diffs(Some(feeds)).await?;
                 }
+                _ = tokio::time::sleep_until((self.last_hello + REHELLO_DEBOUNCE).into()),
+                    if self.hello_pending => {
+                    self.send_hello().await?;
+                }
                 _ = catchup.tick() => {
                     if self.hello_pending {
                         self.send_hello().await?;
@@ -342,6 +350,7 @@ pub(crate) async fn run(
         send,
         round: 0,
         rounds_in_window: 0,
+        last_hello: Instant::now(),
         window_start: Instant::now(),
         hello_pending: false,
     };

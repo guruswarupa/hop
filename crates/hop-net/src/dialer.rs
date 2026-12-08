@@ -1,7 +1,7 @@
 //! Accepting connections and the peer manager (who to dial, limits,
 //! rotation, back-off).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -12,6 +12,11 @@ use iroh::endpoint::Incoming;
 
 use crate::conn;
 use crate::shared::{Backoff, Shared, add, lock};
+
+/// Extra outbound slots for explicitly requested peers.
+const URGENT_EXTRA: usize = 2;
+/// Minimum ticks between rotations when coverage is missing (vs `rotate_every`).
+const FAST_ROTATE_TICKS: u32 = 4;
 
 impl Shared {
     pub(crate) async fn accept_loop(self: Arc<Self>) {
@@ -65,9 +70,29 @@ impl Shared {
         conn::run(self, conn, send, recv, false).await;
     }
 
-    /// Dial candidates in priority order: pubs, pending inviters, DM
-    /// recipients, hop 1, DM correspondents, hop 2 (shuffled).
-    fn candidates(&self) -> Vec<PublicKey> {
+    /// How many connected peers replicate each feed (listed it in their Hello).
+    fn coverage(&self) -> HashMap<PublicKey, usize> {
+        let mut cov = HashMap::new();
+        for p in self.peers() {
+            for f in p.wants().keys() {
+                *cov.entry(*f).or_insert(0) += 1;
+            }
+            *cov.entry(p.remote).or_insert(0) += 1;
+        }
+        cov
+    }
+
+    /// Dial candidates in priority order: explicit requests, pubs, pending
+    /// inviters, DM recipients, hop 1 (uncovered first), my followers when no
+    /// connected peer replicates my feed, other uncovered feeds, DM
+    /// correspondents, hop 2 (shuffled). "Uncovered" = no connected peer
+    /// listed the feed in its Hello. Also returns the explicit
+    /// requests and the uncovered feeds.
+    fn candidates(
+        &self,
+        cov: &HashMap<PublicKey, usize>,
+    ) -> (Vec<PublicKey>, HashSet<PublicKey>, HashSet<PublicKey>) {
+        let urgent: HashSet<PublicKey> = lock(&self.urgent).drain(..).collect();
         let store = self.store();
         let mut out: Vec<PublicKey> = Vec::new();
         let mut seen = HashSet::new();
@@ -77,8 +102,8 @@ impl Shared {
                 out.push(pk);
             }
         };
-        for pk in lock(&self.urgent).drain(..) {
-            push(pk, &mut out);
+        for pk in &urgent {
+            push(*pk, &mut out);
         }
         for (pk, _) in store.pubs().unwrap_or_default() {
             push(pk, &mut out);
@@ -90,11 +115,38 @@ impl Shared {
             push(pk, &mut out);
         }
         let hops = store.hops().unwrap_or_default();
+        // Nobody connected replicates my feed, so my posts cannot leave this
+        // node: reach out to followers I know of.
+        let my_followers = if cov.contains_key(&self.me) {
+            Vec::new()
+        } else {
+            let mut f = store.followers_of(&self.me).unwrap_or_default();
+            shuffle(&mut f);
+            f
+        };
         drop(store);
-        for pk in hops.at(1) {
+        let repl = self.repl_list();
+        // Feeds nobody we are connected to replicates: their posts cannot reach
+        // us until we connect to the author (or someone holding it).
+        let mut uncovered: HashSet<PublicKey> = repl
+            .iter()
+            .filter(|f| **f != self.me && !cov.contains_key(f))
+            .copied()
+            .collect();
+        uncovered.extend(my_followers.iter().copied());
+        let hop1 = hops.at(1);
+        for pk in hop1.iter().filter(|f| uncovered.contains(f)) {
+            push(*pk, &mut out);
+        }
+        for pk in hop1 {
             push(pk, &mut out);
         }
-        let repl = self.repl_list();
+        for pk in my_followers {
+            push(pk, &mut out);
+        }
+        for pk in repl.iter().filter(|f| uncovered.contains(f)) {
+            push(*pk, &mut out);
+        }
         let mut hop2 = hops.at(2);
         shuffle(&mut hop2);
         for pk in repl.into_iter().filter(|p| hops.get(p).is_none()) {
@@ -103,7 +155,7 @@ impl Shared {
         for pk in hop2 {
             push(pk, &mut out);
         }
-        out
+        (out, urgent, uncovered)
     }
 
     fn ready(&self, pk: &PublicKey, now: Instant) -> bool {
@@ -137,9 +189,11 @@ impl Shared {
             }
             self.publish_own_addr();
             let now = Instant::now();
-            let candidates = self.candidates();
+            let cov = self.coverage();
+            let (candidates, urgent, uncovered) = self.candidates(&cov);
             let mut outbound = self.outbound_count() + lock(&self.dialing).len();
             let mut waiting = 0usize;
+            let mut waiting_uncovered = 0usize;
             for pk in candidates {
                 if self.is_connected(&pk) || lock(&self.dialing).contains(&pk) {
                     continue;
@@ -147,17 +201,32 @@ impl Shared {
                 if !self.ready(&pk, now) {
                     continue;
                 }
-                if outbound >= self.cfg.max_outbound {
+                // Explicit requests (DM just sent, invite, follow) may exceed
+                // the limit slightly; rotation trims back afterwards.
+                let limit = if urgent.contains(&pk) {
+                    self.cfg.max_outbound + URGENT_EXTRA
+                } else {
+                    self.cfg.max_outbound
+                };
+                if outbound >= limit {
                     waiting += 1;
+                    if uncovered.contains(&pk) {
+                        waiting_uncovered += 1;
+                    }
                     continue;
                 }
                 outbound += 1;
                 lock(&self.dialing).insert(pk);
                 tokio::spawn(self.clone().dial(pk));
             }
-            // Rotation: at capacity with peers waiting, drop the oldest
-            // ordinary outbound connection so others get a turn.
-            if waiting > 0 && last_rotate.elapsed() >= self.cfg.rotate_every {
+            // Rotation: at capacity with peers waiting, drop an outbound
+            // connection so others get a turn — sooner when some feed in our
+            // set is not replicated by anyone we are connected to.
+            let over = self.outbound_count() > self.cfg.max_outbound;
+            let due = last_rotate.elapsed() >= self.cfg.rotate_every
+                || ((waiting_uncovered > 0 || over)
+                    && last_rotate.elapsed() >= self.cfg.tick * FAST_ROTATE_TICKS);
+            if (waiting > 0 || over) && due {
                 last_rotate = Instant::now();
                 let pubs: HashSet<PublicKey> = self
                     .store()
@@ -166,13 +235,25 @@ impl Shared {
                     .into_iter()
                     .map(|(p, _)| p)
                     .collect();
+                // Prefer the peer whose loss uncovers the fewest feeds, then the oldest.
                 let victim = self
                     .peers()
                     .into_iter()
                     .filter(|p| {
-                        p.outbound && !pubs.contains(&p.remote) && !p.is_pub.load(Ordering::Relaxed)
+                        p.outbound
+                            && !pubs.contains(&p.remote)
+                            && !p.is_pub.load(Ordering::Relaxed)
+                            && !urgent.contains(&p.remote)
                     })
-                    .min_by_key(|p| p.since);
+                    .min_by_key(|p| {
+                        let unique = p
+                            .wants()
+                            .keys()
+                            .chain(std::iter::once(&p.remote))
+                            .filter(|f| cov.get(*f).copied().unwrap_or(0) <= 1)
+                            .count();
+                        (unique, p.since)
+                    });
                 if let Some(v) = victim {
                     tracing::debug!(peer = ?v.remote, "rotating connection");
                     // Do not redial it immediately.

@@ -10,9 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use hop_core::{
-    HopNode, NetConfig, NodeConfig, NodeOptions, PostView, ProfileView, RelayChoice,
-};
+use hop_core::{HopNode, NetConfig, NodeConfig, NodeOptions, PostView, ProfileView, RelayChoice};
 
 #[derive(Parser)]
 #[command(name = "hop", version, about = "Hop: a social network with no servers")]
@@ -120,7 +118,11 @@ fn open(cli: &Cli) -> Result<Arc<HopNode>> {
         pubs: cli.pubs.clone(),
         relay_mode: true,
     };
-    Ok(HopNode::open_with(&dir.to_string_lossy(), config, options(cli))?)
+    Ok(HopNode::open_with(
+        &dir.to_string_lossy(),
+        config,
+        options(cli),
+    )?)
 }
 
 fn name(p: &ProfileView) -> String {
@@ -141,7 +143,11 @@ fn print_post(p: &PostView) {
     }
     println!("  {}", p.text.as_deref().unwrap_or("[deleted]"));
     if let Some(q) = &p.quote {
-        println!("  ┃ {}: {}", name(&q.author), q.text.as_deref().unwrap_or("[deleted]"));
+        println!(
+            "  ┃ {}: {}",
+            name(&q.author),
+            q.text.as_deref().unwrap_or("[deleted]")
+        );
     }
     println!(
         "  ♥ {}  ↩ {}  ↻ {}   {}",
@@ -247,10 +253,7 @@ fn main() -> Result<()> {
             let node = open(&cli)?;
             if n.is_some() || bio.is_some() {
                 let me = node.me()?;
-                node.set_profile(
-                    n.clone().or(me.display_name),
-                    bio.clone().or(me.bio),
-                )?;
+                node.set_profile(n.clone().or(me.display_name), bio.clone().or(me.bio))?;
             }
             let p = match feed {
                 Some(f) => node.profile(f.clone())?,

@@ -18,7 +18,11 @@ use hop_core::{HopNode, NetConfig, NodeConfig, NodeOptions, RelayChoice};
 use tracing::info;
 
 #[derive(Parser, Debug)]
-#[command(name = "hop-pub", version, about = "Always-on Hop peer (store-and-forward cache)")]
+#[command(
+    name = "hop-pub",
+    version,
+    about = "Always-on Hop peer (store-and-forward cache)"
+)]
 struct Args {
     /// Where the pub keeps its identity and database.
     #[arg(long, env = "HOP_PUB_DIR", default_value = "./hop-pub-data")]
@@ -94,7 +98,9 @@ fn main() -> Result<()> {
         std::thread::sleep(Duration::from_millis(200));
     }
     let invite = node.pub_invite()?;
-    println!("\nHop pub invite (multi-use; share it or put it in clients' pub list):\n\n{invite}\n");
+    println!(
+        "\nHop pub invite (multi-use; share it or put it in clients' pub list):\n\n{invite}\n"
+    );
     info!("invite: {invite}");
 
     let stop = Arc::new(AtomicBool::new(false));
