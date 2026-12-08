@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Builds hop-core for Android (arm64-v8a, x86_64) into android/app/src/main/jniLibs
+# and generates Kotlin bindings (package uniffi.hop) into android/app/src/main/java.
+#
+# Requirements: rustup targets aarch64-linux-android + x86_64-linux-android,
+# cargo-ndk, and ANDROID_NDK_HOME (or ANDROID_NDK_ROOT) pointing at an NDK.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+# Override with ANDROID_APP_MAIN=/path/to/app/src/main.
+APP="${ANDROID_APP_MAIN:-$ROOT/android/app/src/main}"
+JNI="$APP/jniLibs"
+JAVA="$APP/java"
+PROFILE="${PROFILE:-release}"
+
+if [[ -z "${ANDROID_NDK_HOME:-}" && -n "${ANDROID_NDK_ROOT:-}" ]]; then
+  export ANDROID_NDK_HOME="$ANDROID_NDK_ROOT"
+fi
+: "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to your Android NDK}"
+command -v cargo-ndk >/dev/null || { echo "cargo-ndk not found: cargo install cargo-ndk" >&2; exit 1; }
+
+mkdir -p "$JNI" "$JAVA"
+
+echo "==> building hop-core for Android ($PROFILE)"
+if [[ "$PROFILE" == "release" ]]; then
+  cargo ndk -t arm64-v8a -t x86_64 -o "$JNI" build --release -p hop-core
+else
+  cargo ndk -t arm64-v8a -t x86_64 -o "$JNI" build -p hop-core
+fi
+
+# Bindings are generated from a host build of the same crate (metadata is
+# target-independent), so this works on any host.
+echo "==> generating Kotlin bindings"
+cargo build -p hop-core
+case "$(uname -s)" in
+  Darwin) HOSTLIB="$ROOT/target/debug/libhop_core.dylib" ;;
+  *)      HOSTLIB="$ROOT/target/debug/libhop_core.so" ;;
+esac
+cargo run -q --bin uniffi-bindgen -- generate \
+  --library "$HOSTLIB" --language kotlin --out-dir "$JAVA" --no-format
+
+echo "==> done"
+ls -la "$JNI"/*/libhop_core.so
+find "$JAVA/uniffi" -name '*.kt'
