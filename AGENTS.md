@@ -410,7 +410,7 @@ requests. Workflows in `.github/workflows/`:
 | Workflow | Runs on | What it does |
 |---|---|---|
 | `rust.yml` | pull requests (jobs skip when no Rust file changed) | fmt, clippy `-D warnings`, `cargo test --workspace` on Linux and macOS, `hop sim` (30 nodes; and a 3-connection run) |
-| `android.yml` | pull requests (skips when neither app nor core changed) | core for Android (debug profile), bindings freshness, `assembleDebug testDebugUnitTest lintDebug`, unsigned `assembleRelease`; uploads the debug APK |
+| `android.yml` | pull requests (skips when neither app nor core changed) | core for Android (debug profile), bindings freshness, `assembleDebug testDebugUnitTest lintDebug`, unsigned `assembleRelease`; uploads the debug APK. Called from `main.yml` with a release version, it also builds the release-profile core for both ABIs with that version (`Android release core`) and uploads it for the Release job |
 | `scripts.yml` | pull requests | shellcheck, PowerShell and Python syntax, `pubs.json` shape; the core's strict `pubs.json` parser when it or the file changes |
 | `pr-title.yml` | pull requests | the title is a Conventional Commit (it becomes the squash commit on `main`) |
 | `labeler.yml` | pull requests | area labels from `.github/labeler.yml`: core, net, android, pub, docs, ci, brand |
@@ -495,14 +495,21 @@ that is ready to merge but should not ship yet.
    grouped by type (`scripts/release-notes.sh`). No bump: the run ends here.
 2. **Pubs**: `build-pub-all.sh X.Y.Z` on Linux (zig) and macOS runners, with
    the version built into `hop-pub --version` and `hop --version`
-   (`hop_core::VERSION` reads `HOP_VERSION` at build time).
+   (`hop_core::VERSION` reads `HOP_VERSION` at build time). The macOS
+   archives need the macOS SDK, so they are built on a Mac: `macos-latest`,
+   or `macos-15-intel` when that fails or never gets a runner (GitHub
+   sometimes has no macOS runner to give).
 3. **Release** job (environment `release`, the only job with the signing
    key and `contents: write`; serialized, never cancelled):
+   - takes the release core (`libhop_core.so`, arm64-v8a + x86_64, release
+     profile, `HOP_VERSION=X.Y.Z`) that the Android job's `Android release
+     core` built with `build-android.sh`, checking its version and sums;
    - writes the keystore and a `keystore.properties` into `$RUNNER_TEMP`
      (removed at the end, even on failure) and runs `build-release.sh` with
-     `HOP_VERSION=X.Y.Z`, which passes `-Phop.versionName=X.Y.Z` and
-     `-Phop.versionCode=MAJOR*10000+MINOR*100+PATCH`;
-   - checks the APK: package, version name and code, and the **signer
+     `SKIP_CORE=1 HOP_VERSION=X.Y.Z`, which passes `-Phop.versionName=X.Y.Z`
+     and `-Phop.versionCode=MAJOR*10000+MINOR*100+PATCH`;
+   - checks the APK: package, version name and code, `libhop_core.so` for
+     both ABIs, and the **signer
      certificate SHA-256** against the one hard-coded in `main.yml` (the key
      every release so far is signed with). A mismatch aborts;
    - assembles `hop-X.Y.Z.apk`, the six pub archives and `SHA256SUMS`, and
