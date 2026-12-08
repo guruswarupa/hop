@@ -17,9 +17,11 @@ fun rememberPostActions(vm: PostListViewModel): PostActions {
     val nav = LocalNavigator.current
     val context = LocalContext.current
     val container = LocalAppContainer.current
-    return remember(vm, nav) {
+    val keyScope = social.hop.ui.components.LocalSharedKeyScope.current
+    return remember(vm, nav, keyScope) {
         PostActions(
-            open = { nav.thread(it.id, "avatar-${it.rowKey}") },
+            // Same key as the row's avatar (PostRow), so it flies into the thread.
+            open = { nav.thread(it.id, "avatar-$keyScope-${it.rowKey}") },
             openProfile = { p, key -> nav.profile(p.feed, key) },
             reply = { nav.compose(replyTo = it.id) },
             like = vm::toggleLike,

@@ -320,7 +320,10 @@ private fun NavGraphBuilder.screen(
     content: @Composable (NavBackStackEntry) -> Unit,
 ) {
     composable(route, arguments) { entry ->
-        CompositionLocalProvider(LocalNavAnimatedScope provides this) { content(entry) }
+        CompositionLocalProvider(
+            LocalNavAnimatedScope provides this,
+            social.hop.ui.components.LocalSharedKeyScope provides entry.id,
+        ) { content(entry) }
     }
 }
 

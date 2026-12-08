@@ -10,6 +10,14 @@ import social.hop.ui.theme.HopTheme
 val LocalSharedScope = compositionLocalOf<SharedTransitionScope?> { null }
 val LocalNavAnimatedScope = compositionLocalOf<AnimatedVisibilityScope?> { null }
 
+/**
+ * Names the screen a shared-element key comes from (the back-stack entry), so a
+ * post's avatar on one screen and the same post's avatar listed on the target
+ * screen (an author's own profile) never share a key. Duplicate keys on one
+ * screen hid the profile header's avatar.
+ */
+val LocalSharedKeyScope = compositionLocalOf { "" }
+
 /** Wall-clock "now" for relative timestamps; ticks every half minute at the root. */
 val LocalNow = compositionLocalOf { System.currentTimeMillis() }
 
