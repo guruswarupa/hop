@@ -16,11 +16,21 @@ mod views;
 pub use node::{HopNode, InviteInfo, NodeOptions, has_identity, parse_invite};
 #[cfg(not(target_os = "android"))]
 pub use pubs::default_pubs_cached;
-pub use pubs::{BAKED_PUBS_JSON, DefaultPub, PUBS_JSON_URL, PubInfo, baked_default_pubs, parse_pubs_json};
+pub use pubs::{
+    BAKED_PUBS_JSON, DefaultPub, PUBS_JSON_URL, PubInfo, baked_default_pubs, parse_pubs_json,
+};
 pub use types::*;
 
 pub use hop_net::{self, NetConfig, RelayChoice, StatsSnapshot};
 pub use hop_proto;
 pub use hop_store;
+
+/// Hop's release version. CI sets `HOP_VERSION` from the release tag (the
+/// workspace version in Cargo.toml is not bumped for releases); local builds
+/// fall back to the crate version.
+pub const VERSION: &str = match option_env!("HOP_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 uniffi::setup_scaffolding!("hop");
