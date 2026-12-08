@@ -1,1 +1,469 @@
-pub fn _x() {}
+//! SQLite-backed feed store with indexes for timelines, threads, likes, the
+//! follow graph, notifications and decrypted DMs.
+//!
+//! All ingest happens in a transaction (a savepoint per message in batches),
+//! so a failure leaves the store unchanged. The store never panics on input.
+
+mod graph;
+mod ingest;
+mod schema;
+mod views;
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use hop_proto::{Content, ContentKind, Hash, Identity, Message, MsgId, PublicKey, names, now_ms};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use ingest::{apply, head_tx, record_fork};
+
+pub use graph::Hops;
+pub use rusqlite;
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("storage: {0}")]
+    Sql(#[from] rusqlite::Error),
+    #[error("invalid message: {0}")]
+    Invalid(#[from] hop_proto::ProtoError),
+    #[error("rejected: {0}")]
+    Rejected(Reject),
+    #[error("not found")]
+    NotFound,
+}
+
+/// Why a well-formed, correctly signed message was not appended.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Reject {
+    #[error("gap: have seq {have}, got {got}")]
+    Gap { have: u64, got: u64 },
+    #[error("prev does not match head")]
+    PrevMismatch,
+    #[error("feed is forked at seq {0}")]
+    Forked(u64),
+    #[error("fork detected at seq {0}")]
+    ForkDetected(u64),
+}
+
+pub type Result<T> = std::result::Result<T, StoreError>;
+
+/// Outcome of ingesting one message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ingested {
+    pub author: PublicKey,
+    pub seq: u64,
+    pub id: MsgId,
+    pub kind: ContentKind,
+    /// False if we already had this exact message.
+    pub new: bool,
+    /// Follow graph, blocks, pub markers or correspondents changed.
+    pub graph_changed: bool,
+    /// A notification for me was created.
+    pub notified: bool,
+    /// A DM readable by me was stored, with this peer.
+    pub dm_with: Option<PublicKey>,
+}
+
+/// Notification kinds (stored as integers).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum NotifKind {
+    Like = 0,
+    Reply = 1,
+    Repost = 2,
+    Mention = 3,
+    Follow = 4,
+    Quote = 5,
+    InviteAccepted = 6,
+}
+
+impl NotifKind {
+    fn from_i64(v: i64) -> Option<NotifKind> {
+        Some(match v {
+            0 => NotifKind::Like,
+            1 => NotifKind::Reply,
+            2 => NotifKind::Repost,
+            3 => NotifKind::Mention,
+            4 => NotifKind::Follow,
+            5 => NotifKind::Quote,
+            6 => NotifKind::InviteAccepted,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostRow {
+    pub id: MsgId,
+    pub author: PublicKey,
+    pub seq: u64,
+    pub ts: i64,
+    pub sort_ts: i64,
+    pub text: Option<String>,
+    pub reply_to: Option<MsgId>,
+    pub root: Option<MsgId>,
+    pub quote: Option<MsgId>,
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PostStats {
+    pub reply_count: u32,
+    pub like_count: u32,
+    pub repost_count: u32,
+    pub liked_by_me: bool,
+    pub reposted_by_me: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimelineItem {
+    pub post: MsgId,
+    pub reposted_by: Option<PublicKey>,
+    pub sort_ts: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileRow {
+    pub display_name: Option<String>,
+    pub bio: Option<String>,
+    pub is_pub: bool,
+    pub following_count: u32,
+    pub followers_count: u32,
+    pub posts_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotificationRow {
+    pub id: i64,
+    pub kind: NotifKind,
+    pub actor: PublicKey,
+    pub post: Option<MsgId>,
+    pub ts: i64,
+    pub read: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DmRow {
+    pub id: MsgId,
+    pub peer: PublicKey,
+    pub from_me: bool,
+    pub text: String,
+    pub ts: i64,
+    pub read: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversationRow {
+    pub peer: PublicKey,
+    pub last_text: String,
+    pub last_ts: i64,
+    pub unread: u32,
+}
+
+pub(crate) fn bad_blob(what: &str) -> rusqlite::Error {
+    rusqlite::Error::InvalidColumnType(0, what.into(), rusqlite::types::Type::Blob)
+}
+
+pub(crate) fn col_pk(r: &Row, i: usize) -> rusqlite::Result<PublicKey> {
+    let b: Vec<u8> = r.get(i)?;
+    Ok(PublicKey(b.try_into().map_err(|_| bad_blob("pk"))?))
+}
+
+pub(crate) fn col_hash(r: &Row, i: usize) -> rusqlite::Result<Hash> {
+    let b: Vec<u8> = r.get(i)?;
+    Ok(Hash(b.try_into().map_err(|_| bad_blob("hash"))?))
+}
+
+pub(crate) fn col_opt_hash(r: &Row, i: usize) -> rusqlite::Result<Option<Hash>> {
+    match r.get::<_, Option<Vec<u8>>>(i)? {
+        Some(b) => Ok(Some(Hash(b.try_into().map_err(|_| bad_blob("hash"))?))),
+        None => Ok(None),
+    }
+}
+
+fn sql_err(msg: &str) -> StoreError {
+    StoreError::Sql(rusqlite::Error::InvalidParameterName(msg.to_string()))
+}
+
+pub struct Store {
+    pub(crate) conn: Connection,
+    me: Identity,
+    pub(crate) my_pk: PublicKey,
+    my_handle: String,
+}
+
+impl std::fmt::Debug for Store {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Store({:?})", self.my_pk)
+    }
+}
+
+impl Store {
+    /// Opens (or creates) the database at `path` with WAL and runs migrations.
+    pub fn open(path: &Path, me: Identity) -> Result<Store> {
+        Self::init(Connection::open(path)?, me)
+    }
+
+    pub fn open_in_memory(me: Identity) -> Result<Store> {
+        Self::init(Connection::open_in_memory()?, me)
+    }
+
+    fn init(conn: Connection, me: Identity) -> Result<Store> {
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        // journal_mode returns a row; in-memory databases report "memory".
+        let _: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "foreign_keys", "OFF")?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        let mut store = Store {
+            my_pk: me.public(),
+            my_handle: names::handle(&me.public()),
+            conn,
+            me,
+        };
+        store.migrate()?;
+        store.conn.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS scope (feed BLOB PRIMARY KEY) WITHOUT ROWID;",
+        )?;
+        Ok(store)
+    }
+
+    fn migrate(&mut self) -> Result<()> {
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)",
+        )?;
+        for (version, sql) in schema::MIGRATIONS {
+            let tx = self.conn.transaction()?;
+            let done: Option<i64> = tx
+                .query_row(
+                    "SELECT version FROM schema_migrations WHERE version = ?1",
+                    [version],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if done.is_none() {
+                tx.execute_batch(sql)?;
+                tx.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                    params![version, now_ms()],
+                )?;
+            }
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
+    pub fn schema_version(&self) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn me(&self) -> PublicKey {
+        self.my_pk
+    }
+
+    pub fn identity(&self) -> &Identity {
+        &self.me
+    }
+
+    // ------------------------------------------------------------------ ingest
+
+    /// Validates and appends one message.
+    pub fn ingest(&mut self, raw: &[u8]) -> Result<Ingested> {
+        let msg = Message::decode(raw)?;
+        self.ingest_decoded(&msg)
+    }
+
+    /// Ingests a batch in one transaction (a savepoint per message). Results
+    /// are per message; one bad message does not affect the others.
+    pub fn ingest_batch(&mut self, raws: &[Vec<u8>]) -> Vec<Result<Ingested>> {
+        let decoded: Vec<_> = raws.iter().map(|r| Message::decode(r)).collect();
+        let my_pk = self.my_pk;
+        let mut tx = match self.conn.transaction() {
+            Ok(tx) => tx,
+            Err(e) => {
+                let msg = e.to_string();
+                return raws.iter().map(|_| Err(sql_err(&msg))).collect();
+            }
+        };
+        let mut out = Vec::with_capacity(raws.len());
+        for d in decoded {
+            let r = match d {
+                Err(e) => Err(StoreError::Invalid(e)),
+                Ok(msg) => {
+                    let res = (|| -> Result<Ingested> {
+                        let sp = tx.savepoint()?;
+                        let r = apply(&sp, &self.me, my_pk, &self.my_handle, &msg)?;
+                        sp.commit()?;
+                        Ok(r)
+                    })();
+                    // A fork must be recorded even though the message is refused.
+                    if let Err(StoreError::Rejected(Reject::ForkDetected(_))) = &res {
+                        let _ = record_fork(&tx, &msg);
+                    }
+                    res
+                }
+            };
+            out.push(r);
+        }
+        if let Err(e) = tx.commit() {
+            let msg = e.to_string();
+            return out
+                .into_iter()
+                .map(|r| match r {
+                    Ok(_) => Err(sql_err(&msg)),
+                    other => other,
+                })
+                .collect();
+        }
+        out
+    }
+
+    pub fn ingest_decoded(&mut self, msg: &Message) -> Result<Ingested> {
+        let tx = self.conn.transaction()?;
+        match apply(&tx, &self.me, self.my_pk, &self.my_handle, msg) {
+            Ok(r) => {
+                tx.commit()?;
+                Ok(r)
+            }
+            Err(StoreError::Rejected(Reject::ForkDetected(seq))) => {
+                record_fork(&tx, msg)?;
+                tx.commit()?;
+                Err(StoreError::Rejected(Reject::ForkDetected(seq)))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Signs and appends a new message to my own feed.
+    pub fn publish(&mut self, content: Content) -> Result<Message> {
+        self.publish_at(content, now_ms())
+    }
+
+    pub fn publish_at(&mut self, content: Content, ts: i64) -> Result<Message> {
+        let tx = self.conn.transaction()?;
+        let head = head_tx(&tx, &self.my_pk)?;
+        if let Some((_, _, Some(f))) = head {
+            return Err(StoreError::Rejected(Reject::Forked(f)));
+        }
+        let (seq, prev) = match head {
+            Some((s, h, _)) => (s + 1, Some(h)),
+            None => (1, None),
+        };
+        let msg = Message::create(&self.me, seq, prev, ts, content)?;
+        apply(&tx, &self.me, self.my_pk, &self.my_handle, &msg)?;
+        tx.commit()?;
+        Ok(msg)
+    }
+
+    // ------------------------------------------------------------------ feeds
+
+    /// (head seq, head id, forked_at).
+    pub fn head(&self, feed: &PublicKey) -> Result<Option<(u64, Hash, Option<u64>)>> {
+        head_tx(&self.conn, feed)
+    }
+
+    pub fn heads(&self) -> Result<HashMap<PublicKey, u64>> {
+        let mut st = self
+            .conn
+            .prepare_cached("SELECT feed, head_seq FROM feeds")?;
+        let rows = st.query_map([], |r| Ok((col_pk(r, 0)?, r.get::<_, i64>(1)? as u64)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Raw messages of `feed` with `seq >= from`, in order, bounded by count and bytes.
+    pub fn messages_from(
+        &self,
+        feed: &PublicKey,
+        from: u64,
+        max_count: usize,
+        max_bytes: usize,
+    ) -> Result<Vec<Vec<u8>>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT raw FROM messages WHERE author = ?1 AND seq >= ?2 ORDER BY seq LIMIT ?3",
+        )?;
+        let from = from.min(i64::MAX as u64) as i64;
+        let mut rows = st.query(params![&feed.0[..], from, max_count as i64])?;
+        let mut out = Vec::new();
+        let mut bytes = 0usize;
+        while let Some(r) = rows.next()? {
+            let raw: Vec<u8> = r.get(0)?;
+            if !out.is_empty() && bytes + raw.len() > max_bytes {
+                break;
+            }
+            bytes += raw.len();
+            out.push(raw);
+        }
+        Ok(out)
+    }
+
+    pub fn message(&self, id: &MsgId) -> Result<Option<Message>> {
+        let raw: Option<Vec<u8>> = self
+            .conn
+            .query_row("SELECT raw FROM messages WHERE id = ?1", [&id.0[..]], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        match raw {
+            Some(r) => Ok(Some(Message::decode(&r)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn held_feeds(&self) -> Result<Vec<PublicKey>> {
+        let mut st = self.conn.prepare_cached("SELECT feed FROM feeds")?;
+        let rows = st.query_map([], |r| col_pk(r, 0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn message_count(&self) -> Result<u64> {
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))?
+            as u64)
+    }
+
+    pub fn fork_count(&self) -> Result<u64> {
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM forks", [], |r| r.get::<_, i64>(0))? as u64)
+    }
+
+    /// Deletes everything indexed from `feed` (except my DMs and notifications).
+    pub fn prune_feed(&mut self, feed: &PublicKey) -> Result<()> {
+        if *feed == self.my_pk {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        let f = &feed.0[..];
+        for sql in [
+            "DELETE FROM messages WHERE author = ?1",
+            "DELETE FROM posts WHERE author = ?1",
+            "DELETE FROM likes WHERE author = ?1",
+            "DELETE FROM reposts WHERE author = ?1",
+            "DELETE FROM follows WHERE author = ?1",
+            "DELETE FROM blocks WHERE author = ?1",
+            "DELETE FROM profiles WHERE feed = ?1",
+            "DELETE FROM feeds WHERE feed = ?1",
+        ] {
+            tx.execute(sql, [f])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Checkpoints the WAL (used on shutdown).
+    pub fn checkpoint(&self) -> Result<()> {
+        self.conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .optional()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;
