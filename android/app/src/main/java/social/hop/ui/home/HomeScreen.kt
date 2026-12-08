@@ -162,6 +162,7 @@ fun HomeScreen() {
                 }
             },
         )
+        social.hop.ui.update.UpdateCard()
         AnimatedVisibility(visible = reach != null) {
             reach?.let { ReachBanner(it, onInvite = { nav.go(Routes.INVITE) }) }
         }

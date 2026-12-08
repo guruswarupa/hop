@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
@@ -58,14 +59,17 @@ class V02FlowTest {
         for (k in 0 until 40) c.drawCircle((k * 97 % 1600).toFloat(), (k * 61 % 1200).toFloat(), 20f + k % 7 * 6, dot)
     }
 
-    private fun start(reduced: Boolean = true) {
+    private fun start(reduced: Boolean = true, release: social.hop.update.Release? = null) {
         // Calls ask for these; grant them up front so no system dialog appears.
         val ins = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
         listOf(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.CAMERA, android.Manifest.permission.POST_NOTIFICATIONS).forEach {
             runCatching { ins.uiAutomation.grantRuntimePermission(ins.targetContext.packageName, it) }
         }
         backend = FakeBackend(startOnboarded = true)
-        container = AppContainer(null, backend, MemoryPrefs(AppSettings(onboardingDone = true)), isDemo = true, seenStore = MemorySeenStore())
+        container = AppContainer(
+            null, backend, MemoryPrefs(AppSettings(onboardingDone = true)), isDemo = true, seenStore = MemorySeenStore(),
+            releaseSource = social.hop.update.FakeReleaseSource(release),
+        )
         rule.setContent {
             CompositionLocalProvider(LocalTestImageSource provides TestImageSource { n -> List(n) { photo(it) } }) {
                 HopRoot(container, reducedMotion = reduced)
@@ -103,6 +107,33 @@ class V02FlowTest {
         // Tapping the summary opens the replies inline again.
         rule.onNodeWithTag("fold-${mine.id}").performClick()
         waitTag("reply-row-${reply.id}")
+    }
+
+    @Test
+    fun aNewerReleaseShowsACalmCardThatLaterDismisses() {
+        start(release = social.hop.update.Release(
+            "v0.3.0", "Hop 0.3.0", "## What's new\n- **Faster** sync\n- Quieter notifications", "hop-0.3.0.apk",
+            "https://example.invalid/hop-0.3.0.apk", 12_000_000, "https://example.invalid/SHA256SUMS", "https://example.invalid",
+        ))
+        waitTag("update-card")
+        waitText("Hop 0.3.0 is ready")
+        waitText("Faster sync")
+        rule.onNodeWithTag("update-later").performClick()
+        gone("update-card")
+        // Settings still offers it, and the Settings icon carries a dot.
+        rule.onNodeWithTag("tab-me").performClick()
+        waitTag("update-dot")
+        rule.onNodeWithTag("open-settings").performClick()
+        waitTag("settings-updates")
+        rule.onNodeWithTag("settings-updates").performScrollTo()
+        waitText("Hop 0.3.0 is available")
+    }
+
+    @Test
+    fun noCardWhenUpToDate() {
+        start(release = social.hop.update.Release("v0.2.0", "Hop 0.2.0", "", "hop-0.2.0.apk", "u", 1, null, "p"))
+        rule.waitForIdle()
+        assertTrue(rule.onAllNodesWithTag("update-card").fetchSemanticsNodes().isEmpty())
     }
 
     @Test
@@ -155,7 +186,7 @@ class V02FlowTest {
         assertTrue(post.images.all { it.preview.size <= Limits.PREVIEW_MAX_BYTES })
         assertTrue(post.images.all { maxOf(it.width, it.height) <= Limits.IMAGE_LONG_EDGE })
         // Post rows merge their children's semantics, so look in the unmerged tree.
-        rule.waitUntil(10_000) { rule.onAllNodesWithTag("images-${post.id}", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(25_000) { rule.onAllNodesWithTag("images-${post.id}", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test

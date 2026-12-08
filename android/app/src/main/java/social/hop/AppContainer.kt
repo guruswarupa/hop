@@ -34,6 +34,9 @@ class AppContainer(
     /** Wall clock for relative timestamps; tests pin it. */
     val clock: () -> Long = System::currentTimeMillis,
     seenStore: SeenStore? = null,
+    /** Where app updates are looked up. Null: GitHub Releases in the app, nothing in unit tests. */
+    releaseSource: social.hop.update.ReleaseSource? = null,
+    updateStore: social.hop.update.UpdateStore? = null,
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -62,6 +65,15 @@ class AppContainer(
         runCatching { backend.setAutoDownloadNetwork(s.autoDownloadNetwork) }
         network?.let { runCatching { backend.setNetworkMetered(it.metered.value) } }
     }
+    /** In-app updates from GitHub Releases. */
+    val updates: social.hop.update.UpdateManager = run {
+        val store = updateStore ?: context?.let { social.hop.update.PrefsUpdateStore(it) } ?: social.hop.update.MemoryUpdateStore()
+        val source = releaseSource ?: social.hop.update.GitHubReleaseSource(social.hop.update.UpdateManager.REPO, store, clock)
+        social.hop.update.UpdateManager(context, source, store, scope, social.hop.BuildConfig.VERSION_NAME, clock).also {
+            if (context != null || releaseSource != null) it.checkIfDue()
+        }
+    }
+
     /** The one call at a time. */
     val calls = social.hop.call.CallManager(context, backend, scope, clock).also { it.start() }
     val sync: SyncController? = context?.let { SyncController(it, this) }

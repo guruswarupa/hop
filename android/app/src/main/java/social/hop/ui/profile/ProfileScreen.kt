@@ -181,7 +181,10 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
             actions = {
                 if (p?.isMe == true) {
                     HopIconButton(HopIcons.Qr, "Invite", { nav.go(Routes.INVITE) })
-                    HopIconButton(HopIcons.Settings, "Settings", { nav.go(Routes.SETTINGS) })
+                    Box {
+                        HopIconButton(HopIcons.Settings, "Settings", { nav.go(Routes.SETTINGS) }, modifier = Modifier.testTag("open-settings"))
+                        social.hop.ui.update.UpdateDot(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp))
+                    }
                 } else if (p != null) {
                     var menu by remember { mutableStateOf(false) }
                     Box {

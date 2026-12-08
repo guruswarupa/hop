@@ -322,8 +322,9 @@ fun SettingsScreen() {
             }
 
             Section("About")
+            social.hop.ui.update.UpdateSettings()
             NavRow("How Hop works", "Signed posts, two hops, and being good to each other", tag = "settings-guidelines") { nav.go(social.hop.ui.Routes.GUIDELINES) }
-            StatRow("Version", BuildConfig.VERSION_NAME + if (vm.isDemo) " · demo" else "")
+            if (vm.isDemo) StatRow("Mode", "Demo network")
             Text(
                 "Hop has no servers. Posts are signed on your phone and carried friend to friend. Set in Inter, licensed under the SIL Open Font License.",
                 style = HopTheme.type.caption,
