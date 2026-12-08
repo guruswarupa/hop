@@ -1,0 +1,77 @@
+package social.hop
+
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import social.hop.data.HopBackend
+import social.hop.data.Prefs
+import social.hop.data.model.NodeConfig
+import social.hop.data.model.Profile
+import social.hop.service.HopNotifier
+import social.hop.service.SyncController
+
+/**
+ * Manual dependency injection: one container per process, created in [HopApp].
+ * Tests build their own with a FakeBackend and MemoryPrefs.
+ */
+class AppContainer(
+    val context: Context?,
+    val backend: HopBackend,
+    val prefs: Prefs,
+    /** True when [backend] is the in-memory demo network. */
+    val isDemo: Boolean,
+    /** Wall clock for relative timestamps; tests pin it. */
+    val clock: () -> Long = System::currentTimeMillis,
+) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val session = Session(backend, prefs)
+    val sync: SyncController? = context?.let { SyncController(it, this) }
+    val notifier: HopNotifier? = context?.let { HopNotifier(it, this) }
+
+    /** One-line confirmations and errors, shown by the root snackbar host. */
+    val toasts = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    fun toast(message: String) {
+        toasts.tryEmit(message)
+    }
+
+    /** The post you just sent: the timeline plays the hop trail on it once. */
+    val justPosted = MutableStateFlow<String?>(null)
+}
+
+/** Opens the node exactly once per process, whoever asks first (UI, worker, service). */
+class Session(private val backend: HopBackend, private val prefs: Prefs) {
+    private val mutex = Mutex()
+    @Volatile var opened: Boolean = false
+        private set
+
+    suspend fun config(): NodeConfig {
+        val s = prefs.current()
+        return NodeConfig(pubs = s.pubs, relayMode = s.syncMode == social.hop.data.SyncMode.FullRelay)
+    }
+
+    /** Returns the identity if one exists, opening the node if needed. Null before onboarding. */
+    suspend fun ensureOpen(): Profile? = mutex.withLock {
+        if (opened) return@withLock backend.me()
+        if (!backend.hasIdentity()) return@withLock null
+        val me = backend.open(config())
+        opened = true
+        me
+    }
+
+    suspend fun create(): Profile = mutex.withLock {
+        val me = backend.createIdentity(config())
+        opened = true
+        me
+    }
+
+    suspend fun restore(words: String): Profile = mutex.withLock {
+        val me = backend.restoreIdentity(words, config())
+        opened = true
+        me
+    }
+}

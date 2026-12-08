@@ -1,0 +1,301 @@
+package social.hop.ui.invite
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import social.hop.AppContainer
+import social.hop.data.model.Profile
+import social.hop.ui.LocalNavigator
+import social.hop.ui.common.copyText
+import social.hop.ui.common.friendly
+import social.hop.ui.common.hopViewModel
+import social.hop.ui.common.shareText
+import social.hop.ui.components.ButtonStyle
+import social.hop.ui.components.Hairline
+import social.hop.ui.components.HopIcons
+import social.hop.ui.components.HopLoader
+import social.hop.ui.components.HopMark
+import social.hop.ui.components.HopTopBar
+import social.hop.ui.components.PillButton
+import social.hop.ui.theme.HopTheme
+import social.hop.ui.theme.Space
+
+data class InviteState(
+    val code: String? = null,
+    val error: String? = null,
+    val input: String = "",
+    val accepting: Boolean = false,
+    val accepted: Profile? = null,
+    val acceptError: String? = null,
+)
+
+class InviteViewModel(private val container: AppContainer, createOwn: Boolean = true) : ViewModel() {
+    private val _state = MutableStateFlow(InviteState())
+    val state = _state.asStateFlow()
+
+    init {
+        if (createOwn) {
+            viewModelScope.launch {
+                runCatching { container.backend.createInvite() }
+                    .onSuccess { c -> _state.update { it.copy(code = c) } }
+                    .onFailure { e -> _state.update { it.copy(error = e.friendly()) } }
+            }
+        }
+    }
+
+    fun onInput(text: String) = _state.update { it.copy(input = text, acceptError = null) }
+
+    fun accept(code: String = _state.value.input) {
+        val trimmed = code.trim()
+        if (trimmed.isEmpty() || _state.value.accepting) return
+        _state.update { it.copy(input = trimmed, accepting = true, acceptError = null) }
+        viewModelScope.launch {
+            runCatching { container.backend.acceptInvite(trimmed) }
+                .onSuccess { p ->
+                    _state.update { it.copy(accepting = false, accepted = p, input = "") }
+                    container.toast("You and ${p.name} now follow each other")
+                }
+                .onFailure { e -> _state.update { it.copy(accepting = false, acceptError = e.friendly()) } }
+        }
+    }
+
+    fun consumeAccepted() = _state.update { it.copy(accepted = null) }
+}
+
+@Composable
+fun InviteScreen() {
+    val vm = hopViewModel { InviteViewModel(it) }
+    val state by vm.state.collectAsStateWithLifecycle()
+    val nav = LocalNavigator.current
+    val context = LocalContext.current
+    val container = social.hop.ui.common.LocalAppContainer.current
+    val c = HopTheme.colors
+
+    LaunchedEffect(state.accepted) {
+        state.accepted?.let { p ->
+            vm.consumeAccepted()
+            nav.back()
+            nav.profile(p.feed)
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(c.background)) {
+        HopTopBar("Invite", onBack = nav::back)
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Space.xl).navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.height(Space.xl))
+            Text("Bring a friend in", style = HopTheme.type.display, color = c.text, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(Space.s))
+            Text(
+                "Hop has no sign-up server. A friend joins by scanning this code: your phones connect directly and follow each other.",
+                style = HopTheme.type.callout,
+                color = c.secondary,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(Space.xl))
+            Box(
+                Modifier
+                    .fillMaxWidth(0.78f)
+                    .aspectRatio(1f)
+                    .border(1.dp, c.hairline, RoundedCornerShape(24.dp))
+                    .padding(20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val code = state.code
+                when {
+                    code != null -> QrCode(code, Modifier.fillMaxSize())
+                    state.error != null -> Text(state.error!!, style = HopTheme.type.callout, color = c.secondary, textAlign = TextAlign.Center)
+                    else -> HopLoader()
+                }
+            }
+            state.code?.let { code ->
+                Spacer(Modifier.height(Space.l))
+                Text(
+                    code,
+                    style = HopTheme.type.caption.copy(fontFamily = FontFamily.Monospace),
+                    color = c.secondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("invite-code"),
+                )
+                Spacer(Modifier.height(Space.l))
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    PillButton("Copy", { copyText(context, code, "Hop invite"); container.toast("Invite copied") }, style = ButtonStyle.Outline, leading = HopIcons.Copy)
+                    PillButton("Share", { shareText(context, "Join me on Hop, the social network with no servers. Open Hop and paste this invite:\n\n$code") }, style = ButtonStyle.Ink, leading = HopIcons.Share)
+                }
+            }
+            Spacer(Modifier.height(Space.xxl))
+            Hairline()
+            Spacer(Modifier.height(Space.xl))
+            Text("Have an invite?", style = HopTheme.type.title, color = c.text, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(Space.m))
+            AcceptInviteForm(
+                input = state.input,
+                onInput = vm::onInput,
+                onAccept = vm::accept,
+                accepting = state.accepting,
+                error = state.acceptError,
+            )
+            Spacer(Modifier.height(Space.xxl))
+        }
+    }
+}
+
+/** Paste or scan an invite code, then connect. Shared with onboarding. */
+@Composable
+fun AcceptInviteForm(
+    input: String,
+    onInput: (String) -> Unit,
+    onAccept: (String) -> Unit,
+    accepting: Boolean,
+    error: String?,
+    modifier: Modifier = Modifier,
+) {
+    val c = HopTheme.colors
+    val clipboard = LocalClipboardManager.current
+    val scan = rememberLauncherForActivityResult(ScanContract()) { result ->
+        result.contents?.let { code ->
+            onInput(code)
+            onAccept(code)
+        }
+    }
+    Column(modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .border(1.dp, if (error != null) c.danger else c.hairline, RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+        ) {
+            if (input.isEmpty()) Text("hop1.…", style = HopTheme.type.body.copy(fontFamily = FontFamily.Monospace), color = c.tertiary)
+            BasicTextField(
+                value = input,
+                onValueChange = onInput,
+                textStyle = HopTheme.type.body.copy(fontFamily = FontFamily.Monospace, color = c.text),
+                cursorBrush = SolidColor(c.accent),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Done),
+                maxLines = 3,
+                modifier = Modifier.fillMaxWidth().testTag("invite-input"),
+            )
+        }
+        if (error != null) {
+            Text(error, style = HopTheme.type.caption, color = c.danger, modifier = Modifier.padding(top = 6.dp).testTag("invite-error"))
+        }
+        Spacer(Modifier.height(Space.m))
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+            PillButton("Scan", {
+                scan.launch(
+                    ScanOptions()
+                        .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                        .setPrompt("Point at a Hop invite")
+                        .setBeepEnabled(false)
+                        .setOrientationLocked(true),
+                )
+            }, style = ButtonStyle.Outline, leading = HopIcons.Scan, small = true)
+            PillButton("Paste", {
+                clipboard.getText()?.text?.let { onInput(it.trim()) }
+            }, style = ButtonStyle.Outline, leading = HopIcons.Paste, small = true)
+            Spacer(Modifier.weight(1f))
+            if (accepting) HopLoader(width = 36.dp)
+            PillButton("Connect", { onAccept(input) }, style = ButtonStyle.Accent, enabled = input.isNotBlank() && !accepting, small = true, modifier = Modifier.testTag("invite-connect"))
+        }
+    }
+}
+
+/** A QR code drawn with soft modules and rounded finder patterns, the Hop mark in the centre. */
+@Composable
+fun QrCode(text: String, modifier: Modifier = Modifier) {
+    val c = HopTheme.colors
+    val matrix = remember(text) {
+        QRCodeWriter().encode(
+            text, BarcodeFormat.QR_CODE, 0, 0,
+            mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.H, EncodeHintType.MARGIN to 0),
+        )
+    }
+    // QR codes must stay dark-on-light to scan reliably, so the plate is always paper.
+    val ink = Color(0xFF111214)
+    val paper = Color(0xFFFAF8F5)
+    Box(modifier.semantics { contentDescription = "Invite QR code" }, contentAlignment = Alignment.Center) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .background(paper, RoundedCornerShape(12.dp))
+                .padding(12.dp),
+        ) {
+            val n = matrix.width
+            val cell = size.minDimension / n
+            val logoCells = (n * 0.22f).toInt().let { if (it % 2 == n % 2) it else it + 1 }
+            val logoStart = (n - logoCells) / 2
+            fun inFinder(x: Int, y: Int) = (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7)
+            fun inLogo(x: Int, y: Int) = x in logoStart until logoStart + logoCells && y in logoStart until logoStart + logoCells
+            for (y in 0 until n) for (x in 0 until n) {
+                if (!matrix[x, y] || inFinder(x, y) || inLogo(x, y)) continue
+                drawCircle(ink, cell * 0.43f, Offset((x + 0.5f) * cell, (y + 0.5f) * cell))
+            }
+            for ((fx, fy) in listOf(0 to 0, n - 7 to 0, 0 to n - 7)) {
+                val o = Offset(fx * cell, fy * cell)
+                drawRoundRect(ink, o + Offset(cell * 0.5f, cell * 0.5f), Size(cell * 6f, cell * 6f), CornerRadius(cell * 1.8f), style = Stroke(cell))
+                drawRoundRect(ink, o + Offset(cell * 2f, cell * 2f), Size(cell * 3f, cell * 3f), CornerRadius(cell * 0.9f))
+            }
+        }
+        HopMark(size = 36.dp, ink = ink, dot = Color(0xFFFF5B2E))
+    }
+}

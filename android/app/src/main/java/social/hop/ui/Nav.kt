@@ -1,0 +1,75 @@
+package social.hop.ui
+
+import android.net.Uri
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.navigation.NavHostController
+
+object Routes {
+    const val SPLASH = "splash"
+    const val ONBOARDING = "onboarding"
+    const val HOME = "home"
+    const val DISCOVER = "discover"
+    const val NOTIFICATIONS = "notifications"
+    const val MESSAGES = "messages"
+    const val ME = "me"
+    const val THREAD = "thread/{id}?key={key}"
+    const val PROFILE = "profile/{feed}?key={key}"
+    const val COMPOSE = "compose?replyTo={replyTo}&quote={quote}"
+    const val FOLLOWS = "follows/{feed}/{which}"
+    const val CHAT = "chat/{feed}"
+    const val SEARCH = "search?q={q}"
+    const val INVITE = "invite"
+    const val SETTINGS = "settings"
+    const val EDIT_PROFILE = "editProfile"
+    const val NEW_MESSAGE = "newMessage"
+
+    val tabs = setOf(HOME, DISCOVER, NOTIFICATIONS, MESSAGES, ME)
+
+    fun thread(id: String, key: String? = null) = "thread/${Uri.encode(id)}" + (key?.let { "?key=${Uri.encode(it)}" } ?: "")
+    fun profile(feed: String, key: String? = null) = "profile/${Uri.encode(feed)}" + (key?.let { "?key=${Uri.encode(it)}" } ?: "")
+    fun compose(replyTo: String? = null, quote: String? = null): String {
+        val params = listOfNotNull(replyTo?.let { "replyTo=${Uri.encode(it)}" }, quote?.let { "quote=${Uri.encode(it)}" })
+        return "compose" + if (params.isEmpty()) "" else "?" + params.joinToString("&")
+    }
+    fun follows(feed: String, which: String) = "follows/${Uri.encode(feed)}/$which"
+    fun chat(feed: String) = "chat/${Uri.encode(feed)}"
+    fun search(q: String) = "search?q=${Uri.encode(q)}"
+}
+
+/** Typed navigation helpers over the NavController. */
+class Navigator(val controller: NavHostController) {
+    fun back() {
+        controller.popBackStack()
+    }
+
+    fun go(route: String) = controller.navigate(route) { launchSingleTop = true }
+
+    fun tab(route: String) {
+        controller.navigate(route) {
+            popUpTo(Routes.HOME) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    fun thread(id: String, key: String? = null) = go(Routes.thread(id, key))
+    fun profile(feed: String, key: String? = null) = go(Routes.profile(feed, key))
+    fun compose(replyTo: String? = null, quote: String? = null) = go(Routes.compose(replyTo, quote))
+    fun follows(feed: String, which: String) = go(Routes.follows(feed, which))
+    fun chat(feed: String) = go(Routes.chat(feed))
+    fun search(q: String) = go(Routes.search(q))
+
+    fun toMain() {
+        controller.navigate(Routes.HOME) {
+            popUpTo(0) { inclusive = true }
+        }
+    }
+
+    fun toOnboarding() {
+        controller.navigate(Routes.ONBOARDING) {
+            popUpTo(0) { inclusive = true }
+        }
+    }
+}
+
+val LocalNavigator = staticCompositionLocalOf<Navigator> { error("No navigator") }

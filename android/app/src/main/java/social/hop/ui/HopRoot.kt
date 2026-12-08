@@ -1,0 +1,382 @@
+package social.hop.ui
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
+import social.hop.AppContainer
+import social.hop.data.model.HopEvent
+import social.hop.data.model.Profile
+import social.hop.ui.avatar.Avatar
+import social.hop.ui.common.LocalAppContainer
+import social.hop.ui.common.hopViewModel
+import social.hop.ui.compose.ComposeScreen
+import social.hop.ui.components.Hairline
+import social.hop.ui.components.HopIcons
+import social.hop.ui.components.HopMark
+import social.hop.ui.components.LocalNavAnimatedScope
+import social.hop.ui.components.LocalNow
+import social.hop.ui.components.LocalSharedScope
+import social.hop.ui.components.UnreadDot
+import social.hop.ui.discover.DiscoverScreen
+import social.hop.ui.home.HomeScreen
+import social.hop.ui.invite.InviteScreen
+import social.hop.ui.messages.ChatScreen
+import social.hop.ui.messages.MessagesScreen
+import social.hop.ui.messages.NewMessageScreen
+import social.hop.ui.notifications.NotificationsScreen
+import social.hop.ui.onboarding.OnboardingScreen
+import social.hop.ui.profile.FollowsScreen
+import social.hop.ui.profile.ProfileScreen
+import social.hop.ui.settings.EditProfileScreen
+import social.hop.ui.settings.SettingsScreen
+import social.hop.ui.theme.HopTheme
+import social.hop.util.rememberHaptics
+
+data class RootState(
+    val start: String? = null,
+    val me: Profile? = null,
+    val unreadNotifications: Int = 0,
+    val unreadMessages: Int = 0,
+)
+
+class RootViewModel(private val container: AppContainer) : ViewModel() {
+    private val _state = MutableStateFlow(RootState())
+    val state = _state.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val me = runCatching { container.session.ensureOpen() }.getOrNull()
+            if (me != null) {
+                container.prefs.setOnboardingDone(true)
+                runCatching { container.backend.start() }
+            }
+            _state.value = _state.value.copy(start = if (me != null) Routes.HOME else Routes.ONBOARDING, me = me)
+            refreshBadges()
+        }
+        viewModelScope.launch {
+            container.backend.events
+                .filter { it is HopEvent.NotificationsChanged || it is HopEvent.MessagesChanged || it is HopEvent.TimelineChanged }
+                .collect { refreshBadges() }
+        }
+    }
+
+    fun refreshBadges() {
+        viewModelScope.launch {
+            if (!container.session.opened) return@launch
+            val me = runCatching { container.backend.me() }.getOrNull()
+            val n = runCatching { container.backend.notifications(100).count { !it.read } }.getOrDefault(0)
+            val m = runCatching { container.backend.conversations().sumOf { it.unread } }.getOrDefault(0)
+            _state.value = _state.value.copy(me = me ?: _state.value.me, unreadNotifications = n, unreadMessages = m)
+        }
+    }
+}
+
+/** The whole app UI. Tests render this directly with their own [AppContainer]. */
+@Composable
+fun HopRoot(container: AppContainer, deepLink: String? = null, onDeepLinkHandled: () -> Unit = {}) {
+    HopTheme {
+        CompositionLocalProvider(LocalAppContainer provides container) {
+            val controller = rememberNavController()
+            val navigator = remember(controller) { Navigator(controller) }
+            val now by produceState(container.clock()) {
+                while (true) {
+                    delay(30_000)
+                    value = container.clock()
+                }
+            }
+            CompositionLocalProvider(LocalNavigator provides navigator, LocalNow provides now) {
+                RootContent(container, navigator, deepLink, onDeepLinkHandled)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RootContent(container: AppContainer, nav: Navigator, deepLink: String?, onDeepLinkHandled: () -> Unit) {
+    val vm = hopViewModel { RootViewModel(it) }
+    val state by vm.state.collectAsStateWithLifecycle()
+    val entry by nav.controller.currentBackStackEntryAsState()
+    val route = entry?.destination?.route
+    val c = HopTheme.colors
+    val snackbar = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        container.toasts.collect { msg ->
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(msg)
+        }
+    }
+    LaunchedEffect(state.start) {
+        if (nav.controller.currentDestination?.route != Routes.SPLASH) return@LaunchedEffect
+        when (state.start) {
+            Routes.HOME -> nav.toMain()
+            Routes.ONBOARDING -> nav.toOnboarding()
+        }
+    }
+    LaunchedEffect(route) {
+        if (route in Routes.tabs) vm.refreshBadges()
+    }
+    // After the first arrival on Home, handle any pending deep link (notification tap, debug route).
+    LaunchedEffect(deepLink, route == Routes.HOME) {
+        if (deepLink != null && route == Routes.HOME) {
+            if (deepLink in Routes.tabs) nav.tab(deepLink) else nav.go(deepLink)
+            onDeepLinkHandled()
+        }
+    }
+    NotificationPermissionOnce(route == Routes.HOME)
+
+    Box(Modifier.fillMaxSize().background(c.background)) {
+        Column(Modifier.fillMaxSize()) {
+            SharedTransitionLayout(Modifier.weight(1f)) {
+                CompositionLocalProvider(LocalSharedScope provides this) {
+                    NavHost(
+                        navController = nav.controller,
+                        startDestination = Routes.SPLASH,
+                        modifier = Modifier.fillMaxSize(),
+                        enterTransition = { enter(this) },
+                        exitTransition = { exit(this) },
+                        popEnterTransition = { popEnter(this) },
+                        popExitTransition = { popExit(this) },
+                    ) { graph() }
+                }
+            }
+            AnimatedVisibility(
+                visible = route in Routes.tabs,
+                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+            ) {
+                BottomBar(route, state, nav)
+            }
+        }
+        SnackbarHost(
+            snackbar,
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (route in Routes.tabs) 64.dp else 16.dp),
+        ) { data ->
+            Snackbar(
+                modifier = Modifier.padding(horizontal = 16.dp).testTag("toast"),
+                shape = RoundedCornerShape(14.dp),
+                containerColor = c.text,
+                contentColor = c.background,
+            ) { Text(data.visuals.message, style = HopTheme.type.callout, color = c.background) }
+        }
+    }
+}
+
+private fun NavGraphBuilder.graph() {
+    val key = navArgument("key") { type = NavType.StringType; nullable = true; defaultValue = null }
+    screen(Routes.SPLASH) { Splash() }
+    screen(Routes.ONBOARDING) { OnboardingScreen() }
+    screen(Routes.HOME) { HomeScreen() }
+    screen(Routes.DISCOVER) { DiscoverScreen() }
+    screen(Routes.NOTIFICATIONS) { NotificationsScreen() }
+    screen(Routes.MESSAGES) { MessagesScreen() }
+    screen(Routes.ME) { ProfileScreen(feed = null, sharedKey = null, isTab = true) }
+    screen(Routes.THREAD, listOf(navArgument("id") { type = NavType.StringType }, key)) {
+        social.hop.ui.thread.ThreadScreen(it.arguments!!.getString("id")!!, it.arguments?.getString("key"))
+    }
+    screen(Routes.PROFILE, listOf(navArgument("feed") { type = NavType.StringType }, key)) {
+        ProfileScreen(it.arguments!!.getString("feed"), it.arguments?.getString("key"))
+    }
+    screen(
+        Routes.COMPOSE,
+        listOf(
+            navArgument("replyTo") { type = NavType.StringType; nullable = true; defaultValue = null },
+            navArgument("quote") { type = NavType.StringType; nullable = true; defaultValue = null },
+        ),
+    ) { ComposeScreen(it.arguments?.getString("replyTo"), it.arguments?.getString("quote")) }
+    screen(Routes.FOLLOWS, listOf(navArgument("feed") { type = NavType.StringType }, navArgument("which") { type = NavType.StringType })) {
+        FollowsScreen(it.arguments!!.getString("feed")!!, it.arguments!!.getString("which")!!)
+    }
+    screen(Routes.CHAT, listOf(navArgument("feed") { type = NavType.StringType })) { ChatScreen(it.arguments!!.getString("feed")!!) }
+    screen(Routes.SEARCH, listOf(navArgument("q") { type = NavType.StringType; nullable = true; defaultValue = null })) {
+        DiscoverScreen(initialQuery = it.arguments?.getString("q"), showBack = true)
+    }
+    screen(Routes.INVITE) { InviteScreen() }
+    screen(Routes.SETTINGS) { SettingsScreen() }
+    screen(Routes.EDIT_PROFILE) { EditProfileScreen() }
+    screen(Routes.NEW_MESSAGE) { NewMessageScreen() }
+}
+
+private fun NavGraphBuilder.screen(
+    route: String,
+    arguments: List<androidx.navigation.NamedNavArgument> = emptyList(),
+    content: @Composable (NavBackStackEntry) -> Unit,
+) {
+    composable(route, arguments) { entry ->
+        CompositionLocalProvider(LocalNavAnimatedScope provides this) { content(entry) }
+    }
+}
+
+private val DURATION = 320
+
+private fun isTab(e: NavBackStackEntry) = e.destination.route in Routes.tabs
+private fun isCompose(e: NavBackStackEntry) = e.destination.route == Routes.COMPOSE
+
+private fun enter(s: AnimatedContentTransitionScope<NavBackStackEntry>): EnterTransition = when {
+    isTab(s.targetState) && (isTab(s.initialState) || s.initialState.destination.route == Routes.SPLASH || s.initialState.destination.route == Routes.ONBOARDING) -> fadeIn(tween(200))
+    isCompose(s.targetState) -> slideInVertically(tween(DURATION)) { it / 3 } + fadeIn(tween(DURATION))
+    else -> slideInHorizontally(tween(DURATION)) { it } + fadeIn(tween(120))
+}
+
+private fun exit(s: AnimatedContentTransitionScope<NavBackStackEntry>): ExitTransition = when {
+    isTab(s.targetState) && isTab(s.initialState) -> fadeOut(tween(150))
+    isCompose(s.targetState) -> fadeOut(tween(DURATION))
+    else -> slideOutHorizontally(tween(DURATION)) { -it / 4 } + fadeOut(tween(DURATION))
+}
+
+private fun popEnter(s: AnimatedContentTransitionScope<NavBackStackEntry>): EnterTransition = when {
+    isCompose(s.initialState) -> fadeIn(tween(DURATION))
+    else -> slideInHorizontally(tween(DURATION)) { -it / 4 } + fadeIn(tween(DURATION))
+}
+
+private fun popExit(s: AnimatedContentTransitionScope<NavBackStackEntry>): ExitTransition = when {
+    isCompose(s.initialState) -> slideOutVertically(tween(DURATION)) { it / 3 } + fadeOut(tween(DURATION))
+    else -> slideOutHorizontally(tween(DURATION)) { it } + fadeOut(tween(DURATION))
+}
+
+@Composable
+private fun Splash() {
+    Box(Modifier.fillMaxSize().background(HopTheme.colors.background), contentAlignment = Alignment.Center) {
+        HopMark(size = 40.dp)
+    }
+}
+
+@Composable
+private fun BottomBar(route: String?, state: RootState, nav: Navigator) {
+    val c = HopTheme.colors
+    val haptics = rememberHaptics()
+    Column(Modifier.fillMaxWidth().background(c.background).navigationBarsPadding()) {
+        Hairline()
+        Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            @Composable
+            fun item(r: String, icon: ImageVector, selectedIcon: ImageVector, label: String, badge: Boolean = false) {
+                val selected = route == r
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .clickable(remember { MutableInteractionSource() }, null, role = Role.Tab) {
+                            if (!selected) haptics.select()
+                            nav.tab(r)
+                        }
+                        .semantics { contentDescription = label }
+                        .testTag("tab-$r"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(if (selected) selectedIcon else icon, null, Modifier.size(25.dp), tint = if (selected) c.text else c.secondary)
+                    if (badge) UnreadDot(Modifier.offset(x = 12.dp, y = (-10).dp), size = 7.dp)
+                }
+            }
+            item(Routes.HOME, HopIcons.Home, HopIcons.HomeFilled, "Home")
+            item(Routes.DISCOVER, HopIcons.Discover, HopIcons.DiscoverFilled, "Discover")
+            item(Routes.NOTIFICATIONS, HopIcons.Bell, HopIcons.BellFilled, "Notifications", badge = state.unreadNotifications > 0)
+            item(Routes.MESSAGES, HopIcons.Messages, HopIcons.MessagesFilled, "Messages", badge = state.unreadMessages > 0)
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+                    .clickable(remember { MutableInteractionSource() }, null, role = Role.Tab) { haptics.select(); nav.tab(Routes.ME) }
+                    .semantics { contentDescription = "Your profile" }
+                    .testTag("tab-me"),
+                contentAlignment = Alignment.Center,
+            ) {
+                val me = state.me
+                if (me != null) {
+                    Box(
+                        Modifier
+                            .size(30.dp)
+                            .then(
+                                if (route == Routes.ME) {
+                                    Modifier.background(c.text, social.hop.ui.avatar.AvatarOutline).padding(2.dp)
+                                        .background(c.background, social.hop.ui.avatar.AvatarOutline).padding(1.5.dp)
+                                } else {
+                                    Modifier.padding(3.5.dp)
+                                },
+                            ),
+                    ) { Avatar(me.avatarSeed, 23.dp) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationPermissionOnce(active: Boolean) {
+    if (Build.VERSION.SDK_INT < 33) return
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val container = LocalAppContainer.current
+    LaunchedEffect(active) {
+        if (active && container.context != null && !asked) {
+            asked = true
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(container.context, Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}
+
+private var asked = false

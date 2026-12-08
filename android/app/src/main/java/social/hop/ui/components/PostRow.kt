@@ -1,0 +1,434 @@
+package social.hop.ui.components
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.dp
+import social.hop.data.model.Post
+import social.hop.data.model.Profile
+import social.hop.data.model.QuotedPost
+import social.hop.ui.avatar.Avatar
+import social.hop.ui.theme.HopTheme
+import social.hop.ui.theme.Space
+import social.hop.util.Format
+import social.hop.util.rememberHaptics
+
+/** Everything a post row can ask for. Screens wire these to their ViewModel and navigator. */
+class PostActions(
+    val open: (Post) -> Unit = {},
+    val openProfile: (Profile, String?) -> Unit = { _, _ -> },
+    val reply: (Post) -> Unit = {},
+    val like: (Post) -> Unit = {},
+    val repost: (Post) -> Unit = {},
+    val quote: (Post) -> Unit = {},
+    val share: (Post) -> Unit = {},
+    val delete: (Post) -> Unit = {},
+    val copy: (Post) -> Unit = {},
+    val mention: (String) -> Unit = {},
+)
+
+/** A post in a list: the backbone of Hop. */
+@Composable
+fun PostRow(
+    post: Post,
+    actions: PostActions,
+    modifier: Modifier = Modifier,
+    /** Shows the hop trail under a post you just sent. */
+    justPosted: Boolean = false,
+    onTrailFinished: () -> Unit = {},
+    /** Draws the thread line down from the avatar to the next row. */
+    connectBelow: Boolean = false,
+    connectAbove: Boolean = false,
+    showReplyContext: Boolean = true,
+    divider: Boolean = true,
+) {
+    val c = HopTheme.colors
+    val sharedKey = "avatar-${post.rowKey}"
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(c.background)
+            .clickable(remember { MutableInteractionSource() }, ripple(color = c.text), role = Role.Button) { actions.open(post) }
+            .testTag("post-${post.id}"),
+    ) {
+        if (post.repostedBy != null) {
+            Row(
+                Modifier.padding(start = Space.page + Space.gutter - 18.dp, top = 10.dp, end = Space.page),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(HopIcons.Repost, null, Modifier.size(14.dp), tint = c.secondary)
+                Spacer(Modifier.width(Space.s))
+                Text(
+                    if (post.repostedBy.isMe) "You reposted" else "${post.repostedBy.name} reposted",
+                    style = HopTheme.type.caption.copy(fontWeight = FontWeight.Medium),
+                    color = c.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Row(
+            Modifier
+                .then(if (connectBelow) Modifier.height(IntrinsicSize.Min) else Modifier)
+                .padding(start = Space.page, end = Space.s),
+        ) {
+            // Avatar gutter, with optional thread connectors.
+            Column(
+                Modifier.width(Space.gutter).then(if (connectBelow) Modifier.fillMaxHeight() else Modifier),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.width(2.dp).height(10.dp).background(if (connectAbove) c.hairline else Color.Transparent))
+                Avatar(
+                    post.author.avatarSeed,
+                    40.dp,
+                    Modifier
+                        .shared(sharedKey)
+                        .clickable(remember { MutableInteractionSource() }, null) { actions.openProfile(post.author, sharedKey) },
+                    contentDescription = post.author.name,
+                )
+                if (connectBelow) {
+                    Spacer(Modifier.height(4.dp))
+                    Box(Modifier.width(2.dp).weight(1f).background(c.hairline))
+                }
+            }
+            Spacer(Modifier.width(Space.m))
+            Column(Modifier.weight(1f).padding(top = 10.dp)) {
+                PostHeader(post.author, post.ts, onMore = { }, post = post, actions = actions)
+                if (showReplyContext && post.replyToHandle != null) {
+                    Text(
+                        buildAnnotatedString {
+                            append("Replying to ")
+                            pushStyle(SpanStyle(color = c.text, fontWeight = FontWeight.Medium))
+                            append("@${post.replyToHandle}")
+                            pop()
+                        },
+                        style = HopTheme.type.caption,
+                        color = c.secondary,
+                        modifier = Modifier.padding(top = 1.dp),
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                PostBody(post.text, actions.mention)
+                post.quote?.let { q ->
+                    Spacer(Modifier.height(Space.s))
+                    QuoteCard(q, onClick = { actions.open(post.copy(id = q.id, text = q.text, quote = null, repostedBy = null)) })
+                }
+                ActionBar(post, actions)
+                if (justPosted) {
+                    HopTrail(Modifier.fillMaxWidth(0.55f).padding(bottom = 6.dp), onFinished = onTrailFinished)
+                }
+            }
+        }
+        if (divider) Hairline()
+    }
+}
+
+@Composable
+private fun PostHeader(author: Profile, ts: Long, onMore: () -> Unit, post: Post, actions: PostActions) {
+    val c = HopTheme.colors
+    val now = LocalNow.current
+    var menu by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            author.name,
+            style = HopTheme.type.headline,
+            color = c.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            "@${author.handle}",
+            style = HopTheme.type.callout,
+            color = c.secondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Text(" · ${Format.relative(ts, now)}", style = HopTheme.type.callout, color = c.secondary, maxLines = 1)
+        Spacer(Modifier.weight(0.001f))
+        Box {
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clickable(remember { MutableInteractionSource() }, ripple(bounded = false, radius = 16.dp)) { menu = true }
+                    .semantics { contentDescription = "More" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(HopIcons.More, null, Modifier.size(18.dp), tint = c.tertiary)
+            }
+            HopMenu(menu, onDismiss = { menu = false }) {
+                HopMenuItem("Share", HopIcons.Share) { menu = false; actions.share(post) }
+                if (post.text != null) HopMenuItem("Copy text", HopIcons.Copy) { menu = false; actions.copy(post) }
+                if (author.isMe && post.text != null) {
+                    HopMenuItem("Delete", HopIcons.Trash, destructive = true) { menu = false; actions.delete(post) }
+                }
+            }
+        }
+    }
+}
+
+/** Post text with @mentions emphasised and tappable. Deleted posts show a tombstone. */
+@Composable
+fun PostBody(text: String?, onMention: (String) -> Unit, large: Boolean = false) {
+    val c = HopTheme.colors
+    if (text == null) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .background(c.raised, RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Text("This post was deleted by its author.", style = HopTheme.type.callout, color = c.secondary)
+        }
+        return
+    }
+    val annotated = remember(text, c) { linkify(text, c.text, onMention) }
+    Text(
+        annotated,
+        style = if (large) HopTheme.type.bodyLarge else HopTheme.type.body,
+        color = c.text,
+    )
+}
+
+private val MENTION = Regex("@[a-z0-9]+\\.[a-z2-7]{4}|@[A-Za-z0-9_]{2,}")
+
+internal fun linkify(text: String, mentionColor: Color, onMention: (String) -> Unit): AnnotatedString = buildAnnotatedString {
+    var last = 0
+    for (m in MENTION.findAll(text)) {
+        append(text.substring(last, m.range.first))
+        val handle = m.value.removePrefix("@")
+        withLink(
+            LinkAnnotation.Clickable(
+                tag = "mention:$handle",
+                styles = TextLinkStyles(SpanStyle(color = mentionColor, fontWeight = FontWeight.SemiBold)),
+                linkInteractionListener = { onMention(handle) },
+            ),
+        ) { append(m.value) }
+        last = m.range.last + 1
+    }
+    append(text.substring(last))
+}
+
+@Composable
+fun QuoteCard(q: QuotedPost, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = HopTheme.colors
+    val now = LocalNow.current
+    Column(
+        modifier
+            .fillMaxWidth()
+            .border(1.dp, c.hairline, RoundedCornerShape(14.dp))
+            .clickable(remember { MutableInteractionSource() }, ripple(), onClick = onClick)
+            .padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Avatar(q.author.avatarSeed, 18.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(q.author.name, style = HopTheme.type.label.copy(fontWeight = FontWeight.SemiBold), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Text(" @${q.author.handle} · ${Format.relative(q.ts, now)}", style = HopTheme.type.caption, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            q.text ?: "This post was deleted by its author.",
+            style = HopTheme.type.callout,
+            color = if (q.text == null) c.secondary else c.text,
+            maxLines = 5,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ActionBar(post: Post, actions: PostActions) {
+    val c = HopTheme.colors
+    var repostMenu by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp).padding(end = 24.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CountAction(HopIcons.Reply, post.replyCount, c.secondary, "Reply", Modifier.testTag("reply-${post.id}")) { actions.reply(post) }
+        Box {
+            CountAction(
+                HopIcons.Repost,
+                post.repostCount,
+                if (post.repostedByMe) c.text else c.secondary,
+                if (post.repostedByMe) "Undo repost" else "Repost",
+                bold = post.repostedByMe,
+            ) { repostMenu = true }
+            HopMenu(repostMenu, onDismiss = { repostMenu = false }) {
+                HopMenuItem(if (post.repostedByMe) "Undo repost" else "Repost", HopIcons.Repost) { repostMenu = false; actions.repost(post) }
+                HopMenuItem("Quote", HopIcons.Quote) { repostMenu = false; actions.quote(post) }
+            }
+        }
+        LikeAction(post, actions)
+        CountAction(HopIcons.Share, 0, c.secondary, "Share") { actions.share(post) }
+    }
+}
+
+@Composable
+private fun CountAction(
+    icon: ImageVector,
+    count: Int,
+    tint: Color,
+    description: String,
+    modifier: Modifier = Modifier,
+    bold: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier
+            .heightIn(min = 36.dp)
+            .widthIn(min = 52.dp)
+            .clickable(remember { MutableInteractionSource() }, ripple(bounded = false, radius = 18.dp), role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(18.dp), tint = tint)
+        Spacer(Modifier.width(5.dp))
+        RollingCount(count, tint, bold)
+    }
+}
+
+/** Numbers roll up or down when they change. */
+@Composable
+fun RollingCount(count: Int, color: Color, bold: Boolean = false) {
+    val reduced = HopTheme.reducedMotion
+    AnimatedContent(
+        targetState = count,
+        transitionSpec = {
+            if (reduced) {
+                fadeIn() togetherWith fadeOut()
+            } else if (targetState > initialState) {
+                (slideInVertically { it / 2 } + fadeIn()) togetherWith (slideOutVertically { -it / 2 } + fadeOut())
+            } else {
+                (slideInVertically { -it / 2 } + fadeIn()) togetherWith (slideOutVertically { it / 2 } + fadeOut())
+            }
+        },
+        label = "count",
+    ) { n ->
+        Text(
+            Format.count(n),
+            style = HopTheme.type.numeric.copy(fontWeight = if (bold) FontWeight.Medium else FontWeight.Normal),
+            color = color,
+        )
+    }
+}
+
+@Composable
+private fun LikeAction(post: Post, actions: PostActions) {
+    val c = HopTheme.colors
+    val haptics = rememberHaptics()
+    val reduced = HopTheme.reducedMotion
+    val scale = remember { Animatable(1f) }
+    var armed by remember { mutableStateOf(false) }
+    LaunchedEffect(post.likedByMe) {
+        if (armed && post.likedByMe && !reduced) {
+            scale.snapTo(0.6f)
+            scale.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = 700f))
+        }
+    }
+    val tint by animateColorAsState(if (post.likedByMe) c.accent else c.secondary, label = "like")
+    Row(
+        Modifier
+            .heightIn(min = 36.dp)
+            .widthIn(min = 52.dp)
+            .clickable(remember { MutableInteractionSource() }, ripple(bounded = false, radius = 18.dp), role = Role.Button) {
+                armed = true
+                haptics.tick()
+                actions.like(post)
+            }
+            .semantics { contentDescription = if (post.likedByMe) "Unlike" else "Like" }
+            .testTag("like-${post.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (post.likedByMe) HopIcons.HeartFilled else HopIcons.Heart,
+            null,
+            Modifier.size(18.dp).scale(scale.value),
+            tint = tint,
+        )
+        Spacer(Modifier.width(5.dp))
+        RollingCount(post.likeCount, tint, bold = post.likedByMe)
+    }
+}
+
+@Composable
+fun HopMenu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val c = HopTheme.colors
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(14.dp),
+        containerColor = c.surface,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, c.hairline),
+    ) { content() }
+}
+
+@Composable
+fun HopMenuItem(text: String, icon: ImageVector?, destructive: Boolean = false, onClick: () -> Unit) {
+    val c = HopTheme.colors
+    val color = if (destructive) c.danger else c.text
+    DropdownMenuItem(
+        text = { Text(text, style = HopTheme.type.label, color = color) },
+        leadingIcon = icon?.let { { Icon(it, null, Modifier.size(18.dp), tint = color) } },
+        onClick = onClick,
+        modifier = Modifier.widthIn(min = 180.dp),
+    )
+}

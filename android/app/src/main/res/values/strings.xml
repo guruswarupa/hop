@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Hop</string>
+    <string name="channel_messages">Messages</string>
+    <string name="channel_messages_desc">Private messages from people you know</string>
+    <string name="channel_replies">Replies and mentions</string>
+    <string name="channel_replies_desc">When someone replies to you or mentions you</string>
+    <string name="channel_sync">Sync</string>
+    <string name="channel_sync_desc">Shown while Hop relays posts between your friends</string>
+</resources>

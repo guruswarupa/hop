@@ -40,16 +40,6 @@ android {
         }
     }
 
-    sourceSets {
-        getByName("main") {
-            if (hopCorePresent) {
-                java.srcDirs("src/rust/kotlin", "src/uniffi/kotlin")
-            } else {
-                java.srcDirs("src/rustStub/kotlin")
-            }
-        }
-    }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -67,6 +57,13 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val dirs = if (hopCorePresent) listOf("src/rust/kotlin", "src/uniffi/kotlin") else listOf("src/rustStub/kotlin")
+        dirs.forEach { variant.sources.kotlin?.addStaticSourceDirectory(it) }
     }
 }
 

@@ -16,6 +16,8 @@ data class HopColors(
     val hairline: Color,
     val accent: Color,
     val onAccent: Color,
+    /** The accent when it has to carry text: persimmon itself is too light on paper. */
+    val accentText: Color,
     /** Background of the accent when used as a soft tint (selected rows, own-post marker). */
     val accentSoft: Color,
     val danger: Color,
@@ -34,6 +36,7 @@ val LightColors = HopColors(
     hairline = Color(0xFFE7E4DE),
     accent = Color(0xFFFF5B2E),
     onAccent = Color(0xFFFFFFFF),
+    accentText = Color(0xFFC2410C),
     accentSoft = Color(0xFFFFEDE6),
     danger = Color(0xFFD7263D),
     avatarRim = Color(0x14111214),
@@ -51,6 +54,7 @@ val DarkColors = HopColors(
     hairline = Color(0xFF232326),
     accent = Color(0xFFFF6A3D),
     onAccent = Color(0xFF0B0B0C),
+    accentText = Color(0xFFFF6A3D),
     accentSoft = Color(0xFF2A1710),
     danger = Color(0xFFFF5A6E),
     avatarRim = Color(0x1FFFFFFF),

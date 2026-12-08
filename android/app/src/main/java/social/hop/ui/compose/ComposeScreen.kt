@@ -1,0 +1,264 @@
+package social.hop.ui.compose
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import social.hop.AppContainer
+import social.hop.data.hopLength
+import social.hop.data.model.Limits
+import social.hop.data.model.Post
+import social.hop.data.model.Profile
+import social.hop.data.model.QuotedPost
+import social.hop.ui.LocalNavigator
+import social.hop.ui.avatar.Avatar
+import social.hop.ui.common.friendly
+import social.hop.ui.common.hopViewModel
+import social.hop.ui.components.ButtonStyle
+import social.hop.ui.components.CharacterRing
+import social.hop.ui.components.Hairline
+import social.hop.ui.components.HopLoader
+import social.hop.ui.components.PillButton
+import social.hop.ui.components.QuoteCard
+import social.hop.ui.theme.HopTheme
+import social.hop.ui.theme.Space
+import social.hop.util.rememberHaptics
+
+data class ComposeState(
+    val text: String = "",
+    val me: Profile? = null,
+    val replyTo: Post? = null,
+    val quote: Post? = null,
+    val sending: Boolean = false,
+    val sent: Boolean = false,
+) {
+    val length: Int get() = text.trim().hopLength()
+    val canSend: Boolean get() = !sending && text.isNotBlank() && text.trim().hopLength() <= Limits.POST_MAX_CHARS
+}
+
+class ComposeViewModel(
+    private val container: AppContainer,
+    private val replyToId: String?,
+    private val quoteId: String?,
+) : ViewModel() {
+    private val _state = MutableStateFlow(ComposeState())
+    val state = _state.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val me = runCatching { container.backend.me() }.getOrNull()
+            val reply = replyToId?.let { id -> runCatching { container.backend.thread(id).post }.getOrNull() }
+            val quote = quoteId?.let { id -> runCatching { container.backend.thread(id).post }.getOrNull() }
+            _state.update { it.copy(me = me, replyTo = reply, quote = quote) }
+        }
+    }
+
+    fun onText(text: String) = _state.update { it.copy(text = text) }
+
+    fun send() {
+        val s = _state.value
+        if (!s.canSend) return
+        _state.update { it.copy(sending = true) }
+        viewModelScope.launch {
+            runCatching { container.backend.post(s.text, replyToId, quoteId) }
+                .onSuccess { post ->
+                    container.justPosted.value = post.id
+                    if (replyToId != null) container.toast("Reply sent")
+                    _state.update { it.copy(sending = false, sent = true) }
+                }
+                .onFailure { e ->
+                    _state.update { it.copy(sending = false) }
+                    container.toast(e.friendly())
+                }
+        }
+    }
+}
+
+@Composable
+fun ComposeScreen(replyTo: String?, quote: String?) {
+    val vm = hopViewModel(key = "compose-$replyTo-$quote") { ComposeViewModel(it, replyTo, quote) }
+    val state by vm.state.collectAsStateWithLifecycle()
+    val nav = LocalNavigator.current
+    val haptics = rememberHaptics()
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val c = HopTheme.colors
+
+    LaunchedEffect(Unit) {
+        focus.requestFocus()
+        keyboard?.show()
+    }
+    LaunchedEffect(state.sent) {
+        if (state.sent) {
+            haptics.send()
+            keyboard?.hide()
+            nav.back()
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(c.background).windowInsetsPadding(WindowInsets.statusBars).imePadding()) {
+        Row(
+            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = Space.page),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Cancel",
+                style = HopTheme.type.label,
+                color = c.text,
+                modifier = Modifier
+                    .clickable(remember { MutableInteractionSource() }, null) { keyboard?.hide(); nav.back() }
+                    .padding(vertical = 8.dp),
+            )
+            Spacer(Modifier.weight(1f))
+            AnimatedVisibility(state.sending, enter = fadeIn(), exit = fadeOut()) {
+                HopLoader(Modifier.padding(end = 12.dp), width = 36.dp)
+            }
+            PillButton(
+                text = if (state.replyTo != null) "Reply" else "Post",
+                onClick = vm::send,
+                enabled = state.canSend,
+                style = ButtonStyle.Accent,
+                small = true,
+                modifier = Modifier.testTag("send-post"),
+            )
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            state.replyTo?.let { ReplyContext(it) }
+            Row(Modifier.padding(horizontal = Space.page).padding(top = if (state.replyTo == null) 8.dp else 0.dp)) {
+                state.me?.let { Avatar(it.avatarSeed, 40.dp) } ?: Spacer(Modifier.size(40.dp))
+                Spacer(Modifier.width(Space.m))
+                Column(Modifier.weight(1f)) {
+                    if (state.replyTo != null) {
+                        Text("Replying to @${state.replyTo!!.author.handle}", style = HopTheme.type.caption, color = c.secondary, modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
+                    }
+                    Box(Modifier.padding(top = 9.dp)) {
+                        if (state.text.isEmpty()) {
+                            Text(
+                                when {
+                                    state.replyTo != null -> "Write your reply"
+                                    state.quote != null -> "Add your thoughts"
+                                    else -> "What's on your mind?"
+                                },
+                                style = HopTheme.type.bodyLarge,
+                                color = c.tertiary,
+                            )
+                        }
+                        BasicTextField(
+                            value = state.text,
+                            onValueChange = vm::onText,
+                            textStyle = HopTheme.type.bodyLarge.copy(color = c.text),
+                            cursorBrush = SolidColor(c.accent),
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp)
+                                .focusRequester(focus)
+                                .testTag("compose-field"),
+                        )
+                    }
+                    state.quote?.let { q ->
+                        Spacer(Modifier.height(Space.m))
+                        QuoteCard(QuotedPost(q.id, q.author, q.text, q.ts), onClick = {})
+                    }
+                    Spacer(Modifier.height(Space.xl))
+                }
+            }
+        }
+        Hairline()
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = 8.dp).navigationBarsPadding(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.m),
+        ) {
+            Text(
+                audienceLine(state.me, state.replyTo),
+                style = HopTheme.type.caption,
+                color = c.secondary,
+                modifier = Modifier.weight(1f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            CharacterRing(state.length, Limits.POST_MAX_CHARS)
+        }
+    }
+}
+
+private fun audienceLine(me: Profile?, replyTo: Post?): String {
+    if (me == null) return ""
+    if (replyTo != null) return "Your reply travels with the post, friend to friend."
+    val n = me.followersCount
+    return when (n) {
+        0 -> "Signed on this phone. It travels when a friend's phone syncs with yours."
+        1 -> "Goes to your 1 follower first, then to their friends."
+        else -> "Goes to your $n followers first, then to their friends."
+    }
+}
+
+@Composable
+private fun ReplyContext(post: Post) {
+    val c = HopTheme.colors
+    Row(Modifier.padding(horizontal = Space.page).padding(top = 8.dp).height(IntrinsicSize.Min)) {
+        Column(Modifier.width(40.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Avatar(post.author.avatarSeed, 40.dp)
+            Spacer(Modifier.height(4.dp))
+            Box(Modifier.width(2.dp).weight(1f).background(c.hairline))
+            Spacer(Modifier.height(4.dp))
+        }
+        Spacer(Modifier.width(Space.m))
+        Column(Modifier.weight(1f).padding(bottom = 16.dp)) {
+            Row {
+                Text(post.author.name, style = HopTheme.type.headline, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
+                Text(" @${post.author.handle}", style = HopTheme.type.callout, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(post.text ?: "This post was deleted.", style = HopTheme.type.body, color = c.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}

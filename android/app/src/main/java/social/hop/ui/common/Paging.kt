@@ -1,0 +1,116 @@
+package social.hop.ui.common
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import social.hop.data.model.Post
+
+data class PagedState(
+    val items: List<Post> = emptyList(),
+    /** First load, nothing to show yet. */
+    val loading: Boolean = true,
+    /** Pull to refresh in progress. */
+    val refreshing: Boolean = false,
+    val loadingMore: Boolean = false,
+    val endReached: Boolean = false,
+    val error: String? = null,
+) {
+    val isEmpty: Boolean get() = !loading && error == null && items.isEmpty()
+}
+
+/**
+ * Cursor pagination over a backend timeline (newest first, `beforeTs` cursors).
+ * Local edits ([update]) let screens show optimistic likes and reposts.
+ */
+class PostPager(
+    private val scope: CoroutineScope,
+    private val pageSize: Int = PAGE_SIZE,
+    private val load: suspend (limit: Int, beforeTs: Long?) -> List<Post>,
+) {
+    private val _state = MutableStateFlow(PagedState())
+    val state: StateFlow<PagedState> = _state.asStateFlow()
+    private var job: Job? = null
+    private var started = false
+
+    fun start() {
+        if (started) return
+        started = true
+        job = scope.launch {
+            runCatching { load(pageSize, null) }
+                .onSuccess { items -> _state.value = PagedState(items = items, loading = false, endReached = items.size < pageSize) }
+                .onFailure { e -> _state.value = PagedState(loading = false, error = e.friendly()) }
+        }
+    }
+
+    fun retry() {
+        started = false
+        _state.value = PagedState()
+        start()
+    }
+
+    /** Pull to refresh. Keeps the indicator up long enough to be read as a gesture result. */
+    fun refresh(minDurationMs: Long = 650) {
+        if (_state.value.refreshing) return
+        _state.update { it.copy(refreshing = true) }
+        job?.cancel()
+        job = scope.launch {
+            val t0 = System.currentTimeMillis()
+            val result = runCatching { load(pageSize, null) }
+            val left = minDurationMs - (System.currentTimeMillis() - t0)
+            if (left > 0) delay(left)
+            result
+                .onSuccess { items -> _state.value = PagedState(items = items, loading = false, endReached = items.size < pageSize) }
+                .onFailure { e -> _state.update { it.copy(refreshing = false, error = if (it.items.isEmpty()) e.friendly() else null) } }
+        }
+    }
+
+    /** Re-reads what's on screen without a spinner, e.g. after the node received news. */
+    fun reloadSilently() {
+        if (!started || _state.value.refreshing || _state.value.loadingMore) return
+        val size = _state.value.items.size.coerceAtLeast(pageSize)
+        scope.launch {
+            runCatching { load(size, null) }.onSuccess { items ->
+                _state.update { it.copy(items = items, loading = false, error = null, endReached = it.endReached && items.size <= size) }
+            }
+        }
+    }
+
+    fun loadMore() {
+        val s = _state.value
+        if (s.loading || s.loadingMore || s.endReached || s.refreshing || s.items.isEmpty()) return
+        _state.update { it.copy(loadingMore = true) }
+        scope.launch {
+            val cursor = s.items.minOf { it.cursorTs }
+            runCatching { load(pageSize, cursor) }
+                .onSuccess { more ->
+                    _state.update { st ->
+                        val known = st.items.mapTo(HashSet()) { it.rowKey }
+                        st.copy(items = st.items + more.filter { it.rowKey !in known }, loadingMore = false, endReached = more.size < pageSize)
+                    }
+                }
+                .onFailure { _state.update { it.copy(loadingMore = false) } }
+        }
+    }
+
+    /** Applies a local change to every row showing post [id]. */
+    fun update(id: String, transform: (Post) -> Post) {
+        _state.update { s -> s.copy(items = s.items.map { if (it.id == id) transform(it) else it }) }
+    }
+
+    fun remove(id: String) {
+        _state.update { s -> s.copy(items = s.items.filterNot { it.id == id }) }
+    }
+
+    fun prepend(post: Post) {
+        _state.update { s -> if (s.items.any { it.rowKey == post.rowKey }) s else s.copy(items = listOf(post) + s.items, loading = false) }
+    }
+
+    companion object {
+        const val PAGE_SIZE = 20
+    }
+}

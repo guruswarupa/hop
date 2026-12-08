@@ -1,0 +1,90 @@
+package social.hop.ui.common
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import social.hop.ui.components.CenteredLoader
+import social.hop.ui.components.ErrorState
+import social.hop.ui.components.HopRefreshBox
+import social.hop.ui.components.PostActions
+import social.hop.ui.components.PostRow
+
+/** Calls [onLoadMore] when the list is within [threshold] rows of its end. */
+@Composable
+fun InfiniteScroll(state: LazyListState, threshold: Int = 5, onLoadMore: () -> Unit) {
+    val nearEnd by remember(state) {
+        derivedStateOf {
+            val info = state.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount > 0 && last >= info.totalItemsCount - 1 - threshold
+        }
+    }
+    LaunchedEffect(state) {
+        snapshotFlow { nearEnd }.distinctUntilChanged().filter { it }.collect { onLoadMore() }
+    }
+}
+
+/**
+ * A refreshable, paginated list of posts with loading, empty and error states.
+ * [header] sits above the posts and scrolls with them.
+ */
+@Composable
+fun PostList(
+    state: PagedState,
+    actions: PostActions,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+    justPosted: String? = null,
+    onTrailFinished: () -> Unit = {},
+    contentPadding: PaddingValues = PaddingValues(),
+    header: LazyListScope.() -> Unit = {},
+    empty: @Composable () -> Unit,
+    testTag: String = "post-list",
+) {
+    InfiniteScroll(listState, onLoadMore = onLoadMore)
+    HopRefreshBox(refreshing = state.refreshing, onRefresh = onRefresh, modifier = modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().testTag(testTag), state = listState, contentPadding = contentPadding) {
+            header()
+            when {
+                state.loading -> item("loading") { CenteredLoader() }
+                state.error != null && state.items.isEmpty() -> item("error") { ErrorState(state.error, onRetry) }
+                state.isEmpty -> item("empty") { empty() }
+                else -> {
+                    items(state.items, key = { it.rowKey }, contentType = { "post" }) { post ->
+                        PostRow(
+                            post = post,
+                            actions = actions,
+                            justPosted = post.id == justPosted && post.repostedBy == null,
+                            onTrailFinished = onTrailFinished,
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                    if (state.loadingMore) item("more") { CenteredLoader() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FullScreenBox(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize()) { content() }
+}

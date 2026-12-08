@@ -1,0 +1,347 @@
+package social.hop.ui.onboarding
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import social.hop.AppContainer
+import social.hop.data.model.Profile
+import social.hop.ui.LocalNavigator
+import social.hop.ui.avatar.Avatar
+import social.hop.ui.common.friendly
+import social.hop.ui.common.hopViewModel
+import social.hop.ui.components.ButtonStyle
+import social.hop.ui.components.HopLoader
+import social.hop.ui.components.HopMark
+import social.hop.ui.components.NodesFigure
+import social.hop.ui.components.PillButton
+import social.hop.ui.invite.AcceptInviteForm
+import social.hop.ui.theme.HopTheme
+import social.hop.ui.theme.Space
+
+enum class OnboardingStep { Welcome, Restore, Reveal, Invite }
+
+data class OnboardingState(
+    val step: OnboardingStep = OnboardingStep.Welcome,
+    val me: Profile? = null,
+    val restored: Boolean = false,
+    val busy: Boolean = false,
+    val error: String? = null,
+    val words: String = "",
+    val invite: String = "",
+    val inviteError: String? = null,
+    val inviter: Profile? = null,
+    val done: Boolean = false,
+) {
+    val wordCount: Int get() = words.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+}
+
+class OnboardingViewModel(private val container: AppContainer) : ViewModel() {
+    private val _state = MutableStateFlow(OnboardingState())
+    val state = _state.asStateFlow()
+    val isDemo = container.isDemo
+
+    fun go(step: OnboardingStep) = _state.update { it.copy(step = step, error = null) }
+
+    fun create() {
+        if (_state.value.busy) return
+        _state.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            runCatching { container.session.create() }
+                .onSuccess { me -> _state.update { it.copy(busy = false, me = me, step = OnboardingStep.Reveal) } }
+                .onFailure { e -> _state.update { it.copy(busy = false, error = e.friendly()) } }
+        }
+    }
+
+    fun onWords(text: String) = _state.update { it.copy(words = text, error = null) }
+
+    fun restore() {
+        val s = _state.value
+        if (s.busy) return
+        _state.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            runCatching { container.session.restore(s.words) }
+                .onSuccess { me -> _state.update { it.copy(busy = false, me = me, restored = true, step = OnboardingStep.Reveal) } }
+                .onFailure { e -> _state.update { it.copy(busy = false, error = e.friendly()) } }
+        }
+    }
+
+    fun onInvite(text: String) = _state.update { it.copy(invite = text, inviteError = null) }
+
+    fun accept(code: String) {
+        if (_state.value.busy || code.isBlank()) return
+        _state.update { it.copy(busy = true, inviteError = null, invite = code.trim()) }
+        viewModelScope.launch {
+            runCatching { container.backend.acceptInvite(code.trim()) }
+                .onSuccess { p ->
+                    container.toast("You and ${p.name} now follow each other")
+                    _state.update { it.copy(busy = false, inviter = p) }
+                    finish()
+                }
+                .onFailure { e -> _state.update { it.copy(busy = false, inviteError = e.friendly()) } }
+        }
+    }
+
+    fun demoInvite(): String = "hop1.demo" + "abcdefghijklmnopqrstuvwxyz234567".take(40)
+
+    fun finish() {
+        viewModelScope.launch {
+            container.prefs.setOnboardingDone(true)
+            runCatching { container.backend.start() }
+            _state.update { it.copy(done = true) }
+        }
+    }
+}
+
+@Composable
+fun OnboardingScreen() {
+    val vm = hopViewModel { OnboardingViewModel(it) }
+    val state by vm.state.collectAsStateWithLifecycle()
+    val nav = LocalNavigator.current
+    val c = HopTheme.colors
+    LaunchedEffect(state.done) { if (state.done) nav.toMain() }
+
+    Box(Modifier.fillMaxSize().background(c.background).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        AnimatedContent(
+            targetState = state.step,
+            transitionSpec = {
+                (slideInHorizontally { it / 6 } + fadeIn(tween(220))) togetherWith (slideOutHorizontally { -it / 6 } + fadeOut(tween(160)))
+            },
+            label = "onboarding",
+        ) { step ->
+            when (step) {
+                OnboardingStep.Welcome -> Welcome(state, onCreate = vm::create, onRestore = { vm.go(OnboardingStep.Restore) })
+                OnboardingStep.Restore -> Restore(state, vm::onWords, vm::restore, onBack = { vm.go(OnboardingStep.Welcome) })
+                OnboardingStep.Reveal -> Reveal(state.me!!, restored = state.restored, onContinue = {
+                    if (state.restored) vm.finish() else vm.go(OnboardingStep.Invite)
+                })
+                OnboardingStep.Invite -> InviteStep(state, vm)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Page(content: @Composable ColumnScope.() -> Unit, bottom: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Space.xl)) { content() }
+        Column(Modifier.fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.l)) { bottom() }
+    }
+}
+
+@Composable
+private fun Welcome(state: OnboardingState, onCreate: () -> Unit, onRestore: () -> Unit) {
+    val c = HopTheme.colors
+    Page(
+        content = {
+            Spacer(Modifier.height(72.dp))
+            HopMark(size = 44.dp)
+            Spacer(Modifier.height(Space.xxl))
+            Text("Social, without\nthe servers.", style = HopTheme.type.display.copy(fontSize = androidx.compose.ui.unit.TextUnit(34f, androidx.compose.ui.unit.TextUnitType.Sp), lineHeight = androidx.compose.ui.unit.TextUnit(40f, androidx.compose.ui.unit.TextUnitType.Sp)), color = c.text)
+            Spacer(Modifier.height(Space.l))
+            Text(
+                "Your posts travel from your phone to your friends' phones, and on to theirs. Nothing sits in a data centre in between.",
+                style = HopTheme.type.bodyLarge,
+                color = c.secondary,
+            )
+            Spacer(Modifier.height(Space.xxl))
+            NodesFigure(Modifier.padding(start = 0.dp))
+            if (state.error != null) {
+                Spacer(Modifier.height(Space.xl))
+                Text(state.error, style = HopTheme.type.callout, color = c.danger)
+            }
+        },
+        bottom = {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (state.busy) HopLoader(Modifier.padding(bottom = 12.dp))
+            }
+            PillButton("Create my identity", onCreate, style = ButtonStyle.Accent, enabled = !state.busy, modifier = Modifier.fillMaxWidth().testTag("create-identity"))
+            Spacer(Modifier.height(Space.s))
+            PillButton("I have backup words", onRestore, style = ButtonStyle.Quiet, enabled = !state.busy, modifier = Modifier.fillMaxWidth().testTag("restore-identity"))
+        },
+    )
+}
+
+@Composable
+private fun Restore(state: OnboardingState, onWords: (String) -> Unit, onRestore: () -> Unit, onBack: () -> Unit) {
+    val c = HopTheme.colors
+    Page(
+        content = {
+            Spacer(Modifier.height(48.dp))
+            Text("Restore your identity", style = HopTheme.type.display, color = c.text)
+            Spacer(Modifier.height(Space.s))
+            Text("Enter your 24 backup words in order, separated by spaces. Your posts come back as friends' phones sync with yours.", style = HopTheme.type.callout, color = c.secondary)
+            Spacer(Modifier.height(Space.xl))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, if (state.error != null) c.danger else c.hairline, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+            ) {
+                if (state.words.isEmpty()) Text("word word word …", style = HopTheme.type.body, color = c.tertiary)
+                BasicTextField(
+                    state.words, onWords,
+                    textStyle = HopTheme.type.body.copy(color = c.text),
+                    cursorBrush = SolidColor(c.accent),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp).testTag("words-field"),
+                )
+            }
+            Spacer(Modifier.height(Space.s))
+            Text(
+                "${state.wordCount} of 24",
+                style = HopTheme.type.numeric,
+                color = if (state.wordCount == 24) c.text else c.secondary,
+                modifier = Modifier.align(Alignment.End),
+            )
+            if (state.error != null) {
+                Spacer(Modifier.height(Space.s))
+                Text(state.error, style = HopTheme.type.callout, color = c.danger)
+            }
+        },
+        bottom = {
+            PillButton("Restore", onRestore, style = ButtonStyle.Accent, enabled = state.wordCount == 24 && !state.busy, modifier = Modifier.fillMaxWidth().testTag("restore-button"))
+            Spacer(Modifier.height(Space.s))
+            PillButton("Back", onBack, style = ButtonStyle.Quiet, modifier = Modifier.fillMaxWidth())
+        },
+    )
+}
+
+/** Your avatar assembles from its pieces while your generated name types itself in. */
+@Composable
+private fun Reveal(me: Profile, restored: Boolean, onContinue: () -> Unit) {
+    val c = HopTheme.colors
+    val reduced = HopTheme.reducedMotion
+    val assemble = remember { Animatable(if (reduced) 1f else 0f) }
+    var typed by remember { mutableIntStateOf(if (reduced) me.generatedName.length else 0) }
+    val rest = remember { Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(me.feed) {
+        if (reduced) return@LaunchedEffect
+        launch { assemble.animateTo(1f, tween(1300, easing = FastOutSlowInEasing)) }
+        delay(350)
+        for (i in 1..me.generatedName.length) {
+            typed = i
+            delay(55)
+        }
+        rest.animateTo(1f, tween(400))
+    }
+    Page(
+        content = {
+            Spacer(Modifier.height(72.dp))
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Avatar(me.avatarSeed, 128.dp, assemble = assemble.value, modifier = Modifier.testTag("reveal-avatar"))
+                Spacer(Modifier.height(Space.xl))
+                Text(
+                    me.generatedName.take(typed) + if (typed < me.generatedName.length) " |" else "",
+                    style = HopTheme.type.display,
+                    color = c.text,
+                    modifier = Modifier.testTag("reveal-name"),
+                )
+                Spacer(Modifier.height(Space.xs))
+                Text("@${me.handle}", style = HopTheme.type.callout, color = c.secondary, modifier = Modifier.graphicsLayer { alpha = rest.value })
+                Spacer(Modifier.height(Space.xxl))
+                Text(
+                    if (restored) "Welcome back. Your identity is this key, and it's on this phone again."
+                    else "This is you: a key that lives only on this phone. No email, no password, no account to lose to anyone else.",
+                    style = HopTheme.type.bodyLarge,
+                    color = c.secondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.graphicsLayer { alpha = rest.value; translationY = (1f - rest.value) * 12f },
+                )
+            }
+        },
+        bottom = {
+            PillButton("Continue", onContinue, style = ButtonStyle.Ink, modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = 0.4f + 0.6f * rest.value }.testTag("reveal-continue"))
+        },
+    )
+}
+
+@Composable
+private fun InviteStep(state: OnboardingState, vm: OnboardingViewModel) {
+    val c = HopTheme.colors
+    Page(
+        content = {
+            Spacer(Modifier.height(48.dp))
+            Text("Connect with a friend", style = HopTheme.type.display, color = c.text)
+            Spacer(Modifier.height(Space.s))
+            Text(
+                "Hop grows one friend at a time. Ask someone on Hop for their invite: scan their QR code or paste the code they sent you. You'll follow each other, and their friends become your network.",
+                style = HopTheme.type.callout,
+                color = c.secondary,
+            )
+            Spacer(Modifier.height(Space.xl))
+            AcceptInviteForm(
+                input = state.invite,
+                onInput = vm::onInvite,
+                onAccept = vm::accept,
+                accepting = state.busy,
+                error = state.inviteError,
+            )
+            if (vm.isDemo) {
+                Spacer(Modifier.height(Space.l))
+                Text(
+                    "Demo network: use a sample invite",
+                    style = HopTheme.type.label,
+                    color = c.accentText,
+                    modifier = Modifier
+                        .testTag("demo-invite")
+                        .clickable(remember { MutableInteractionSource() }, null) { vm.onInvite(vm.demoInvite()) }
+                        .padding(vertical = 8.dp),
+                )
+            }
+        },
+        bottom = {
+            PillButton("Skip for now", vm::finish, style = ButtonStyle.Quiet, modifier = Modifier.fillMaxWidth().testTag("skip-invite"))
+        },
+    )
+}
+
