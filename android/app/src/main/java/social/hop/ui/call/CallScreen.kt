@@ -58,6 +58,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
@@ -172,6 +174,17 @@ private fun rememberNow(running: Boolean): Long {
     return now
 }
 
+/** Clears focus and hides the soft keyboard once, when this composable enters the composition. */
+@Composable
+internal fun DismissKeyboardOnShow() {
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focus.clearFocus(force = true)
+        keyboard?.hide()
+    }
+}
+
 // ---- The screen ----------------------------------------------------------------------
 
 @Composable
@@ -199,6 +212,10 @@ fun CallScreen(calls: CallManager, call: CallUi) {
     LaunchedEffect(answer, call.state) {
         if (answer && call.state == CallState.Incoming) accept(call.video)
     }
+
+    // A call can arrive while a text field underneath (a chat composer) has the keyboard up. Left
+    // alone, the IME covers Accept/Decline and the ringing call can't be answered.
+    DismissKeyboardOnShow()
 
     val showVideo = call.video && (call.cameraOn || call.remoteCameraOn) && call.state !is CallState.Ended
     Box(Modifier.fillMaxSize().testTag("call-screen")) {
