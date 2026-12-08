@@ -143,7 +143,7 @@ fn own_feed_fork_stops_publishing() {
     let other = there.publish(post("there")).unwrap();
     assert_eq!(here.my_fork().unwrap(), None);
     assert!(matches!(
-        here.ingest_batch(&[other.raw.clone()]).remove(0),
+        here.ingest_batch(std::slice::from_ref(&other.raw)).remove(0),
         Err(StoreError::Rejected(Reject::ForkDetected(1)))
     ));
     assert_eq!(here.my_fork().unwrap(), Some(1));

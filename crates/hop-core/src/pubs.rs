@@ -207,8 +207,10 @@ fn fetch_pubs_json(url: &str, etag: Option<&str>) -> Option<FetchResult> {
 
 fn keys_from(v: Option<Vec<u8>>) -> Vec<PublicKey> {
     v.unwrap_or_default()
-        .chunks_exact(32)
-        .map(|c| PublicKey(c.try_into().unwrap_or([0; 32])))
+        .as_chunks::<32>()
+        .0
+        .iter()
+        .map(|c| PublicKey(*c))
         .collect()
 }
 
@@ -227,7 +229,7 @@ impl Health {
     /// Higher is better: uptime seen, then round-trip time.
     fn score(&self) -> (u32, i64) {
         let total = self.ok + self.failed;
-        let uptime = if total == 0 { 0 } else { self.ok * 100 / total };
+        let uptime = (self.ok * 100).checked_div(total).unwrap_or(0);
         let rtt = self.best_rtt.map(|d| d.as_millis() as i64).unwrap_or(i64::MAX / 2);
         (uptime, -rtt)
     }
@@ -412,6 +414,13 @@ impl HopNode {
                 let _ = store.add_pending_accept(p, &[0; 16]);
             }
         }
+        self.with_net(|n| {
+            for p in &ranked {
+                if !auto.contains(p) {
+                    n.accept_invite(*p, [0; 16]);
+                }
+            }
+        });
         self.set_meta_keys(META_AUTO_PUBS, &ranked);
         let _ = self
             .store()
@@ -478,7 +487,7 @@ impl HopNode {
         self.set_meta_keys(META_AVOID_PUBS, &avoid);
         self.with_net(|n| {
             n.refresh();
-            n.dial_now(pk);
+            n.accept_invite(pk, [0; 16]);
         });
         self.emit(vec![HopEvent::StatusChanged]);
         Ok(())
