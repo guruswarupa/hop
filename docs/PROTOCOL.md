@@ -205,6 +205,7 @@ Dm.envelope = 0x02 ‖ postcard(Ext)          // EXT_TAG = 0x02; DM envelopes st
 Ext = 0 Post { text, reply_to, root, quote, images: Vec<ImageMeta> }
     | 1 Profile { display_name, bio, is_pub, avatar: Option<AvatarField> }
     | 2 Group { envelope }                  // group envelope, below
+    | 3 PubDirectory { pubs: Vec<PublicKey> } // ≤ 64, no duplicates; published by pubs
 ImageMeta   = { hash: [u8;32] (blake3 of the full bytes), size: u32, width: u16,
                 height: u16, mime: u8 (0 webp, 1 jpeg, 2 png), preview: Vec<u8> }
 AvatarField = 0 Set(Vec<u8>) | 1 Clear      // absent = unchanged
@@ -344,3 +345,35 @@ video stream   = one uni stream per frame:
   hint for the app's encoder: start 600 kbps, ×1.05 per clean second, ×0.85
   above 2 % loss, ×0.70 above 10 %, capped at 80 % of the bandwidth estimate,
   clamped to 300–1200 kbps; a hint is emitted when it moves ≥ 10 %.
+
+## Pubs: invites, joins and the directory
+
+- **Pub invite.** `Invite { inviter, addr, nonce, flags: FLAG_PUB }` where
+  `nonce = blake3::derive_key("hop/pub-invite-nonce/1", seed)[..16]` and, when
+  the pub uses DNS discovery, `addr` is empty: the pub is found by its key
+  (pkarr/DNS discovery, then direct or relayed QUIC). The code is therefore
+  identical on every machine that holds the pub's `identity.key`.
+- **Joining.** A client adds the pub, then sends `AcceptInvite { nonce }` on
+  its first Hello with it (and right away if already connected). An open pub
+  (the default; `hop-pub --invite-only` turns it off) accepts any nonce, so a
+  pub can be joined by node id alone (clients send a zero nonce). Accepting
+  publishes `Follow { member }`. Pubs accept at most 30 new members a minute
+  and `--max-members` in total.
+- **Pinned connections.** Clients never count pub connections against their
+  outbound limit, never rotate them out, and redial them with a back-off
+  capped at 30 s.
+- **Directory.** A pub publishes `PubDirectory { pubs }` (extension variant 3)
+  whenever the set of pubs among its members changes: feeds it follows whose
+  latest profile has `is_pub = true`. A client reads the latest directory of
+  each pub it is configured with, keeps only feeds that pub still follows,
+  probes them (one QUIC handshake on the sync ALPN), and joins up to 2 of the
+  healthiest (uptime seen, then handshake time), with at most 4 pubs in total.
+  Automatic pubs that fail 6 dials in a row or send 3 invalid messages are
+  dropped and avoided; the choice is re-evaluated daily.
+- **One machine per identity.** Two processes with one pub key publish
+  different messages at the same seq: every peer then sees a fork and freezes
+  the pub's feed. The store records the fork; `hop-pub` logs an error and no
+  longer publishes. A pub started with an existing key but an empty database
+  first restores its own feed from its members (invite accepts are held back
+  until then), so moving a pub needs only `identity.key`.
+
