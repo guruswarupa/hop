@@ -71,6 +71,70 @@ Harness-only issues (not app bugs):
 - `adb input text` drops characters in long strings. The driver now types in chunks, reads the field back and retries.
 - A stale `hop-pub` from an aborted run held UDP 7788. The driver now kills every child process on exit and shows the pub's error.
 
+## 0.2 (release APK 0.2.0, 2026-12-08)
+
+Driver: `scripts/e2e/v02.py` (reuses `two_phones.py`/`hopui.py`). Phones: AVDs `e2eA` (`emulator-5560`) and `e2eB` (`emulator-5562`), Android 15, headless, emulated cameras. Peers: CLI nodes C ("Cora Cli") and D ("Dino Cli") over `hop run --control`, and a throwaway `hop-pub` on port 7790 that the driver adds through **Settings → Pubs**. The baked default pub is offline here; it neither slowed nor broke any step. The final full run (run6) used build r9, which has every fix below.
+
+```sh
+python3 -u scripts/e2e/v02.py --apk <signed release apk> --workdir /tmp/hop-e2e-v02 --shots brand/screenshots/e2e-v02 --keep-going
+python3 -u scripts/e2e/v02.py --only update --update-dir <dir with hop-0.2.0-updatetest.apk, hop-0.2.1-test.apk, hop-0.2.1-test-wrongkey.apk>
+```
+
+| # | Step | Result | Timings |
+|---|---|---|---|
+| 1 | Install; A onboards with the 3 guideline pages and makes an invite; B accepts it; they follow each other | PASS | 37 s / 45 s / 25 s |
+| 2 | A sets a profile photo; B sees it on A's post and profile | PASS | on B 2.0 s after save |
+| 3a | A posts text and 2 images; B gets them live | PASS | post 2.1 s, both full images +1.9 s |
+| 3a2 | Blurred preview: a two-hop author (CLI C) posts an image; B sees the blurred preview and "Tap to load", taps, gets the full image | PASS | on B's Network 9.4 s; full image 11.1 s after the tap |
+| 3b | Image viewer opens; double tap zooms | PASS | |
+| 3c | Offline delivery via the pub (B offline, A posts 2 images, A goes offline, B comes back) | FAIL (harness) | The post did reach B through the pub (the screenshot shows it), but the driver could not see the pub's counters: hop-pub logs to stdout, which the driver threw away, and 3c reused 3a's photos, so no new blobs. Both are fixed in the driver, but the step was not run again. |
+| 4 | B replies; on A the reply shows expanded, then folds after about 6 s | PASS in run4 and run5 (reply 2.0 s, folded 4.2–4.3 s after it appeared); FAIL in run6 | In run6 the failed 3c left B in airplane mode. The driver now always restores the network. |
+| 5 | Notifications: Reply and Mention cards, grouped likes from CLI nodes | PASS | 12.4 s; "Cora and Dino liked your post" |
+| 6 | Group of A, B and CLI C: messages every way, rename, remove C; C can't read later messages | PASS | A→B 21 s, B→A 8 s, C→A+B 3.9 s, rename 2.0 s, after removal 8.0 s; C member=false |
+| 7 | Voice: full-screen incoming on B, active ≥ 20 s, mute propagates, speaker toggle, end | PASS | incoming 2.4 s, active 5.0 s after accept, ran 0:29, mute 2.2 s, unmute 2.0 s, end 2.2 s |
+| 8a | Video: frames both ways, flip camera, camera off/on, PiP, end | PASS | incoming 2.9 s, remote video 6.3 s after accept, camera off 2.1 s / on 2.9 s, PiP on both |
+| 8b | Decline, busy (B in a call with C), missed | PASS | each shown 2.0 s after the action |
+| 9 | In-app update: card, download, SHA-256 check, signer check, installer prompt; a wrongly signed APK is refused | NOT RUN on the final build | The `updateTest` build type, fake feed and APKs (0.2.1-test, versionCode 3, same key; and a copy signed `CN=Not Hop`) are ready. The step itself was not run in the time box. `UpdateFeedTest` checks that the release build has no feed override, so it uses GitHub. |
+| 10 | 0.1 regression (run6) | DMs PASS (A→B 6.6 s, B→A 2.1 s); rename PASS (15.5 s); restart PASS (resynced 8.0 s after relaunch); live post on B's Home FAIL | Live post: not seen on B's Home within 90 s. B's Home showed an older thread with replies above newer posts, so the post was probably below the fold. Not investigated. The like/reply/notification steps depend on that post and failed with it. Results for airplane mode, 2-hop and block are in the run log. |
+
+Call quality (run6, emulators on one Mac, direct path):
+
+| | Voice A | Voice B | Video A | Video B |
+|---|---|---|---|---|
+| Path | direct | direct | direct | direct |
+| RTT | 1 ms | 1 ms | 16 ms | 13 ms |
+| Loss | 0 % | 0 % | 0 % | 0 % |
+| Jitter | 5.6 ms | 5.7 ms | | |
+| Audio frames sent / received / played / concealed | 1463 / 1711 / 1707 / 2 | 1711 / 1463 / 1458 / 8 | | |
+| Video kbps; frames delivered; dropped at send; keyframe requests | | | 151; 1205; 0; 1 | 162; 1114; 0; 3 |
+| App (`HopCall`): mic/rx frames, underruns, GC per 5 s | 1508/1509, 1 underrun, 2 GCs (44 ms) | 1508/1510, 1 underrun, 2 GCs (40 ms) | | |
+
+GC pressure from `List<Short>` audio is negligible: 2 collections per 5 s, 25–45 ms in total. A `ByteArray` variant isn't needed.
+
+Screenshots: `brand/screenshots/e2e-v02/`.
+
+### Other suites (final commit)
+
+| Suite | Result |
+|---|---|
+| `cargo test --workspace` | pass |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| Android unit tests (`testDebugUnitTest`) | pass |
+| Instrumented (`connectedDebugAndroidTest`) on e2eA and e2eB | 27/27 on each (second run). The first run had two flakes: `CallNotificationsTest` once on e2eA, and a Compose `SlotTable` crash during activity teardown in `V02FlowTest.receiveAndAnswerACall` on e2eB. Neither reproduced. |
+
+### Bugs found and fixed
+
+| Bug | Fix | Regression test |
+|---|---|---|
+| Blank avatar in a profile header opened from a post (duplicate shared-element key) | Shared-element keys are scoped by back-stack entry | e2e step 2 |
+| Both phones crashed when a post with images had a reply in the feed (`BoxWithConstraints` under `IntrinsicSize.Min`) | `PostImages` lays out with a `heightFromWidth` modifier instead of SubcomposeLayout | `V02FlowTest.replyUnderAPostWithImagesDoesNotCrashTheFeed` |
+| Incoming calls never rang full screen on a locked or sleeping phone: `setSilent(true)` put the notification in a silent group, so SystemUI suppressed the full-screen intent | Removed `setSilent`; added `setOnlyAlertOnce` | `CallNotificationsTest` |
+| A call arriving while a chat composer had focus left the keyboard over Accept/Decline, so the call couldn't be answered | The call screen clears focus and hides the IME | `CallKeyboardTest` |
+| App crashed (`ForegroundServiceDidNotStartInTimeException`) when a call ended before its foreground service started, e.g. a busy reply | `onStartCommand` always calls `startForeground` first; `stop()` defers to a start that is still in flight | `CallServiceTest` (reproduces the crash on the old code) |
+| Group header said "1 people" | "1 person" | |
+
+Diagnostics added: periodic `call stats` and final `call totals` lines in the core log; `HopCall` audio counters (frames, underruns, drops, GC) in logcat. CLI `hop run --control` gained `call`, `answer`, `hangup` (with `callstate` lines) and `postimg`.
+
 ## Not covered by the emulators
 
 The two emulators share one Mac and one uplink, so this suite proves the relay path works but not NAT traversal between different carriers. See the risk list in the hand-off notes. In short:
