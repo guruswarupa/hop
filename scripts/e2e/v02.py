@@ -483,7 +483,8 @@ class V02:
 
     def pub_messages(self):
         with open(self.pub.log.name) as f:
-            found = re.findall(r"messages=(\d+)", f.read())
+            # tracing colours its fields: strip the ANSI escapes before matching.
+            found = re.findall(r"messages=(\d+)", re.sub(r"\x1b\[[0-9;]*m", "", f.read()))
         return int(found[-1]) if found else 0
 
     def wait_pub(self, msgs_before, blobs_before, blobs, timeout):
