@@ -1173,7 +1173,7 @@ impl Shared {
                         m.video_kbps = (video_bytes * 8 / ms as u64) as u32;
                     }
                     reports += 1;
-                    if reports % STATS_LOG_EVERY == 0 {
+                    if reports.is_multiple_of(STATS_LOG_EVERY) {
                         self.log_stats(&call, "call stats");
                     }
                     call.signal(Signal::Report {
