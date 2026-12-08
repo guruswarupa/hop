@@ -1,0 +1,253 @@
+# Builds and publishes a release when a version tag is pushed:
+#
+#   git tag v0.2.2 && git push origin v0.2.2
+#
+# Produces what every release carries:
+#   hop-<version>.apk                            signed Android app (real core inside)
+#   hop-pub-<version>-<os>-<arch>.tar.gz / .zip   the pub server for Linux, macOS and Windows
+#   SHA256SUMS                                   checksums the in-app updater and installers read
+#
+# The release is created if it does not exist yet; if you already made it by hand, the files are
+# added to it. Signing needs repository secrets (see docs/RELEASING.md); without them nothing is
+# published, because phones refuse an update that is not signed with the same key.
+#
+# Run it by hand (Actions -> Release -> Run workflow) with "publish" off to test the builds
+# without making a release: the files are kept as workflow artifacts.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag to build, e.g. v0.2.2 (must match the version in the code)"
+        required: true
+      publish:
+        description: "Publish the GitHub release (off = only keep the files as artifacts)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  NDK_VERSION: "27.2.12479018"
+
+jobs:
+  # Fail early if the tag and the code disagree: a v0.2.2 tag on code that still says 0.2.1 would
+  # ship an app that reports (and updates as) the wrong version.
+  version:
+    name: Check version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - id: v
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag || github.ref_name }}"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::'$TAG' is not a version tag like v1.2.3"; exit 1; }
+          VERSION="${TAG#v}"
+          CRATE="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          APP="$(grep -m1 'versionName = providers' android/app/build.gradle.kts | sed -E 's/.*\?: "([^"]+)".*/\1/')"
+          echo "tag=$TAG version=$VERSION  Cargo.toml=$CRATE  build.gradle.kts=$APP"
+          [[ "$CRATE" == "$VERSION" ]] || { echo "::error::Cargo.toml says $CRATE but the tag is $TAG"; exit 1; }
+          [[ "$APP" == "$VERSION" ]] || { echo "::error::android/app/build.gradle.kts versionName is $APP but the tag is $TAG"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "$VERSION" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
+
+  apk:
+    name: Android APK
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Android SDK and NDK
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      # The signing key lives only in repository secrets. build-release.sh reads it from a
+      # keystore.properties file outside the repo, so write one into the runner's temp dir.
+      - name: Signing key
+        id: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
+            echo "::warning::No signing secrets set: the APK will be unsigned and will not be published. See docs/RELEASING.md."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          DIR="$RUNNER_TEMP/signing"
+          mkdir -p "$DIR"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$DIR/release.keystore"
+          {
+            echo "storeFile=$DIR/release.keystore"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > "$DIR/keystore.properties"
+          echo "HOP_KEYSTORE_PROPERTIES=$DIR/keystore.properties" >> "$GITHUB_ENV"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build the core and the release APK
+        run: scripts/build-release.sh
+
+      - name: Name and check the APK
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          SIGNED: ${{ steps.sign.outputs.signed }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          SRC="$(ls android/app/build/outputs/apk/release/*.apk | head -n1)"
+          if [[ "$SIGNED" == "true" ]]; then
+            cp "$SRC" "dist/hop-$VERSION.apk"
+            APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)"
+            "$APKSIGNER" verify --print-certs "dist/hop-$VERSION.apk" | grep -E "Signer #1 certificate (DN|SHA-256)"
+          else
+            cp "$SRC" "dist/hop-$VERSION-UNSIGNED.apk"
+          fi
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: dist/*.apk
+          if-no-files-found: error
+
+  pub-linux-windows:
+    name: Pub (Linux, Windows)
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: mlugg/setup-zig@v1
+        with:
+          version: 0.13.0
+      - name: Install cargo-zigbuild
+        run: cargo install cargo-zigbuild --locked
+      - name: Build
+        run: scripts/build-pub-all.sh "${{ needs.version.outputs.version }}" dist linux-x86_64 linux-arm64 linux-armv7 windows-x86_64
+      - run: rm -f dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pub-linux-windows
+          path: dist/*
+          if-no-files-found: error
+
+  pub-macos:
+    name: Pub (macOS)
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: scripts/build-pub-all.sh "${{ needs.version.outputs.version }}" dist macos-arm64 macos-x86_64
+      - run: rm -f dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pub-macos
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish
+    needs: [version, apk, pub-linux-windows, pub-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Refuse to publish an unsigned app
+        run: |
+          set -euo pipefail
+          if ls dist/*-UNSIGNED.apk > /dev/null 2>&1; then
+            echo "::error::The APK is unsigned (no signing secrets), so nothing is published. Add the secrets in docs/RELEASING.md and run again. The builds are kept as workflow artifacts."
+            exit 1
+          fi
+
+      - name: Checksums
+        run: scripts/make-sums.sh dist
+
+      # A dry run keeps everything as artifacts instead of publishing.
+      - name: Keep the files
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: dist/*
+
+      - name: Create or update the GitHub release
+        if: ${{ github.event_name == 'push' || inputs.publish }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG exists: adding the files to it."
+          else
+            FLAGS=(--title "Hop $VERSION" --generate-notes --verify-tag)
+            [[ "$PRERELEASE" == "true" ]] && FLAGS+=(--prerelease)
+            gh release create "$TAG" "${FLAGS[@]}"
+          fi
+          gh release upload "$TAG" dist/* --clobber
+          gh release view "$TAG" --json url -q .url
