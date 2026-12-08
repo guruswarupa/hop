@@ -68,7 +68,14 @@ class RustBackend(
 
     // ---- lifecycle -------------------------------------------------------
 
-    override suspend fun hasIdentity(): Boolean = withContext(io) { File(dataDir, IDENTITY_FILE).isFile }
+    override suspend fun hasIdentity(): Boolean = withContext(io) {
+        try {
+            uniffi.hop.hasIdentity(dataDir.path)
+        } catch (e: UnsatisfiedLinkError) {
+            // Without the native library nothing can be opened anyway; fall back to the file check.
+            File(dataDir, IDENTITY_FILE).isFile
+        }
+    }
 
     override suspend fun createIdentity(config: NodeConfig): Profile =
         openWith { HopNode.open(dataDir.path, config.toCore()) }
@@ -232,8 +239,8 @@ internal fun PostView.toApp() = Post(
     likedByMe = likedByMe,
     repostedByMe = repostedByMe,
     repostedBy = repostedBy?.toApp(),
-    // PostView has no repost time yet; rows fall back to the post's own ts.
-    repostTs = null,
+    repostTs = repostTs,
+    sortTs = sortTs,
 )
 
 internal fun ThreadView.toApp() = Thread(

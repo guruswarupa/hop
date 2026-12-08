@@ -11,8 +11,6 @@ use crate::{
 };
 
 const POST_COLS: &str = "id, author, seq, ts, sort_ts, text, reply_to, root, quote, deleted";
-const POST_COLS_P: &str =
-    "p.id, p.author, p.seq, p.ts, p.sort_ts, p.text, p.reply_to, p.root, p.quote, p.deleted";
 
 fn post_from_row(r: &Row) -> rusqlite::Result<PostRow> {
     Ok(PostRow {
@@ -190,10 +188,12 @@ impl Store {
         limit: u32,
         before: Option<i64>,
     ) -> Result<Vec<PostRow>> {
-        let mut st = self.conn.prepare_cached(&format!(
-            "SELECT {POST_COLS_P} FROM likes l JOIN posts p ON p.id = l.target
-             WHERE l.author = ?1 AND l.active = 1 AND l.ts < ?2 ORDER BY l.ts DESC LIMIT ?3"
-        ))?;
+        // The like's time stands in for sort_ts: it is this list's paging cursor.
+        let mut st = self.conn.prepare_cached(
+            "SELECT p.id, p.author, p.seq, p.ts, l.ts, p.text, p.reply_to, p.root, p.quote, p.deleted
+             FROM likes l JOIN posts p ON p.id = l.target
+             WHERE l.author = ?1 AND l.active = 1 AND l.ts < ?2 ORDER BY l.ts DESC LIMIT ?3",
+        )?;
         let rows = st.query_map(
             params![&feed.0[..], before.unwrap_or(i64::MAX), lim(limit, 500)],
             post_from_row,

@@ -93,14 +93,17 @@ data class Post(
     val repostedByMe: Boolean,
     /** Set when this entry appears in a timeline because someone reposted it. */
     val repostedBy: Profile?,
-    /**
-     * When [repostedBy] is set: the time of the repost, which orders the row in a
-     * timeline. Not yet in the core's PostView; null falls back to [ts].
-     */
+    /** When [repostedBy] is set: the time of the repost. */
     val repostTs: Long? = null,
+    /**
+     * The core's paging key for the list this row came from (`PostView.sort_ts`):
+     * `min(ts, received_at)` for posts, the repost time for reposts, the like time
+     * in a likes list. Null (fake data) falls back to [repostTs] or [ts].
+     */
+    val sortTs: Long? = null,
 ) {
-    /** Pagination cursor for timelines: pass the last row's value as `beforeTs`. */
-    val cursorTs: Long get() = repostTs ?: ts
+    /** Pagination cursor: pass the smallest value of a page as `beforeTs`. */
+    val cursorTs: Long get() = sortTs ?: repostTs ?: ts
 
     val deleted: Boolean get() = text == null
 
