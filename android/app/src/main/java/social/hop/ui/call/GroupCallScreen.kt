@@ -68,8 +68,9 @@ fun rememberGroupCallStarter(): (Group, Boolean) -> Unit {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         val (g, video) = pending ?: return@rememberLauncherForActivityResult
         pending = null
-        if (result[Manifest.permission.RECORD_AUDIO] == false) container.toast("Hop needs the microphone for calls")
-        else place(g, video && result[Manifest.permission.CAMERA] != false)
+        val media = decideAfterPrompt(context, video, result)
+        if (!media.canCall) container.toast(media.note?.text ?: "Hop needs the microphone for calls.")
+        else place(g, media.video)
     }
     return remember(launcher) {
         { g: Group, video: Boolean ->
@@ -84,7 +85,7 @@ fun rememberGroupCallStarter(): (Group, Boolean) -> Unit {
 
 /** A group call: a tile for everyone, and you. */
 @Composable
-internal fun GroupCall(calls: CallManager, call: CallUi, accept: (Boolean) -> Unit) {
+internal fun GroupCall(calls: CallManager, call: CallUi, accept: (Boolean) -> Unit, onCamera: () -> Unit, note: social.hop.call.CallNote?) {
     val now = rememberNow(call.state == CallState.Active)
     val ringing = call.state == CallState.Incoming
     // While it rings, show who is calling; once in, show everyone still in the call.
@@ -116,8 +117,9 @@ internal fun GroupCall(calls: CallManager, call: CallUi, accept: (Boolean) -> Un
                 }
             }
             Spacer(Modifier.height(Space.m))
+            if (note != null && !call.ended) PermissionNote(note, dark = true)
             if (ringing) IncomingControls(call, calls::decline, accept, dark = true)
-            else if (!call.ended) ActiveControls(calls, call, dark = true)
+            else if (!call.ended) ActiveControls(calls, call, onCamera, dark = true)
             else Spacer(Modifier.height(132.dp))
             Spacer(Modifier.height(Space.xl))
         }
