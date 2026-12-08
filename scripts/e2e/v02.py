@@ -26,7 +26,20 @@ import traceback
 sys.path.insert(0, os.path.dirname(__file__))
 from hopui import Device  # noqa: E402
 import two_phones as tp  # noqa: E402
-from two_phones import CliNode, PubNode, wait_text, post_id_with_text, tab  # noqa: E402
+from two_phones import CliNode, PubNode, wait_text, post_id_with_text  # noqa: E402
+
+
+def tab(dev, name):
+    """Like two_phones.tab, but brings Hop back to the front first (after a crash or HOME)."""
+    root = dev.dump()
+    if not any(n.get("package") == "social.hop" for n in root.iter("node")):
+        if dev.pid() == "":
+            print(f"!! {dev.name}: Hop is not running (crashed?)", flush=True)
+        dev.launch()
+    tp.tab(dev, name)
+
+
+tp.tab_orig = tp.tab
 
 ROOT = tp.ROOT
 RESULTS = tp.RESULTS
@@ -279,19 +292,19 @@ class V02:
     def images_live(self):
         self.img_post = f"Two pictures from A {self.marker}"
         go_home(self.b)
-        # B on an EDGE-speed link, so the blurred preview is on screen long enough to see.
-        net_speed(self.b, "edge")
+        # B on a GPRS-speed link, so the blurred preview is on screen long enough to see.
+        net_speed(self.b, "gprs")
         try:
             compose_post(self.a, self.img_post, images=2)
             t0 = time.time()
             wait_text(self.b, self.img_post, timeout=90)
             t_text = time.time() - t0
-            t_tiles, t_full, saw_preview = self.wait_images(self.b, self.img_post, 2, timeout=180)
+            t_tiles, t_full, saw_preview = self.wait_images(self.b, self.img_post, 2, timeout=300)
         finally:
             net_speed(self.b, "full")
         shot(self.b, "06-b-post-with-images")
         assert saw_preview, "never saw the blurred preview before the full image"
-        return f"B on EDGE: post {t_text:.1f}s, tiles +{t_tiles:.1f}s, both full images +{t_full:.1f}s; blurred preview shown first"
+        return f"B on GPRS: post {t_text:.1f}s, tiles +{t_tiles:.1f}s, both full images +{t_full:.1f}s; blurred preview shown first"
 
     @step("3b image viewer opens and double-tap zooms")
     def viewer(self):
@@ -344,8 +357,8 @@ class V02:
         subprocess.run(["rm", "-rf", pubdir, pubdir + ".log"])
         self.pub = PubNode(pubdir, port=PUB_PORT, status_every=3)
         for dev in (self.a, self.b):
-            self.accept_on(dev, self.pub.invite)
-        time.sleep(15)
+            self.add_pub_in_settings(dev, self.pub.invite)
+        time.sleep(10)
 
     def pub_blob_count(self):
         d = os.path.join(self.workdir, "pub", "blobs")
@@ -364,6 +377,39 @@ class V02:
                 return True
             time.sleep(2)
         return False
+
+    def open_settings(self, dev):
+        tab(dev, "me")
+        dev.tap(tag="open-settings")
+
+    def scroll_to(self, dev, timeout=40, **kw):
+        end = time.time() + timeout
+        while time.time() < end:
+            n = dev.find(**kw)
+            if n is not None:
+                return n
+            dev.shell("input swipe 540 1800 540 900 300")
+            time.sleep(0.6)
+        raise TimeoutError(f"{dev.name}: {kw} not found while scrolling")
+
+    def add_pub_in_settings(self, dev, invite):
+        """Settings → Pubs → paste the invite → Add; waits until it shows connected."""
+        self.open_settings(dev)
+        self.scroll_to(dev, tag="add-pub-field")
+        dev.type_into("add-pub-field", invite)
+        dev.key("KEYCODE_BACK")
+        dev.tap(tag="add-pub")
+        t0 = time.time()
+        end = time.time() + 90
+        while time.time() < end:
+            root = dev.dump()
+            labels = [n.get("text") or "" for n in root.iter("node") if n.get("resource-id", "").split("/")[-1].startswith("pub-label-")]
+            if sum("connected" in l for l in labels) >= 1 and len(labels) >= 1:
+                break
+            time.sleep(2)
+        shot(dev, f"09a-{dev.name.lower()}-settings-pubs")
+        dev.back()
+        return time.time() - t0
 
     def accept_on(self, dev, code):
         tab(dev, "home")
@@ -432,8 +478,8 @@ class V02:
     @step("5 notifications: reply/mention cards, grouped likes from CLI nodes")
     def notifications(self):
         # C and D join A's network through invites, then like, reply and mention.
-        self.c = self.c or self.cli("C", "Cli Carol")
-        self.d = self.d or self.cli("D", "Cli Dave")
+        self.c = self.c or self.cli("C", "Cli Cora")
+        self.d = self.d or self.cli("D", "Cli Dino")
         for node in (self.c, self.d):
             tab(self.a, "home")
             self.a.tap(desc="Invite a friend")
@@ -446,14 +492,14 @@ class V02:
         self.wait_cli_post(self.d, self.first_post, 120)
         self.c.cmd(f"like {pid}", "ok like")
         self.d.cmd(f"like {pid}", "ok like")
-        self.c.cmd(f"reply {pid} Carol replying from the CLI {self.marker}", "posted")
+        self.c.cmd(f"reply {pid} Cora replying from the CLI {self.marker}", "posted")
         self.d.cmd(f"post Hey @{handle} look at this {self.marker}", "posted")
         t0 = time.time()
         tab(self.a, "notifications")
         refresh = lambda: (tab(self.a, "home"), tab(self.a, "notifications"))
-        wait_text(self.a, "Carol replying from the CLI", timeout=120, refresh=refresh)
+        wait_text(self.a, "Cora replying from the CLI", timeout=120, refresh=refresh)
         wait_text(self.a, "look at this", timeout=120, refresh=refresh)
-        wait_text(self.a, "Cli Dave", timeout=120, refresh=refresh)
+        wait_text(self.a, "Cli Dino", timeout=120, refresh=refresh)
         dt = time.time() - t0
         root = self.a.dump()
         tags = sorted({n.get("resource-id", "").split("/")[-1] for n in root.iter("node") if "notification-" in n.get("resource-id", "") or "section-" in n.get("resource-id", "")})
@@ -498,8 +544,9 @@ class V02:
         end = time.time() + timeout
         while time.time() < end:
             for l in node.query("groups", "end groups"):
-                if l.startswith("group ") and l.endswith(" " + name):
-                    return l.split()[1]
+                m = re.match(r"group (\S+) member=\S+ unread=\S+ name=(.*) members=", l)
+                if m and m.group(2) == name:
+                    return m.group(1)
             time.sleep(3)
         raise TimeoutError(f"{node.name} never saw group {name}")
 
@@ -513,13 +560,13 @@ class V02:
 
     @step("6 group chat: A creates with B and CLI C; messages all ways; rename; remove C")
     def groups(self):
-        self.c = self.c or self.cli("C", "Cli Carol")
+        self.c = self.c or self.cli("C", "Cli Cora")
         gname = f"Trio {self.marker}"
         tab(self.a, "messages")
         self.a.tap(tag="new-group")
         self.a.wait(tag="new-group-screen")
         self.a.tap(contains=self.name_b, timeout=60)
-        self.a.tap(contains="Cli Carol", timeout=60)
+        self.a.tap(contains="Cli Cora", timeout=60)
         self.a.tap(tag="group-next")
         self.a.type_into("group-name", gname)
         self.a.tap(tag="group-create")
@@ -538,7 +585,7 @@ class V02:
         self.group_send(self.b, m2)
         wait_text(self.a, m2, timeout=120)
         t_ba = time.time() - t1
-        m3 = f"Carol from the CLI in the group {self.marker}"
+        m3 = f"Cora from the CLI in the group {self.marker}"
         t1 = time.time()
         self.c.cmd(f"gsend {gid} {m3}", "sent")
         wait_text(self.a, m3, timeout=120)
@@ -560,7 +607,7 @@ class V02:
         t_rename = time.time() - t1
         # Remove C.
         carol = [n for n in self.a.find_all() if n.get("resource-id", "").split("/")[-1].startswith("member-")
-                 and any("Cli Carol" in (c.get("text") or "") for c in n.iter("node"))]
+                 and any("Cli Cora" in (c.get("text") or "") for c in n.iter("node"))]
         assert carol, "C not in the member list"
         handle = carol[0].get("resource-id").split("/")[-1][len("member-"):]
         self.a.tap(tag=f"remove-{handle}")
@@ -570,7 +617,7 @@ class V02:
         time.sleep(2)
         shot(self.a, "15-a-group-info-after-remove")
         self.a.back()
-        m4 = f"After Carol left the room {self.marker}"
+        m4 = f"After Cora left the room {self.marker}"
         t1 = time.time()
         self.group_send(self.a, m4)
         wait_text(self.b, m4, timeout=120)
@@ -583,8 +630,384 @@ class V02:
         return (f"A->B {t_b:.1f}s, A->C {t_c:.1f}s, B->A {t_ba:.1f}s, C->A+B {t_c_ab:.1f}s, rename on B {t_rename:.1f}s, "
                 f"post-removal msg on B {t_after:.1f}s, C cannot read it; C sees: {[l for l in lines if gid in l]}")
 
+    # ------------------------------------------------------------- calls
+    def open_chat_with_b(self):
+        tp.open_profile_from_following(self.a, self.name_b)
+        self.a.tap(tag="message-button")
+        self.a.wait(tag="chat-field", timeout=30)
 
-PHASES = ["onboarding", "avatar", "images", "folding", "notifications", "groups", "voice", "video", "regression"]
+    def call_logs(self, dev):
+        out = dev.adb("logcat", "-d", "-s", "hop:I", "HopCall:I", check=False)
+        stats = [l for l in out.splitlines() if "call stats" in l or "call totals" in l]
+        audio = [l for l in out.splitlines() if "HopCall" in l and "audio mic=" in l]
+        return stats, audio
+
+    @staticmethod
+    def kv(line, key):
+        m = re.search(rf"{key}=([\w.]+)", line)
+        return m.group(1) if m else None
+
+    def wait_status_active(self, dev, timeout=60):
+        end = time.time() + timeout
+        while time.time() < end:
+            n = dev.find(tag="call-status")
+            if n is not None and re.fullmatch(r"\d\d:\d\d", n.get("text") or ""):
+                return n.get("text")
+            time.sleep(0.5)
+        raise TimeoutError(f"{dev.name}: call never became active")
+
+    def start_call(self, video, screen_off_b=True):
+        for d in (self.a, self.b):
+            d.logcat_clear()
+        if screen_off_b:
+            self.b.key("KEYCODE_HOME")
+            self.b.key("KEYCODE_SLEEP")
+            time.sleep(1)
+        self.open_chat_with_b()
+        self.a.tap(tag="chat-video" if video else "chat-call")
+        t0 = time.time()
+        # Incoming full-screen UI on B (screen was off: the full-screen intent must wake it).
+        end = time.time() + 60
+        while time.time() < end:
+            try:
+                if self.b.find(tag="call-accept") is not None:
+                    break
+            except RuntimeError:
+                pass
+            time.sleep(0.5)
+        else:
+            raise TimeoutError("B never showed the incoming call screen")
+        return time.time() - t0
+
+    @step("7 voice call A->B: full-screen incoming, accept, active 20 s+, mute, speaker, end")
+    def voice_call(self):
+        t_ring = self.start_call(video=False)
+        shot(self.b, "17-b-incoming-voice-call")
+        self.b.tap(tag="call-accept")
+        t0 = time.time()
+        self.wait_status_active(self.a, 30)
+        self.wait_status_active(self.b, 30)
+        t_active = time.time() - t0
+        shot(self.a, "18-a-voice-call-active")
+        # Mute on A -> B sees "… is muted"; unmute -> gone.
+        time.sleep(5)
+        self.a.tap(tag="call-mute")
+        t1 = time.time()
+        wait_text(self.b, "is muted", timeout=20)
+        t_mute = time.time() - t1
+        shot(self.b, "19-b-sees-a-muted")
+        self.a.tap(tag="call-mute")
+        t1 = time.time()
+        self.b.wait(contains="is muted", gone=True, timeout=20)
+        t_unmute = time.time() - t1
+        # Speaker toggle on B.
+        before = self.b.find(tag="call-speaker")
+        label0 = before.get("content-desc") if before is not None else None
+        self.b.tap(tag="call-speaker")
+        time.sleep(1)
+        after = self.b.find(tag="call-speaker")
+        label1 = after.get("content-desc") if after is not None else None
+        # Keep the call up past 20 s of Active.
+        left = 25 - (time.time() - t0)
+        if left > 0:
+            time.sleep(left)
+        dur = self.a.find(tag="call-status").get("text")
+        stats_q = self.a.find(tag="call-quality")
+        self.a.tap(tag="call-end")
+        t1 = time.time()
+        wait_text(self.b, "Call ended", timeout=20)
+        t_end = time.time() - t1
+        time.sleep(2)
+        sa, aa = self.call_logs(self.a)
+        sb, ab = self.call_logs(self.b)
+        self.voice_logs = (sa, aa, sb, ab)
+        assert sa and sb, "no call stats lines in logcat"
+        last_a, last_b = sa[-1], sb[-1]
+        sent_a, played_b = int(self.kv(last_a, "audio_sent") or 0), int(self.kv(last_b, "audio_played") or 0)
+        sent_b, played_a = int(self.kv(last_b, "audio_sent") or 0), int(self.kv(last_a, "audio_played") or 0)
+        assert sent_a > 500 and sent_b > 500, f"too few audio frames sent: A {sent_a}, B {sent_b}"
+        self.voice_summary = {
+            "A": {k: self.kv(last_a, k) for k in ("rtt_ms", "loss_pct", "jitter_ms", "direct", "audio_sent", "audio_received", "audio_played", "audio_fec", "audio_concealed")},
+            "B": {k: self.kv(last_b, k) for k in ("rtt_ms", "loss_pct", "jitter_ms", "direct", "audio_sent", "audio_received", "audio_played", "audio_fec", "audio_concealed")},
+            "A_app": aa[-1].split("HopCall")[-1] if aa else None,
+            "B_app": ab[-1].split("HopCall")[-1] if ab else None,
+            "A_stats_lines": sa[-4:],
+            "B_stats_lines": sb[-4:],
+        }
+        return (f"incoming UI on B {t_ring:.1f}s after dial; active on both {t_active:.1f}s after accept; ran {dur}; "
+                f"mute seen {t_mute:.1f}s, unmute {t_unmute:.1f}s; speaker '{label0}'->'{label1}'; end seen {t_end:.1f}s; "
+                f"UI quality '{stats_q.get('text') if stats_q is not None else '?'}'; "
+                f"A: {self.voice_summary['A']}; B: {self.voice_summary['B']}; A app: {self.voice_summary['A_app']}; B app: {self.voice_summary['B_app']}")
+
+    def region_hash(self, dev, name, bounds_node):
+        """sha of a screenshot crop (raw RGBA rows of the node's bounds)."""
+        path = dev.screenshot(name, os.environ["HOP_E2E_SHOTS"])
+        return png_hash(path)
+
+    def frames_change(self, dev, tag, tries=3):
+        """True if the screen changes over time while `tag` is shown (live video)."""
+        hashes = set()
+        for i in range(tries):
+            if dev.find(tag=tag) is None:
+                return False
+            hashes.add(png_hash(dev.screenshot(f"vid-{dev.name}-{i}", os.environ["HOP_E2E_SHOTS"])))
+            time.sleep(1.2)
+        return len(hashes) > 1
+
+    @step("8a video call: frames both ways, flip camera, camera off/on, PiP self-view, end")
+    def video_call(self):
+        t_ring = self.start_call(video=True, screen_off_b=False)
+        shot(self.b, "20-b-incoming-video-call")
+        self.b.tap(tag="call-accept")
+        t0 = time.time()
+        # Remote video on both sides.
+        for d in (self.a, self.b):
+            d.wait(tag="remote-video", timeout=40)
+        t_video = time.time() - t0
+        time.sleep(4)
+        shot(self.a, "21-a-video-call")
+        shot(self.b, "22-b-video-call")
+        live_a = self.frames_change(self.a, "remote-video")
+        live_b = self.frames_change(self.b, "remote-video")
+        pip_a = self.a.find(tag="local-pip") is not None
+        pip_b = self.b.find(tag="local-pip") is not None
+        # Controls can auto-hide during video: tap the middle to bring them back.
+        def ctl(dev, tag):
+            if dev.find(tag=tag) is None:
+                dev.tap_xy(540, 1200)
+                time.sleep(0.8)
+            dev.tap(tag=tag, timeout=10)
+        ctl(self.a, "call-flip")
+        time.sleep(3)
+        shot(self.b, "23-b-after-a-flips")
+        ctl(self.a, "call-camera")  # off
+        t1 = time.time()
+        self.b.wait(tag="remote-video", gone=True, timeout=20)
+        t_off = time.time() - t1
+        shot(self.b, "24-b-a-camera-off")
+        ctl(self.a, "call-camera")  # on
+        t1 = time.time()
+        self.b.wait(tag="remote-video", timeout=20)
+        t_on = time.time() - t1
+        time.sleep(8)
+        ctl(self.a, "call-end")
+        time.sleep(3)
+        sa, aa = self.call_logs(self.a)
+        sb, ab = self.call_logs(self.b)
+        assert sa and sb, "no call stats in logcat"
+        va = {k: self.kv(sa[-1], k) for k in ("rtt_ms", "loss_pct", "video_kbps", "direct", "video_sent", "video_delivered", "video_dropped_send", "kf_req_sent", "kf_req_recv")}
+        vb = {k: self.kv(sb[-1], k) for k in ("rtt_ms", "loss_pct", "video_kbps", "direct", "video_sent", "video_delivered", "video_dropped_send", "kf_req_sent", "kf_req_recv")}
+        self.video_summary = {"A": va, "B": vb, "A_lines": sa[-3:], "B_lines": sb[-3:]}
+        assert int(va["video_delivered"] or 0) > 50 and int(vb["video_delivered"] or 0) > 50, f"few video frames: A {va}, B {vb}"
+        assert live_a and live_b, f"remote video not moving (A {live_a}, B {live_b})"
+        assert pip_a and pip_b, f"no PiP self-view (A {pip_a}, B {pip_b})"
+        return (f"incoming {t_ring:.1f}s; remote video on both {t_video:.1f}s after accept; frames moving A {live_a} B {live_b}; "
+                f"PiP A {pip_a} B {pip_b}; camera off seen {t_off:.1f}s, on {t_on:.1f}s; A: {va}; B: {vb}")
+
+    def ended_text(self, dev, text, timeout=60):
+        wait_text(dev, text, timeout=timeout)
+
+    def dismiss_call(self, dev):
+        for _ in range(10):
+            if dev.find(tag="call-screen") is None:
+                return
+            time.sleep(1)
+        dev.back()
+
+    @step("8b call paths: decline, busy (B in a call with CLI C), missed")
+    def call_paths(self):
+        notes = []
+        # Decline.
+        self.start_call(video=False, screen_off_b=False)
+        self.b.tap(tag="call-decline")
+        t0 = time.time()
+        wait_text(self.a, "Declined", timeout=30)
+        notes.append(f"decline: A shows 'Declined' {time.time() - t0:.1f}s after B declined")
+        shot(self.a, "25-a-declined")
+        self.dismiss_call(self.a)
+        self.dismiss_call(self.b)
+        self.a.back()
+        # Busy: B is in a call with C; A calls B.
+        self.c = self.c or self.cli("C", "Cli Cora")
+        feed_b = self.feed_of(self.b)
+        line = self.c.cmd(f"call {feed_b}", "call ", timeout=30)
+        cid = line.split()[1]
+        self.b.wait(tag="call-accept", timeout=60)
+        self.b.tap(tag="call-accept")
+        self.c.expect(f"callstate {cid}", 60)
+        t_act = time.time()
+        while time.time() - t_act < 30 and not any(l.startswith(f"callstate {cid}") and l.endswith("active") for l in self.c.lines):
+            time.sleep(0.5)
+        self.open_chat_with_b()
+        self.a.tap(tag="chat-call")
+        t0 = time.time()
+        wait_text(self.a, "Busy", timeout=40)
+        notes.append(f"busy: A shows 'Busy' {time.time() - t0:.1f}s after dialing")
+        shot(self.a, "26-a-busy")
+        self.c.cmd(f"hangup {cid}", "ok hangup")
+        self.dismiss_call(self.a)
+        self.dismiss_call(self.b)
+        self.a.back()
+        # Missed: A rings B, then gives up before B answers.
+        self.start_call(video=False, screen_off_b=False)
+        time.sleep(4)
+        self.a.tap(tag="call-end")
+        t0 = time.time()
+        wait_text(self.b, "Missed call", timeout=30)
+        notes.append(f"missed: B shows 'Missed call' {time.time() - t0:.1f}s after A hung up")
+        shot(self.b, "27-b-missed")
+        self.dismiss_call(self.b)
+        self.dismiss_call(self.a)
+        self.a.back()
+        return "; ".join(notes)
+
+    def feed_of(self, dev):
+        """The node id from Settings → This node."""
+        self.open_settings(dev)
+        self.scroll_to(dev, text="Node id")
+        root = dev.dump()
+        texts = [n.get("text") or "" for n in root.iter("node")]
+        i = texts.index("Node id")
+        feed = next(t for t in texts[i + 1:] if t).strip()
+        dev.back()
+        return feed.lstrip("@")
+    # -------------------------------------------------------- 10 regression
+    def regression(self):
+        """0.1 scenario steps on the 0.2 build (same A and B, already onboarded and following)."""
+        r = tp.Scenario(self.a, self.b, self.apk)
+        r.name_a, r.name_b, r.marker = self.name_a, self.name_b, self.marker + "r"
+        r.a_posts()
+        r.b_likes_replies()
+        r.a_sees_activity()
+        r.dms()
+        r.rename()
+        self.name_b = r.new_name
+        r.restart()
+        r.airplane()
+        # CLI peers, pub and block, with their own data and the pub on our port.
+        if self.pub is not None:
+            self.pub.stop()
+            self.pub = None
+        for node in (self.c, self.d):
+            if node is not None:
+                node.stop()
+        self.c = self.d = None
+        peers = os.path.join(self.workdir, "peers")
+        subprocess.run(["rm", "-rf", peers])
+        os.makedirs(peers)
+        orig = tp.PubNode
+        tp.PubNode = lambda d, port=PUB_PORT, **kw: orig(d, port=PUB_PORT, **kw)
+        try:
+            p = tp.PeerScenario(r, peers)
+            p.two_hops()
+            p.via_pub()
+            p.block()
+        finally:
+            tp.PubNode = orig
+
+    # ---------------------------------------------------------- 9 update
+    def serve_update(self, upd_dir, apk_file, tag="v0.2.1-test"):
+        """Fake GitHub 'latest release' JSON + APK + SHA256SUMS on http://10.0.2.2:8765 (host loopback)."""
+        import http.server
+        import json
+        import shutil
+        import socketserver
+        import threading
+        www = os.path.join(upd_dir, "www")
+        shutil.rmtree(www, ignore_errors=True)
+        os.makedirs(www)
+        name = "hop-0.2.1-test.apk"
+        shutil.copy(apk_file, os.path.join(www, name))
+        digest = hashlib.sha256(open(os.path.join(www, name), "rb").read()).hexdigest()
+        open(os.path.join(www, "SHA256SUMS"), "w").write(f"{digest}  {name}\n")
+        base = "http://10.0.2.2:8765"
+        json.dump({
+            "tag_name": tag, "name": "Hop 0.2.1 (test)", "body": "Test release served by the e2e driver.",
+            "draft": False, "prerelease": False, "html_url": base + "/",
+            "assets": [
+                {"name": name, "size": os.path.getsize(os.path.join(www, name)), "browser_download_url": f"{base}/{name}"},
+                {"name": "SHA256SUMS", "size": 100, "browser_download_url": f"{base}/SHA256SUMS"},
+            ],
+        }, open(os.path.join(www, "latest.json"), "w"))
+        if getattr(self, "httpd", None) is None:
+            handler = lambda *a, **kw: http.server.SimpleHTTPRequestHandler(*a, directory=www, **kw)
+            socketserver.TCPServer.allow_reuse_address = True
+            self.httpd = socketserver.TCPServer(("127.0.0.1", 8765), handler)
+            threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        return digest
+
+    def version_of(self, dev):
+        out = dev.shell("dumpsys package social.hop | grep -E 'versionName|versionCode'")
+        return " ".join(out.split())
+
+    def run_update(self, dev):
+        """Settings → Check for updates → Update; returns the update status/error texts seen."""
+        dev.launch()
+        dev.wait(tag="compose-fab", timeout=60)
+        self.open_settings(dev)
+        self.scroll_to(dev, tag="check-updates")
+        dev.tap(tag="check-updates")
+        dev.wait(tag="update-now", timeout=30)
+        shot(dev, "28-a-update-offered")
+        dev.tap(tag="update-now")
+        seen = set()
+        end = time.time() + 120
+        while time.time() < end:
+            root = dev.dump()
+            pkgs = {n.get("package") for n in root.iter("node")}
+            if any(p and "packageinstaller" in p for p in pkgs):
+                return "installer", root
+            err = [n.get("text") for n in root.iter("node") if n.get("resource-id", "").endswith("update-error")]
+            if err:
+                return "error:" + err[0], root
+            for n in root.iter("node"):
+                if n.get("resource-id", "").endswith("update-progress"):
+                    seen.add(n.get("text"))
+            time.sleep(0.5)
+        raise TimeoutError(f"no installer and no error; progress seen {seen}")
+
+    @step("9 in-app update: offered, downloaded, checksum + signer checked, installer; wrong key refused")
+    def update(self, upd_dir):
+        a = self.a
+        a.adb("install", "-r", "-d", os.path.join(upd_dir, "hop-0.2.0-updatetest.apk"), timeout=300)
+        a.shell("appops set social.hop REQUEST_INSTALL_PACKAGES allow", check=False)
+        v0 = self.version_of(a)
+        # 1. Wrongly signed APK (checksum matches, signer doesn't): refused, nothing installed.
+        self.serve_update(upd_dir, os.path.join(upd_dir, "hop-0.2.1-test-wrongkey.apk"))
+        what, _ = self.run_update(a)
+        shot(a, "29-a-update-wrong-key-refused")
+        assert what.startswith("error:") and "signed" in what, f"wrong key not refused: {what}"
+        assert self.version_of(a) == v0
+        wrong = what[len("error:"):]
+        a.back()
+        # 2. The real one: system installer prompt, then the new version runs.
+        digest = self.serve_update(upd_dir, os.path.join(upd_dir, "hop-0.2.1-test.apk"))
+        t0 = time.time()
+        what, root = self.run_update(a)
+        t_prompt = time.time() - t0
+        shot(a, "30-a-update-installer-prompt")
+        assert what == "installer", what
+        btn = None
+        for label in ("Update", "UPDATE", "Install", "INSTALL"):
+            btn = a.find(text=label)
+            if btn is not None:
+                break
+        assert btn is not None, "installer has no Update button"
+        a.tap_xy(*a.center(btn))
+        end = time.time() + 120
+        while time.time() < end and "0.2.1-test" not in self.version_of(a):
+            time.sleep(2)
+        v1 = self.version_of(a)
+        assert "0.2.1-test" in v1, v1
+        time.sleep(3)
+        a.launch()
+        a.wait(tag="compose-fab", timeout=60)
+        shot(a, "31-a-after-update")
+        return (f"{v0} -> {v1}; wrong key: '{wrong}'; installer prompt {t_prompt:.1f}s after Update "
+                f"(download + sha256 {digest[:12]}… + signer check)")
+
+
+PHASES = ["onboarding", "avatar", "images", "folding", "notifications", "groups", "voice", "video", "regression", "update"]
 
 
 def run_phase(s, name):
@@ -597,7 +1020,8 @@ def run_phase(s, name):
         "groups": [s.groups],
         "voice": [getattr(s, "voice_call", None)],
         "video": [getattr(s, "video_call", None), getattr(s, "call_paths", None)],
-        "regression": [getattr(s, "regression", None)],
+        "regression": [s.regression],
+        "update": [lambda: s.update(s.upd_dir)],
     }[name]
     for f in fns:
         if f is not None:
@@ -625,6 +1049,7 @@ def main():
     ap.add_argument("--only", default=",".join(PHASES))
     ap.add_argument("--workdir", default="/tmp/hop-e2e-v02")
     ap.add_argument("--keep-going", action="store_true")
+    ap.add_argument("--update-dir", default=None, help="dir with hop-0.2.0-updatetest.apk, hop-0.2.1-test.apk, hop-0.2.1-test-wrongkey.apk")
     args = ap.parse_args()
     SHOTS = args.shots
     tp.SHOTS = args.shots
@@ -638,6 +1063,7 @@ def main():
     if args.only.split(",")[0] == "onboarding":
         subprocess.run(["rm", "-f", os.path.join(args.workdir, "state.json")])
     s = V02(a, b, args.apk, args.workdir)
+    s.upd_dir = args.update_dir
     t0 = time.time()
     ok = True
     try:
