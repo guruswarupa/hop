@@ -41,6 +41,12 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
     private var previousMode = AudioManager.MODE_NORMAL
     private val incoming = ArrayBlockingQueue<ShortArray>(JITTER_FRAMES)
 
+    // Field diagnostics, logged every 5 s under the tag HopCall.
+    private val micFrames = java.util.concurrent.atomic.AtomicLong()
+    private val rxFrames = java.util.concurrent.atomic.AtomicLong()
+    private val underruns = java.util.concurrent.atomic.AtomicLong()
+    private val dropped = java.util.concurrent.atomic.AtomicLong()
+
     @Volatile private var running = false
     @Volatile var muted = false
 
@@ -98,6 +104,7 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
                     read += n
                 }
                 if (read < frame) continue
+                micFrames.incrementAndGet()
                 runCatching { send(if (muted) silence.copyOf() else buf.copyOf()) }
             }
         }, "hop-call-mic").apply { start() }
@@ -107,9 +114,22 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
             val t = track ?: return@Thread
             t.play()
             val silence = ShortArray(frame)
+            var lastLog = System.nanoTime()
+            var gc0 = gcStats()
             while (running) {
-                val pcm = incoming.poll(40, TimeUnit.MILLISECONDS) ?: silence
+                val pcm = incoming.poll(40, TimeUnit.MILLISECONDS) ?: silence.also { underruns.incrementAndGet() }
                 t.write(pcm, 0, pcm.size)
+                val now = System.nanoTime()
+                if (now - lastLog >= 5_000_000_000L) {
+                    lastLog = now
+                    val gc = gcStats()
+                    android.util.Log.i(
+                        "HopCall",
+                        "audio mic=${micFrames.get()} rx=${rxFrames.get()} underruns=${underruns.get()} dropped=${dropped.get()} " +
+                            "recorder=${record != null} gc5s=${gc.first - gc0.first} gcMs5s=${gc.second - gc0.second}",
+                    )
+                    gc0 = gc
+                }
             }
         }, "hop-call-speaker").apply { start() }
     }
@@ -117,7 +137,9 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
     /** From the core thread: never blocks. Drops the oldest frame when the queue is full. */
     fun play(pcm: ShortArray) {
         if (!running) return
+        rxFrames.incrementAndGet()
         if (!incoming.offer(pcm)) {
+            dropped.incrementAndGet()
             incoming.poll()
             incoming.offer(pcm)
         }
@@ -189,6 +211,12 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
         focus = null
         am.mode = previousMode
     }
+
+    /** ART's (gc count, gc time ms) so far. */
+    private fun gcStats(): Pair<Long, Long> = Pair(
+        android.os.Debug.getRuntimeStat("art.gc.gc-count")?.toLongOrNull() ?: 0,
+        android.os.Debug.getRuntimeStat("art.gc.gc-time")?.toLongOrNull() ?: 0,
+    )
 
     private companion object {
         /** About 160 ms of audio. */
