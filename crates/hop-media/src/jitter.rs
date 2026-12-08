@@ -74,6 +74,8 @@ pub struct JitterBuffer {
     transits: VecDeque<f64>,
     /// 97th-percentile delay above the quickest recent packet, in ms.
     delay_p97_ms: f64,
+    /// Scratch space for the percentile, kept so a packet arriving costs no allocation.
+    scratch: Vec<f64>,
     epoch: Instant,
     stats: JitterStats,
 }
@@ -102,6 +104,7 @@ impl JitterBuffer {
             last_pushed: None,
             transits: VecDeque::with_capacity(DELAY_WINDOW),
             delay_p97_ms: 0.0,
+            scratch: Vec::with_capacity(DELAY_WINDOW),
             epoch: Instant::now(),
             stats: JitterStats::default(),
         }
@@ -127,10 +130,17 @@ impl JitterBuffer {
             self.delay_p97_ms = 0.0;
             return;
         }
-        let mut sorted: Vec<f64> = self.transits.iter().copied().collect();
-        sorted.sort_by(|a, b| a.total_cmp(b));
-        let at = ((sorted.len() - 1) as f64 * 0.97) as usize;
-        self.delay_p97_ms = (sorted[at] - sorted[0]).max(0.0);
+        // Partial selection over a reused buffer: O(n) and allocation-free (`at` < len, which
+        // is at least DELAY_MIN_SAMPLES here).
+        self.scratch.clear();
+        self.scratch.extend(self.transits.iter().copied());
+        let at = ((self.scratch.len() - 1) as f64 * 0.97) as usize;
+        let (below, p97, _) = self
+            .scratch
+            .select_nth_unstable_by(at, |a, b| a.total_cmp(b));
+        let p97 = *p97;
+        let min = below.iter().copied().fold(p97, f64::min);
+        self.delay_p97_ms = (p97 - min).max(0.0);
     }
 
     /// Reference point for wrap-aware ordering.
