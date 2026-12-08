@@ -277,6 +277,7 @@ class CallManager(
         if (on && !cameraGranted()) return
         if (on) note.value = null
         _state.value = s.copy(cameraOn = on, video = s.video || on)
+        audio?.video = on
         if (on) {
             if (s.state == CallState.Active) startCamera() else startCamera(previewOnly = true)
             // Turning the camera on in a voice call moves sound to the speaker, as people expect.

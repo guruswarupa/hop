@@ -92,4 +92,13 @@ class AudioFadeTest {
         repeat(100) { last = sine(6000).also { limiter.process(it) } } // 2 s of normal speech
         assertTrue(last.maxOf { Math.abs(it.toInt()) } >= 5_900)
     }
+
+    @Test
+    fun onlyPausesCountAsQuiet() {
+        assertTrue(isQuiet(ShortArray(960)))
+        assertTrue(isQuiet(ShortArray(960).also { keepAmpAwake(it) }))
+        assertTrue(isQuiet(sine(400)))
+        assertTrue(!isQuiet(sine(6000)))
+        assertTrue(!isQuiet(ShortArray(960).also { it[700] = -2000 }))
+    }
 }
