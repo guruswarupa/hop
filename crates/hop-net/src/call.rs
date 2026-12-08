@@ -452,7 +452,9 @@ impl Shared {
         self.rt.spawn(async move {
             tokio::time::sleep(Duration::from_millis(300)).await;
             call2.cancel.cancel();
+            // Dropping the senders ends both delivery threads once they have drained.
             *lock(&call2.out) = None;
+            *lock(&call2.out_audio) = None;
             if let Some(c) = lock(&call2.conn).take() {
                 c.close(0u32.into(), b"call ended");
             }
