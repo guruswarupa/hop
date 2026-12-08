@@ -120,6 +120,25 @@ class GitHubReleaseSource(
     }
 }
 
+/**
+ * Reads a GitHub-format "latest release" JSON from a fixed URL. Only the
+ * `updateTest` build type uses it (BuildConfig.UPDATE_FEED_URL), to test the
+ * updater end to end against a local server; release builds use GitHub.
+ */
+class UrlReleaseSource(private val url: String) : ReleaseSource {
+    override suspend fun latest(): Release? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val conn = open(url)
+        try {
+            if (conn.responseCode != 200) return@withContext null
+            GitHubReleaseSource.parse(conn.inputStream.bufferedReader().use { it.readText() })
+        } catch (e: java.io.IOException) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+}
+
 /** Tests and previews: always answers with [release]. */
 class FakeReleaseSource(var release: Release?) : ReleaseSource {
     var calls = 0

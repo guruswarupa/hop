@@ -68,7 +68,10 @@ class AppContainer(
     /** In-app updates from GitHub Releases. */
     val updates: social.hop.update.UpdateManager = run {
         val store = updateStore ?: context?.let { social.hop.update.PrefsUpdateStore(it) } ?: social.hop.update.MemoryUpdateStore()
-        val source = releaseSource ?: social.hop.update.GitHubReleaseSource(social.hop.update.UpdateManager.REPO, store, clock)
+        val feed = social.hop.BuildConfig.UPDATE_FEED_URL
+        val source = releaseSource
+            ?: if (feed.isNotEmpty()) social.hop.update.UrlReleaseSource(feed)
+            else social.hop.update.GitHubReleaseSource(social.hop.update.UpdateManager.REPO, store, clock)
         social.hop.update.UpdateManager(context, source, store, scope, social.hop.BuildConfig.VERSION_NAME, clock).also {
             if (context != null || releaseSource != null) it.checkIfDue()
         }

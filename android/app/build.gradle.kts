@@ -60,12 +60,15 @@ android {
         applicationId = "social.hop"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        // Overridable only to build throwaway update-test APKs (-Phop.versionCode=3 -Phop.versionName=0.2.1-test).
+        versionCode = providers.gradleProperty("hop.versionCode").orNull?.toInt() ?: 2
+        versionName = providers.gradleProperty("hop.versionName").orNull ?: "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         buildConfigField("boolean", "HOP_CORE", hopCorePresent.toString())
         buildConfigField("boolean", "HOP_CORE_V02", hopCoreV02.toString())
+        // Empty = GitHub Releases. Only the updateTest build type points elsewhere.
+        buildConfigField("String", "UPDATE_FEED_URL", "\"\"")
     }
 
     signingConfigs {
@@ -92,6 +95,15 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
             ndk { debugSymbolLevel = "NONE" }
+        }
+        // End-to-end tests of the in-app updater only: a release build (same key) that
+        // reads its "latest release" JSON from a local server instead of GitHub, and
+        // allows cleartext to the emulator host (src/updateTest). Never published.
+        create("updateTest") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+            val feed = providers.gradleProperty("hop.updateFeed").orNull ?: "http://10.0.2.2:8765/latest.json"
+            buildConfigField("String", "UPDATE_FEED_URL", "\"$feed\"")
         }
     }
 
