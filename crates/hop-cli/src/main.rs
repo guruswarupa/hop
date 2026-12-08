@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use hop_core::{HopNode, NetConfig, NodeConfig, NodeOptions, PostView, ProfileView, RelayChoice};
+use hop_core::{
+    HopNode, ImageInput, NetConfig, NodeConfig, NodeOptions, PostView, ProfileView, RelayChoice,
+};
 
 #[derive(Parser)]
 #[command(name = "hop", version, about = "Hop: a social network with no servers")]
@@ -124,7 +126,11 @@ fn pub_codes(cli: &Cli) -> Vec<String> {
     let mut pubs = cli.pubs.clone();
     if !cli.no_default_pubs {
         let dir = data_dir(cli).unwrap_or_else(|_| PathBuf::from("."));
-        pubs.extend(hop_core::default_pubs_cached(&dir).into_iter().map(|p| p.invite));
+        pubs.extend(
+            hop_core::default_pubs_cached(&dir)
+                .into_iter()
+                .map(|p| p.invite),
+        );
     }
     pubs.dedup();
     pubs
@@ -244,13 +250,47 @@ fn control_command(node: &HopNode, line: &str) -> Result<bool> {
     match cmd {
         "" => {}
         "help" => println!(
-            "commands: post TEXT | reply ID TEXT | like ID | follow FEED | unfollow FEED | \
+            "commands: post TEXT | postimg FILE PREVIEW W H TEXT | reply ID TEXT | like ID | follow FEED | unfollow FEED | \
              block FEED | unblock FEED | name TEXT | invite | accept CODE | dm FEED TEXT | \
              inbox FEED | timeline | network | hops | status | groups | \
              gcreate NAME FEED[,FEED…] | gsend GROUP TEXT | gmsgs GROUP | gadd GROUP FEED | \
-             gremove GROUP FEED | grename GROUP NAME | gleave GROUP | pubs | quit"
+             gremove GROUP FEED | grename GROUP NAME | gleave GROUP | pubs | \
+             call FEED [video] | answer CALL | hangup CALL | quit"
         ),
         "post" => println!("posted {}", node.post(rest.to_string(), None, None)?.id),
+        "postimg" => {
+            // postimg FILE PREVIEW W H TEXT: one image (PNG/JPEG/WebP ≤ 200 KiB) plus its tiny
+            // preview (≤ 1200 bytes), as the app would encode them.
+            let mut it = rest.splitn(5, ' ');
+            let (Some(file), Some(preview), Some(w), Some(h)) =
+                (it.next(), it.next(), it.next(), it.next())
+            else {
+                bail!("usage: postimg FILE PREVIEW W H TEXT");
+            };
+            let text = it.next().unwrap_or("").trim().to_string();
+            let mime = match file
+                .rsplit('.')
+                .next()
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
+                Some("png") => "image/png",
+                Some("jpg" | "jpeg") => "image/jpeg",
+                Some("webp") => "image/webp",
+                _ => bail!("image must be .png, .jpg or .webp"),
+            };
+            let image = ImageInput {
+                data: std::fs::read(file).with_context(|| format!("reading {file}"))?,
+                preview: std::fs::read(preview).with_context(|| format!("reading {preview}"))?,
+                width: w.parse().context("width")?,
+                height: h.parse().context("height")?,
+                mime: mime.to_string(),
+            };
+            println!(
+                "posted {}",
+                node.post_with_images(text, None, None, vec![image])?.id
+            );
+        }
         "reply" => {
             let (id, text) = arg2()?;
             println!("posted {}", node.post(text, Some(id), None)?.id);
@@ -345,7 +385,12 @@ fn control_command(node: &HopNode, line: &str) -> Result<bool> {
         "gmsgs" => {
             for m in node.group_messages(rest.to_string(), 200)? {
                 match (&m.text, &m.event) {
-                    (Some(t), _) => println!("gmsg {} {} {}", m.author.feed, if m.from_me { "me" } else { "them" }, t),
+                    (Some(t), _) => println!(
+                        "gmsg {} {} {}",
+                        m.author.feed,
+                        if m.from_me { "me" } else { "them" },
+                        t
+                    ),
                     (None, Some(e)) => println!("gevent {e}"),
                     _ => {}
                 }
@@ -373,9 +418,28 @@ fn control_command(node: &HopNode, line: &str) -> Result<bool> {
         }
         "pubs" => {
             for p in node.pubs()? {
-                println!("pub {p} connected={}", node.connected_peers().iter().any(|c| c.to_feed_id() == p));
+                println!(
+                    "pub {p} connected={}",
+                    node.connected_peers().iter().any(|c| c.to_feed_id() == p)
+                );
             }
             println!("end pubs");
+        }
+        "call" => {
+            // call FEED [video]
+            let (feed, video) = match rest.split_once(' ') {
+                Some((f, v)) => (f.to_string(), v.trim() == "video"),
+                None => (rest.to_string(), false),
+            };
+            println!("call {}", node.call_start(feed, video)?);
+        }
+        "answer" => {
+            node.call_accept(rest.to_string(), false)?;
+            println!("ok answer");
+        }
+        "hangup" => {
+            node.call_end(rest.to_string())?;
+            println!("ok hangup");
         }
         "quit" | "exit" => return Ok(false),
         other => bail!("unknown command {other:?} (try help)"),
@@ -553,6 +617,26 @@ fn main() -> Result<()> {
                 .context("installing Ctrl-C handler")?;
             println!("running as {} (Ctrl-C to stop)", node.feed_id());
             if *control {
+                // Call state changes, one line each: `callstate ID PEER STATE`.
+                struct CallPrinter;
+                impl hop_core::HopListener for CallPrinter {
+                    fn on_event(&self, event: hop_core::HopEvent) {
+                        if let hop_core::HopEvent::CallState {
+                            call_id,
+                            peer,
+                            state,
+                            ..
+                        } = event
+                        {
+                            let st = match state {
+                                hop_core::CallState::Ended { reason } => format!("ended:{reason}"),
+                                other => format!("{other:?}").to_lowercase(),
+                            };
+                            println!("callstate {call_id} {peer} {st}");
+                        }
+                    }
+                }
+                node.set_listener(Box::new(CallPrinter));
                 let node = node.clone();
                 let stop = stop.clone();
                 std::thread::spawn(move || {

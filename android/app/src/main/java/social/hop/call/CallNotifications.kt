@@ -34,7 +34,12 @@ class CallNotifications(private val context: Context) {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setSilent(true) // The Ringer plays the phone's ringtone.
+            // No setSilent(true): NotificationCompat implements it with a "silent" group and
+            // GROUP_ALERT_SUMMARY, and the system then suppresses the full-screen intent
+            // ("FSI suppressed: suppressive group alert behavior"), so the call never rang
+            // on a locked or sleeping phone. The channel itself has no sound or vibration;
+            // the Ringer plays the ringtone.
+            .setOnlyAlertOnce(true)
             .setFullScreenIntent(openCall(context, answer = false), true)
             .setContentIntent(openCall(context, answer = false))
             .setStyle(NotificationCompat.CallStyle.forIncomingCall(person, action(context, CallActionReceiver.ACTION_DECLINE), openCall(context, answer = true)))

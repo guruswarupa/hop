@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
@@ -189,6 +190,32 @@ class V02FlowTest {
         rule.waitUntil(25_000) { rule.onAllNodesWithTag("images-${post.id}", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    /** Regression: a reply under a post with images made the feed measure the images'
+     *  BoxWithConstraints intrinsically (thread connector rows) and crashed the app. */
+    @Test
+    fun replyUnderAPostWithImagesDoesNotCrashTheFeed() {
+        start()
+        rule.onNodeWithTag("compose-fab").performClick()
+        waitTag("compose-field")
+        rule.onNodeWithTag("add-images").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithTag("attachment").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("compose-field").performTextInput("Pictures, then a reply")
+        rule.waitUntil(30_000) { rule.onAllNodes(hasTestTag("send-post") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("send-post").performClick()
+        val me = runBlocking { backend.me() }
+        rule.waitUntil(15_000) { runBlocking { backend.postsBy(me.feed, 5) }.any { it.text == "Pictures, then a reply" } }
+        val post = runBlocking { backend.postsBy(me.feed, 5) }.first { it.text == "Pictures, then a reply" }
+        waitTag("compose-fab", 15_000)
+        rule.onNodeWithTag("reply-${post.id}", useUnmergedTree = true).performClick()
+        waitTag("compose-field")
+        rule.onNodeWithTag("compose-field").performTextInput("And a reply under it")
+        rule.waitUntil(10_000) { rule.onAllNodes(hasTestTag("send-post") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("send-post").performClick()
+        // Home now shows the post with its reply below: the row with images is measured intrinsically.
+        rule.waitUntil(20_000) { rule.onAllNodesWithTag("thread-${post.id}", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(20_000) { rule.onAllNodesWithTag("images-${post.id}", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     @Test
     fun createAGroupAndSendAMessage() {
         start()
@@ -256,6 +283,34 @@ class V02FlowTest {
         waitTag("call-end")
         backend.simulateRemoteHangup()
         gone("call-screen")
+    }
+
+    /** Is a node with this text laid out inside the visible part of the screen? */
+    private fun onScreen(text: String): Boolean {
+        val nodes = rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes()
+        return nodes.any { n -> n.boundsInRoot.height > 0f && n.boundsInRoot.bottom > 0f && n.layoutInfo.isPlaced && n.boundsInWindow.top >= 0f }
+    }
+
+    @Test
+    fun someoneElsesNewPostShowsAtTheTopOrBehindANewPostsPill() {
+        start()
+        waitTag("home-following")
+        rule.waitForIdle()
+        // Reading at the top: a live post from someone else appears in view (it used to land just
+        // above the viewport, because LazyColumn keeps the first visible item anchored).
+        backend.simulateIncomingPost("maya", "Fresh at the top 1")
+        rule.waitUntil(10_000) { onScreen("Fresh at the top 1") }
+        assertEquals(0, rule.onAllNodesWithTag("new-posts-pill").fetchSemanticsNodes().size)
+
+        // Scrolled down: the post must not yank the list; a "New posts" pill appears instead.
+        rule.onNodeWithTag("home-following").performScrollToIndex(6)
+        rule.waitForIdle()
+        backend.simulateIncomingPost("theo", "Fresh while scrolled 2")
+        waitTag("new-posts-pill")
+        assertTrue(!onScreen("Fresh while scrolled 2"))
+        rule.onNodeWithTag("new-posts-pill").performClick()
+        rule.waitUntil(10_000) { onScreen("Fresh while scrolled 2") }
+        gone("new-posts-pill")
     }
 }
 

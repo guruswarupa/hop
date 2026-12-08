@@ -41,6 +41,8 @@ pub const RING_TIMEOUT: Duration = Duration::from_secs(45);
 const SILENCE_TIMEOUT: Duration = Duration::from_secs(15);
 const PING_EVERY: Duration = Duration::from_secs(2);
 const REPORT_EVERY: Duration = Duration::from_secs(1);
+/// Log the call's figures every this many reports.
+const STATS_LOG_EVERY: u32 = 5;
 /// Video frames in flight (not yet acknowledged) before deltas are dropped.
 const MAX_VIDEO_INFLIGHT: usize = 6;
 /// How long to wait for a missing video frame before skipping it.
@@ -426,6 +428,7 @@ impl Shared {
         if let Some(tx) = lock(&call.accept).take() {
             let _ = tx.send(None);
         }
+        self.log_stats(call, "call totals");
         tracing::info!(call = %call.id_str, %reason, "call ended");
         self.emit(NetEvent::Call(info));
         let call2 = call.clone();
@@ -1138,6 +1141,7 @@ impl Shared {
     async fn periodic(self: Arc<Self>, call: Arc<Call>) {
         let mut ping = tokio::time::interval(PING_EVERY);
         let mut report = tokio::time::interval(REPORT_EVERY);
+        let mut reports: u32 = 0;
         lock(&call.window).started = Some(Instant::now());
         loop {
             tokio::select! {
@@ -1168,6 +1172,10 @@ impl Shared {
                         m.audio_kbps = (w.bytes * 8 / ms as u64) as u32;
                         m.video_kbps = (video_bytes * 8 / ms as u64) as u32;
                     }
+                    reports += 1;
+                    if reports.is_multiple_of(STATS_LOG_EVERY) {
+                        self.log_stats(&call, "call stats");
+                    }
                     call.signal(Signal::Report {
                         audio_received: w.received,
                         audio_expected: expected,
@@ -1179,6 +1187,33 @@ impl Shared {
                     });
                 }
             }
+        }
+    }
+
+    /// One logcat/stderr line with the live figures and totals, for field debugging
+    /// (`adb logcat -s hop | grep "call stats"`).
+    fn log_stats(&self, call: &Arc<Call>, what: &'static str) {
+        if let Ok(s) = self.call_stats(&call.id) {
+            tracing::info!(
+                call = %call.id_str,
+                rtt_ms = s.rtt_ms,
+                loss_pct = format_args!("{:.1}", s.loss_pct),
+                jitter_ms = format_args!("{:.1}", s.jitter_ms),
+                audio_kbps = s.audio_kbps,
+                video_kbps = s.video_kbps,
+                direct = s.direct,
+                audio_sent = s.audio_sent,
+                audio_received = s.audio_received,
+                audio_played = s.audio_played,
+                audio_fec = s.audio_fec,
+                audio_concealed = s.audio_concealed,
+                video_sent = s.video_sent,
+                video_delivered = s.video_delivered,
+                video_dropped_send = s.video_dropped_send,
+                kf_req_sent = s.keyframe_requests_sent,
+                kf_req_recv = s.keyframe_requests_received,
+                "{what}"
+            );
         }
     }
 

@@ -516,10 +516,10 @@ private fun AddPubField(onAdd: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).border(1.dp, c.hairline, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 11.dp)) {
             if (text.isEmpty()) Text("Add pub: invite (hop1.…) or node id (@…)", style = HopTheme.type.callout, color = c.tertiary)
-            BasicTextField(text, { text = it }, singleLine = true, textStyle = HopTheme.type.callout.copy(color = c.text, fontFamily = FontFamily.Monospace), cursorBrush = SolidColor(c.accent), modifier = Modifier.fillMaxWidth())
+            BasicTextField(text, { text = it }, singleLine = true, textStyle = HopTheme.type.callout.copy(color = c.text, fontFamily = FontFamily.Monospace), cursorBrush = SolidColor(c.accent), modifier = Modifier.fillMaxWidth().testTag("add-pub-field"))
         }
         Spacer(Modifier.width(Space.s))
-        PillButton("Add", { onAdd(text); text = "" }, small = true, enabled = text.isNotBlank())
+        PillButton("Add", { onAdd(text); text = "" }, small = true, enabled = text.isNotBlank(), modifier = Modifier.testTag("add-pub"))
     }
 }
 

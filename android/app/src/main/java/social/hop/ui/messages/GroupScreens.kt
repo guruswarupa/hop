@@ -495,7 +495,7 @@ private fun GroupIntro(group: Group) {
         GroupFace(group, 64.dp)
         Spacer(Modifier.size(10.dp))
         Text(group.name, style = HopTheme.type.title, color = c.text)
-        Text("${group.members.size} people", style = HopTheme.type.callout, color = c.secondary)
+        Text(if (group.members.size == 1) "1 person" else "${group.members.size} people", style = HopTheme.type.callout, color = c.secondary)
         Spacer(Modifier.size(12.dp))
         Text(
             "Sealed for the people in this group. Phones in between carry it but can't open it.",

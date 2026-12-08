@@ -96,7 +96,7 @@ fun PostRow(
     divider: Boolean = true,
 ) {
     val c = HopTheme.colors
-    val sharedKey = "avatar-${post.rowKey}"
+    val sharedKey = "avatar-${LocalSharedKeyScope.current}-${post.rowKey}"
     Column(
         modifier
             .fillMaxWidth()
