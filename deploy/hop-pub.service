@@ -1,0 +1,22 @@
+[Unit]
+Description=Hop pub (always-on Hop node)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=hop
+Group=hop
+EnvironmentFile=-/etc/hop-pub.env
+ExecStart=/usr/local/bin/hop-pub --data-dir /var/lib/hop-pub
+Restart=always
+RestartSec=5
+StateDirectory=hop-pub
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/hop-pub
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target
