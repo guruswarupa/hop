@@ -71,7 +71,7 @@ import social.hop.ui.invite.AcceptInviteForm
 import social.hop.ui.theme.HopTheme
 import social.hop.ui.theme.Space
 
-enum class OnboardingStep { Welcome, Restore, Reveal, Invite }
+enum class OnboardingStep { Welcome, Restore, Reveal, Guidelines, Invite }
 
 data class OnboardingState(
     val step: OnboardingStep = OnboardingStep.Welcome,
@@ -209,9 +209,11 @@ fun OnboardingScreen() {
             when (step) {
                 OnboardingStep.Welcome -> Welcome(state, onCreate = vm::create, onRestore = { vm.go(OnboardingStep.Restore) })
                 OnboardingStep.Restore -> Restore(state, vm::onWords, vm::restore, onBack = { vm.go(OnboardingStep.Welcome) })
-                OnboardingStep.Reveal -> Reveal(state.me!!, restored = state.restored, onContinue = {
-                    if (state.restored) vm.finish() else vm.go(OnboardingStep.Invite)
-                })
+                OnboardingStep.Reveal -> Reveal(state.me!!, restored = state.restored, onContinue = { vm.go(OnboardingStep.Guidelines) })
+                OnboardingStep.Guidelines -> Guidelines(
+                    onDone = { if (state.restored) vm.finish() else vm.go(OnboardingStep.Invite) },
+                    seed = state.me?.feed.orEmpty(),
+                )
                 OnboardingStep.Invite -> InviteStep(state, vm)
             }
         }
@@ -327,7 +329,7 @@ private fun Reveal(me: Profile, restored: Boolean, onContinue: () -> Unit) {
     Page(
         content = {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Avatar(me.avatarSeed, 128.dp, assemble = assemble.value, modifier = Modifier.testTag("reveal-avatar"))
+                Avatar(me, 128.dp, assemble = assemble.value, modifier = Modifier.testTag("reveal-avatar"))
                 Spacer(Modifier.height(Space.xl))
                 Text(
                     me.generatedName.take(typed) + if (typed < me.generatedName.length) " |" else "",

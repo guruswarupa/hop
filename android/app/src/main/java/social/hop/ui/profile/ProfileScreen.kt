@@ -2,6 +2,12 @@ package social.hop.ui.profile
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -99,7 +105,7 @@ class ProfileViewModel(container: AppContainer, private val feedArg: String?) : 
     init {
         load()
         viewModelScope.launch {
-            backend.events.filter { it is HopEvent.TimelineChanged }.collect {
+            backend.events.filter { it is HopEvent.TimelineChanged || it is HopEvent.ProfilesChanged }.collect {
                 load(silent = true)
                 pagers().forEach { it.reloadSilently() }
             }
@@ -164,6 +170,7 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
     val c = HopTheme.colors
     var blockConfirm by remember { mutableStateOf(false) }
     val haptics = rememberHaptics()
+    val startCall = social.hop.ui.call.rememberCallStarter()
 
     Column(Modifier.fillMaxSize().background(c.background)) {
         val p = state.profile
@@ -174,7 +181,10 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
             actions = {
                 if (p?.isMe == true) {
                     HopIconButton(HopIcons.Qr, "Invite", { nav.go(Routes.INVITE) })
-                    HopIconButton(HopIcons.Settings, "Settings", { nav.go(Routes.SETTINGS) })
+                    Box {
+                        HopIconButton(HopIcons.Settings, "Settings", { nav.go(Routes.SETTINGS) }, modifier = Modifier.testTag("open-settings"))
+                        social.hop.ui.update.UpdateDot(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp))
+                    }
                 } else if (p != null) {
                     var menu by remember { mutableStateOf(false) }
                     Box {
@@ -209,6 +219,7 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
                             sharedKey = sharedKey,
                             onFollow = { haptics.tick(); vm.toggleFollow() },
                             onMessage = { nav.chat(p.feed) },
+                            onCall = { startCall(p, false) },
                             onEdit = { nav.go(Routes.EDIT_PROFILE) },
                             onFollowing = { nav.follows(p.feed, "following") },
                             onFollowers = { nav.follows(p.feed, "followers") },
@@ -263,6 +274,7 @@ private fun ProfileHeader(
     sharedKey: String?,
     onFollow: () -> Unit,
     onMessage: () -> Unit,
+    onCall: () -> Unit,
     onEdit: () -> Unit,
     onFollowing: () -> Unit,
     onFollowers: () -> Unit,
@@ -271,7 +283,7 @@ private fun ProfileHeader(
     Column(Modifier.fillMaxWidth()) {
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.page).padding(top = 8.dp, bottom = Space.l)) {
         Row(verticalAlignment = Alignment.Top) {
-            Avatar(p.avatarSeed, 80.dp, Modifier.shared(sharedKey), contentDescription = p.name)
+            Avatar(p, 80.dp, Modifier.shared(sharedKey), contentDescription = p.name)
             Spacer(Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s), modifier = Modifier.padding(top = 8.dp)) {
                 when {
@@ -279,6 +291,16 @@ private fun ProfileHeader(
                     p.blocked -> Unit
                     else -> {
                         if (p.reachable) {
+                            Box(
+                                Modifier
+                                    .size(36.dp)
+                                    .border(1.dp, c.hairline, CircleShape)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onCall)
+                                    .semantics { contentDescription = "Call ${p.name}" }
+                                    .testTag("call-button"),
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(HopIcons.Phone, null, Modifier.size(18.dp), tint = c.text) }
                             PillButton("Message", onMessage, style = ButtonStyle.Outline, small = true, modifier = Modifier.testTag("message-button"))
                         }
                         FollowButton(p.iFollow, onFollow, followsYou = p.followsMe, modifier = Modifier.testTag("follow-button"))

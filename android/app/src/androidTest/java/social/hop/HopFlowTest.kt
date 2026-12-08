@@ -56,11 +56,24 @@ class HopFlowTest {
         node.config.getOrElseNullable(SemanticsProperties.TestTag) { null }?.startsWith(prefix) == true
     }
 
+    /** The community guidelines: three beats, Next, Next, then the one button. */
+    private fun passGuidelines() {
+        waitForTag("guidelines")
+        rule.onNodeWithText("Every post is signed").assertExists()
+        rule.onNodeWithTag("guidelines-next").performClick()
+        waitForText("Posts travel two hops")
+        rule.onNodeWithTag("guidelines-next").performClick()
+        waitForTag("guidelines-done")
+        rule.onNodeWithText("Be good to each other").assertExists()
+        rule.onNodeWithTag("guidelines-done").performClick()
+    }
+
     private fun onboard() {
         waitForTag("create-identity")
         rule.onNodeWithTag("create-identity").performClick()
         waitForTag("reveal-continue")
         rule.onNodeWithTag("reveal-continue").performClick()
+        passGuidelines()
         waitForTag("demo-invite")
         rule.onNodeWithTag("demo-invite").performClick()
         rule.onNodeWithTag("invite-connect").performClick()
@@ -129,6 +142,7 @@ class HopFlowTest {
         rule.onNodeWithTag("create-identity").performClick()
         waitForTag("reveal-continue")
         rule.onNodeWithTag("reveal-continue").performClick()
+        passGuidelines()
         waitForTag("skip-invite")
         rule.onNodeWithTag("skip-invite").performClick()
         waitForTag("compose-fab")

@@ -12,7 +12,15 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import social.hop.data.HopBackend
 import social.hop.data.InviteCodes
+import social.hop.data.model.CallMediaListener
+import social.hop.data.model.CallStats
 import social.hop.data.model.ChatMessage
+import social.hop.data.model.Group
+import social.hop.data.model.GroupMessage
+import social.hop.data.model.ImageInput
+import social.hop.data.model.NotificationGroup
+import social.hop.data.model.ReplySummary
+import social.hop.data.model.StorageUsage
 import social.hop.data.model.Conversation
 import social.hop.data.model.FeedId
 import social.hop.data.model.HopEvent
@@ -63,7 +71,7 @@ class RustBackend(
 
     private val listener = object : HopListener {
         override fun onEvent(event: CoreEvent) {
-            _events.tryEmit(event.toApp())
+            RustV02.event(event)?.let { _events.tryEmit(it) }
         }
     }
 
@@ -102,6 +110,7 @@ class RustBackend(
                 dataDir.mkdirs()
                 val opened = open()
                 opened.setListener(listener)
+                runCatching { RustV02.setCallMediaListener(opened) { mediaListener } }
                 node = opened
                 opened.me().toApp()
             }
@@ -176,6 +185,55 @@ class RustBackend(
     override suspend fun acceptInvite(code: String): Profile = call { acceptInvite(InviteCodes.normalize(code)).toApp() }
     override suspend fun status(): NodeStatus = call { status().toApp() }
 
+    // ---- 0.2 (mapped in RustV02, which matches the bindings this build carries) ----
+
+    override suspend fun setAvatar(image: ByteArray?) = call { RustV02.setAvatar(this, image) }
+    override suspend fun postWithImages(text: String, replyTo: MsgId?, quote: MsgId?, images: List<ImageInput>): Post =
+        call { RustV02.postWithImages(this, text, replyTo, quote, images) }
+    override suspend fun image(hash: String): ByteArray? = call { RustV02.image(this, hash) }
+    override suspend fun fetchImage(hash: String) = call { RustV02.fetchImage(this, hash) }
+    override suspend fun setImageCacheLimit(bytes: Long) = call { RustV02.setImageCacheLimit(this, bytes) }
+    override suspend fun setNetworkMetered(metered: Boolean) = call { RustV02.setNetworkMetered(this, metered) }
+    override suspend fun setAutoDownloadNetwork(on: Boolean) = call { RustV02.setAutoDownloadNetwork(this, on) }
+    override suspend fun storageUsage(): StorageUsage = call { RustV02.storageUsage(this) }
+    override suspend fun replySummary(id: MsgId): ReplySummary = call { RustV02.replySummary(this, id) }
+    override suspend fun notificationsGrouped(limit: Int): List<NotificationGroup> = call { RustV02.notificationsGrouped(this, limit) }
+    override suspend fun createGroup(name: String, members: List<FeedId>): Group = call { RustV02.createGroup(this, name, members) }
+    override suspend fun groupAdd(groupId: String, members: List<FeedId>) = call { RustV02.groupAdd(this, groupId, members) }
+    override suspend fun groupRemove(groupId: String, members: List<FeedId>) = call { RustV02.groupRemove(this, groupId, members) }
+    override suspend fun groupRename(groupId: String, name: String) = call { RustV02.groupRename(this, groupId, name) }
+    override suspend fun leaveGroup(groupId: String) = call { RustV02.leaveGroup(this, groupId) }
+    override suspend fun groups(): List<Group> = call { RustV02.groups(this) }
+    override suspend fun groupMessages(groupId: String, limit: Int): List<GroupMessage> = call { RustV02.groupMessages(this, groupId, limit) }
+    override suspend fun sendGroupMessage(groupId: String, text: String): GroupMessage = call { RustV02.sendGroupMessage(this, groupId, text) }
+    override suspend fun callStart(feed: FeedId, video: Boolean): String = call { RustV02.callStart(this, feed, video) }
+    override suspend fun callAccept(callId: String, video: Boolean) = call { RustV02.callAccept(this, callId, video) }
+    override suspend fun callDecline(callId: String) = call { RustV02.callDecline(this, callId) }
+    override suspend fun callEnd(callId: String) = call { RustV02.callEnd(this, callId) }
+    override suspend fun callSetMuted(callId: String, muted: Boolean) = call { RustV02.callSetMuted(this, callId, muted) }
+    override suspend fun callSetCamera(callId: String, on: Boolean) = call { RustV02.callSetCamera(this, callId, on) }
+    override suspend fun callStats(callId: String): CallStats = call { RustV02.callStats(this, callId) }
+
+    // Media frames: called from the audio/codec threads, so no dispatcher hop; errors are dropped.
+    override fun callSendAudio(callId: String, pcm: ShortArray) {
+        node?.let { n -> runCatching { RustV02.callSendAudio(n, callId, pcm) } }
+    }
+
+    override fun callSendVideo(callId: String, frame: ByteArray, keyframe: Boolean, tsUs: Long) {
+        node?.let { n -> runCatching { RustV02.callSendVideo(n, callId, frame, keyframe, tsUs) } }
+    }
+
+    override fun callRequestKeyframe(callId: String) {
+        node?.let { n -> runCatching { RustV02.callRequestKeyframe(n, callId) } }
+    }
+
+    @Volatile private var mediaListener: CallMediaListener? = null
+
+    override fun setCallMediaListener(listener: CallMediaListener?) {
+        mediaListener = listener
+        node?.let { n -> runCatching { RustV02.setCallMediaListener(n) { mediaListener } } }
+    }
+
     // ---- plumbing --------------------------------------------------------
 
     private suspend fun <T> call(block: HopNode.() -> T): T = withContext(io) {
@@ -211,13 +269,6 @@ internal fun CoreException.toApp(): HopException = when (this) {
     is CoreException.Crypto -> HopException.Crypto(msg)
 }
 
-internal fun CoreEvent.toApp(): HopEvent = when (this) {
-    is CoreEvent.TimelineChanged -> HopEvent.TimelineChanged
-    is CoreEvent.NotificationsChanged -> HopEvent.NotificationsChanged
-    is CoreEvent.MessagesChanged -> HopEvent.MessagesChanged(withFeed)
-    is CoreEvent.StatusChanged -> HopEvent.StatusChanged
-}
-
 internal fun ProfileView.toApp() = Profile(
     feed = feed,
     handle = handle,
@@ -233,7 +284,7 @@ internal fun ProfileView.toApp() = Profile(
     iFollow = iFollow,
     followsMe = followsMe,
     blocked = blocked,
-)
+).let { RustV02.profileExtras(it, this) }
 
 internal fun CoreQuoted.toApp() = QuotedPost(id = id, author = author.toApp(), text = text, ts = ts)
 
@@ -253,7 +304,7 @@ internal fun PostView.toApp() = Post(
     repostedBy = repostedBy?.toApp(),
     repostTs = repostTs,
     sortTs = sortTs,
-)
+).let { RustV02.postExtras(it, this) }
 
 internal fun ThreadView.toApp() = Thread(
     ancestors = ancestors.map { it.toApp() },
@@ -263,15 +314,7 @@ internal fun ThreadView.toApp() = Thread(
 
 internal fun CoreResults.toApp() = SearchResults(people = people.map { it.toApp() }, posts = posts.map { it.toApp() })
 
-internal fun CoreKind.toApp(): NotificationKind = when (this) {
-    CoreKind.LIKE -> NotificationKind.Like
-    CoreKind.REPLY -> NotificationKind.Reply
-    CoreKind.REPOST -> NotificationKind.Repost
-    CoreKind.MENTION -> NotificationKind.Mention
-    CoreKind.FOLLOW -> NotificationKind.Follow
-    CoreKind.QUOTE -> NotificationKind.Quote
-    CoreKind.INVITE_ACCEPTED -> NotificationKind.InviteAccepted
-}
+internal fun CoreKind.toApp(): NotificationKind = RustV02.kind(this)
 
 internal fun NotificationView.toApp() = Notification(
     id = id,

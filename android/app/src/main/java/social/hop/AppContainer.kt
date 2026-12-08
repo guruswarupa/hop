@@ -10,6 +10,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import social.hop.data.HopBackend
 import social.hop.data.Prefs
+import social.hop.data.SeenStore
+import social.hop.data.MemorySeenStore
+import social.hop.data.DataStoreSeenStore
+import social.hop.media.ImageStore
+import social.hop.media.NetworkMeter
+import kotlinx.coroutines.launch
 import social.hop.data.model.NodeConfig
 import social.hop.data.model.Profile
 import social.hop.service.HopNotifier
@@ -27,9 +33,49 @@ class AppContainer(
     val isDemo: Boolean,
     /** Wall clock for relative timestamps; tests pin it. */
     val clock: () -> Long = System::currentTimeMillis,
+    seenStore: SeenStore? = null,
+    /** Where app updates are looked up. Null: GitHub Releases in the app, nothing in unit tests. */
+    releaseSource: social.hop.update.ReleaseSource? = null,
+    updateStore: social.hop.update.UpdateStore? = null,
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val session = Session(backend, prefs)
+
+    /** Replies already seen in the feed (they load folded). */
+    val seen: SeenStore = seenStore ?: context?.let { DataStoreSeenStore(it, scope) } ?: MemorySeenStore()
+
+    /** Decoded post images and the full-screen viewer. */
+    val images = ImageStore(backend, scope).also { it.start() }
+    val session = Session(backend, prefs) { applyMediaSettings() }
+
+    /** Metered or not, reported to the core whenever it changes. */
+    val network: NetworkMeter? = context?.let { NetworkMeter(it).also { m -> m.start() } }
+
+    init {
+        network?.let { meter ->
+            scope.launch {
+                meter.metered.collect { m -> if (session.opened) runCatching { backend.setNetworkMetered(m) } }
+            }
+        }
+    }
+
+    /** Pushes the image cache limit, auto-download choice and network cost to an open node. */
+    suspend fun applyMediaSettings() {
+        val s = prefs.current()
+        runCatching { backend.setImageCacheLimit(s.imageCacheBytes) }
+        runCatching { backend.setAutoDownloadNetwork(s.autoDownloadNetwork) }
+        network?.let { runCatching { backend.setNetworkMetered(it.metered.value) } }
+    }
+    /** In-app updates from GitHub Releases. */
+    val updates: social.hop.update.UpdateManager = run {
+        val store = updateStore ?: context?.let { social.hop.update.PrefsUpdateStore(it) } ?: social.hop.update.MemoryUpdateStore()
+        val source = releaseSource ?: social.hop.update.GitHubReleaseSource(social.hop.update.UpdateManager.REPO, store, clock)
+        social.hop.update.UpdateManager(context, source, store, scope, social.hop.BuildConfig.VERSION_NAME, clock).also {
+            if (context != null || releaseSource != null) it.checkIfDue()
+        }
+    }
+
+    /** The one call at a time. */
+    val calls = social.hop.call.CallManager(context, backend, scope, clock).also { it.start() }
     val sync: SyncController? = context?.let { SyncController(it, this) }
     val notifier: HopNotifier? = context?.let { HopNotifier(it, this) }
 
@@ -50,7 +96,7 @@ class AppContainer(
 }
 
 /** Opens the node exactly once per process, whoever asks first (UI, worker, service). */
-class Session(private val backend: HopBackend, private val prefs: Prefs) {
+class Session(private val backend: HopBackend, private val prefs: Prefs, private val onOpened: suspend () -> Unit = {}) {
     private val mutex = Mutex()
     @Volatile var opened: Boolean = false
         private set
@@ -66,18 +112,21 @@ class Session(private val backend: HopBackend, private val prefs: Prefs) {
         if (!backend.hasIdentity()) return@withLock null
         val me = backend.open(config())
         opened = true
+        onOpened()
         me
     }
 
     suspend fun create(): Profile = mutex.withLock {
         val me = backend.createIdentity(config())
         opened = true
+        onOpened()
         me
     }
 
     suspend fun restore(words: String): Profile = mutex.withLock {
         val me = backend.restoreIdentity(words, config())
         opened = true
+        onOpened()
         me
     }
 }

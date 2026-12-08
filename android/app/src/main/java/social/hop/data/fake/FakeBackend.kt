@@ -12,7 +12,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import social.hop.data.HopBackend
 import social.hop.data.hopLength
+import social.hop.data.model.CallMediaListener
+import social.hop.data.model.CallState
+import social.hop.data.model.CallStats
+import social.hop.data.model.CallUpdate
 import social.hop.data.model.ChatMessage
+import social.hop.data.model.Group
+import social.hop.data.model.GroupMessage
+import social.hop.data.model.ImageInput
+import social.hop.data.model.NotificationGroup
+import social.hop.data.model.NotificationPriority
+import social.hop.data.model.PostImage
+import social.hop.data.model.ReplySummary
+import social.hop.data.model.StorageUsage
+import social.hop.data.model.priority
 import social.hop.data.model.Conversation
 import social.hop.data.model.FeedId
 import social.hop.data.model.HopEvent
@@ -40,6 +53,10 @@ class FakeBackend(
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** Start with an identity already joined to the demo network. */
     startOnboarded: Boolean = false,
+    /** Runs simulated activity (call progress, image downloads, replies). Tests pass their dispatcher. */
+    activityDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Media for the simulated call peer (synthetic video on the phone). Null: loop our own media back. */
+    private val peerMedia: FakePeerMedia? = null,
 ) : HopBackend {
 
     // ---- State ----------------------------------------------------------------
@@ -51,6 +68,17 @@ class FakeBackend(
         val handle: String,
         var displayName: String?,
         var bio: String?,
+        var avatar: ByteArray? = null,
+    )
+
+    private class ImgRec(
+        val hash: String,
+        val width: Int,
+        val height: Int,
+        val preview: ByteArray,
+        val mime: String,
+        val scene: FakeImages.Scene? = null,
+        val variant: Int = 0,
     )
 
     private class PostRec(
@@ -60,6 +88,7 @@ class FakeBackend(
         val ts: Long,
         val replyTo: MsgId?,
         val quote: MsgId?,
+        val images: List<ImgRec> = emptyList(),
     )
 
     private class RepostRec(val by: FeedId, val target: MsgId, val ts: Long)
@@ -94,7 +123,33 @@ class FakeBackend(
     private var identities = 0
     private var invites = 0
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // 0.2 state
+    private class GroupRec(val id: String, var name: String, val admin: FeedId, val members: MutableList<FeedId>) {
+        val messages = ArrayList<GroupMsgRec>()
+        var unread = 0
+        var left = false
+    }
+    private class GroupMsgRec(val id: String, val author: FeedId, val text: String?, val event: String?, val ts: Long)
+    private class CallRec(val id: String, val peer: FeedId, var video: Boolean, var state: CallState, val outgoing: Boolean) {
+        var muted = false
+        var cameraOn = video
+        var startedAt = 0L
+    }
+
+    private val imageOwner = HashMap<String, PostRec>()
+    private val blobs = HashMap<String, ByteArray>()
+    /** Images fetched on request (hop 2) or posted by me. */
+    private val localImages = HashSet<String>()
+    private val ownImages = HashSet<String>()
+    private var imageCacheLimit = 200L * 1024 * 1024
+    private var metered = false
+    private var autoDownloadNetwork = false
+    private val groupRecs = LinkedHashMap<String, GroupRec>()
+    private var call: CallRec? = null
+    @Volatile private var mediaListener: CallMediaListener? = null
+    private val loopback = ArrayDeque<ShortArray>()
+
+    private val scope = CoroutineScope(SupervisorJob() + activityDispatcher)
     private val _events = MutableSharedFlow<HopEvent>(extraBufferCapacity = 64)
     override val events: Flow<HopEvent> = _events.asSharedFlow()
 
@@ -120,16 +175,23 @@ class FakeBackend(
             follows.getValue(feed(from)).addAll(tos.map(::feed))
         }
         for (p in DemoData.posts) {
-            addPost(
-                PostRec(
-                    id = FakeIds.msgId("seed:${p.key}"),
-                    author = feed(p.author),
-                    text = p.text,
-                    ts = baseTs - p.minutesAgo * MINUTE,
-                    replyTo = p.replyTo?.let { FakeIds.msgId("seed:$it") },
-                    quote = p.quote?.let { FakeIds.msgId("seed:$it") },
-                ),
+            val imgs = DemoData.postImages[p.key].orEmpty().mapIndexed { i, (scene, w, h) ->
+                val hash = FakeIds.base32(FakeIds.sha256("demo-image:${p.key}:$i"))
+                // The preview is tiny: decoding the scene at 32 px is cheap, the full image is made on demand.
+                val (pw, ph) = if (w >= h) 32 to (32 * h / w).coerceAtLeast(1) else (32 * w / h).coerceAtLeast(1) to 32
+                ImgRec(hash, w, h, FakeImages.png(scene, pw, ph, i), "image/png", scene, i)
+            }
+            val rec = PostRec(
+                id = FakeIds.msgId("seed:${p.key}"),
+                author = feed(p.author),
+                text = p.text,
+                ts = baseTs - p.minutesAgo * MINUTE,
+                replyTo = p.replyTo?.let { FakeIds.msgId("seed:$it") },
+                quote = p.quote?.let { FakeIds.msgId("seed:$it") },
+                images = imgs,
             )
+            addPost(rec)
+            imgs.forEach { imageOwner[it.hash] = rec }
         }
         for (r in DemoData.reposts) {
             reposts += RepostRec(feed(r.by), FakeIds.msgId("seed:${r.post}"), baseTs - r.minutesAgo * MINUTE)
@@ -190,6 +252,38 @@ class FakeBackend(
         addPost(welcome)
         notifs += NotifRec(nextId("n"), NotificationKind.Mention, feed("theo"), welcome.id, welcome.ts)
         notifs += NotifRec(nextId("n"), NotificationKind.InviteAccepted, feed("maya"), null, baseTs - 120 * MINUTE, read = true)
+
+        // A first post of mine, already travelling: likes, reposts, a reply and a quote.
+        val mine = PostRec(nextId("p"), myFeed, "First post from Hop. If you can read this, it hopped from my phone to yours.", baseTs - 150 * MINUTE, null, null)
+        addPost(mine)
+        val likers = listOf("kenji", "ines", "priya", "theo", "maya", "jonas")
+        for ((i, slug) in likers.withIndex()) {
+            val ts = baseTs - (20 + i * 17) * MINUTE
+            likes += LikeRec(feed(slug), mine.id, ts)
+            notifs += NotifRec(nextId("n"), NotificationKind.Like, feed(slug), mine.id, ts, read = i >= 3)
+        }
+        for ((i, slug) in listOf("theo", "priya").withIndex()) {
+            val ts = baseTs - (70 + i * 10) * MINUTE
+            reposts += RepostRec(feed(slug), mine.id, ts)
+            notifs += NotifRec(nextId("n"), NotificationKind.Repost, feed(slug), mine.id, ts, read = true)
+        }
+        val reply = PostRec(nextId("p"), feed("maya"), "It did! Two hops, about four seconds. Welcome.", baseTs - 9 * MINUTE, mine.id, null)
+        addPost(reply)
+        notifs += NotifRec(nextId("n"), NotificationKind.Reply, feed("maya"), reply.id, reply.ts)
+        val quote = PostRec(nextId("p"), feed("priya"), "This is the whole pitch in one sentence.", baseTs - 100 * MINUTE, null, mine.id)
+        addPost(quote)
+        notifs += NotifRec(nextId("n"), NotificationKind.Quote, feed("priya"), quote.id, quote.ts, read = true)
+
+        for (g in DemoData.groups) {
+            val members = (g.members.map(::feed) + myFeed).toMutableList()
+            val rec = GroupRec(FakeIds.base32(FakeIds.sha256("demo-group:${g.key}")).take(26), g.name, feed(g.admin), members)
+            val first = g.lines.maxOf { it.third } + 30
+            rec.messages += GroupMsgRec(nextId("g"), feed(g.admin), null, "${users.getValue(feed(g.admin)).displayName ?: users.getValue(feed(g.admin)).generatedName} created the group", baseTs - first * MINUTE)
+            rec.messages += GroupMsgRec(nextId("g"), feed(g.admin), null, "${shortName(feed(g.admin))} added you", baseTs - (first - 1) * MINUTE)
+            for ((author, text, ago) in g.lines) rec.messages += GroupMsgRec(nextId("g"), feed(author), text, null, baseTs - ago * MINUTE)
+            rec.unread = if (g.key == "ride") 2 else 0
+            groupRecs[rec.id] = rec
+        }
         for ((slug, lines) in DemoData.conversations) {
             val peer = feed(slug)
             val list = chats.getOrPut(peer) { mutableListOf() }
@@ -330,6 +424,7 @@ class FakeBackend(
             u.displayName = displayName?.trim()?.take(Limits.DISPLAY_NAME_MAX)?.ifEmpty { null }
             u.bio = bio?.trim()?.take(Limits.BIO_MAX)?.ifEmpty { null }
         }
+        emit(HopEvent.ProfilesChanged(listOf(me!!)))
         emit(HopEvent.TimelineChanged)
     }
 
@@ -365,6 +460,7 @@ class FakeBackend(
             iFollow = m != null && feed in follows.getValue(m),
             followsMe = m != null && m in follows.getValue(feed),
             blocked = feed in blocked,
+            avatarImage = u.avatar,
         )
     }
 
@@ -388,7 +484,17 @@ class FakeBackend(
             repostedByMe = m != null && reposts.any { it.by == m && it.target == p.id },
             repostedBy = repostedBy?.let { profileLocked(it) },
             repostTs = repostTs,
+            images = p.images.map { PostImage(it.hash, it.width, it.height, it.preview, imageAvailableLocked(it.hash)) },
+            parent = p.replyTo?.let { postsById[it] }?.let { q -> QuotedPost(q.id, profileLocked(q.author), q.text, q.ts) },
+            root = p.replyTo?.let { rootOf(p) },
         )
+    }
+
+    private fun rootOf(p: PostRec): MsgId {
+        var cur = p
+        var guard = 0
+        while (guard++ < 64) cur = cur.replyTo?.let { postsById[it] } ?: break
+        return cur.id
     }
 
     private class Row(val post: PostRec, val by: FeedId?, val ts: Long)
@@ -622,6 +728,472 @@ class FakeBackend(
         )
     }
 
+
+    // ---- 0.2: profile photo ---------------------------------------------------------
+
+    override suspend fun setAvatar(image: ByteArray?) {
+        io {
+            val u = users.getValue(requireMe())
+            if (image != null) {
+                if (image.size > Limits.AVATAR_MAX_BYTES) throw HopException.Invalid("Profile photos are limited to 4 KB")
+                if (!looksLikeImage(image)) throw HopException.Invalid("That isn't a WebP, JPEG or PNG image")
+            }
+            u.avatar = image
+        }
+        emit(HopEvent.ProfilesChanged(listOf(me!!)))
+        emit(HopEvent.TimelineChanged)
+    }
+
+    private fun looksLikeImage(b: ByteArray): Boolean {
+        fun at(i: Int) = if (i < b.size) b[i].toInt() and 0xFF else -1
+        val webp = b.size > 12 && at(0) == 'R'.code && at(1) == 'I'.code && at(2) == 'F'.code && at(3) == 'F'.code &&
+            at(8) == 'W'.code && at(9) == 'E'.code && at(10) == 'B'.code && at(11) == 'P'.code
+        val jpeg = at(0) == 0xFF && at(1) == 0xD8
+        val png = at(0) == 0x89 && at(1) == 'P'.code && at(2) == 'N'.code && at(3) == 'G'.code
+        return webp || jpeg || png
+    }
+
+    /** Test hook: someone else changes their profile (name and/or photo). */
+    fun simulateProfileChange(slug: String, displayName: String? = null, avatar: ByteArray? = null) {
+        val f = feed(slug)
+        synchronized(lock) {
+            val u = users.getValue(f)
+            if (displayName != null) u.displayName = displayName
+            if (avatar != null) u.avatar = avatar
+        }
+        _events.tryEmit(HopEvent.ProfilesChanged(listOf(f)))
+    }
+
+    // ---- 0.2: images ------------------------------------------------------------------
+
+    override suspend fun postWithImages(text: String, replyTo: MsgId?, quote: MsgId?, images: List<ImageInput>): Post {
+        if (images.isEmpty()) return post(text, replyTo, quote)
+        val trimmed = text.trim()
+        val created = io {
+            val author = requireMe()
+            if (trimmed.hopLength() > Limits.POST_MAX_CHARS) throw HopException.Invalid("Posts are limited to ${Limits.POST_MAX_CHARS} characters")
+            if (images.size > Limits.IMAGES_PER_POST) throw HopException.Invalid("Up to ${Limits.IMAGES_PER_POST} images per post")
+            for (img in images) {
+                if (img.data.size > Limits.IMAGE_MAX_BYTES) throw HopException.Invalid("Each image must be under 200 KB")
+                if (img.preview.size > Limits.PREVIEW_MAX_BYTES) throw HopException.Invalid("Image previews must be under 1200 bytes")
+            }
+            val recs = images.map { img ->
+                val hash = FakeIds.base32(FakeIds.sha256(img.data.joinToString(",", limit = 4096) + ":" + img.data.size))
+                blobs[hash] = img.data
+                localImages += hash
+                ownImages += hash
+                ImgRec(hash, img.width, img.height, img.preview, img.mime)
+            }
+            val rec = PostRec(nextId("p"), author, trimmed, clock(), replyTo, quote, recs)
+            addPost(rec)
+            recs.forEach { imageOwner[it.hash] = rec }
+            postLocked(rec, null)
+        }
+        emit(HopEvent.TimelineChanged)
+        if (simulateActivity) simulateReactions(created)
+        return created
+    }
+
+    private fun imageAvailableLocked(hash: String): Boolean {
+        if (hash in localImages) return true
+        val owner = imageOwner[hash] ?: return false
+        val hop = hopOf(owner.author)
+        return hop == 0 || hop == 1 || (hop == 2 && autoDownloadNetwork && !metered)
+    }
+
+    override suspend fun image(hash: String): ByteArray? = io {
+        if (!imageAvailableLocked(hash)) return@io null
+        blobs[hash] ?: run {
+            val owner = imageOwner[hash] ?: return@io null
+            val rec = owner.images.firstOrNull { it.hash == hash } ?: return@io null
+            val scene = rec.scene ?: return@io null
+            FakeImages.png(scene, rec.width, rec.height, rec.variant).also { blobs[hash] = it }
+        }
+    }
+
+    override suspend fun fetchImage(hash: String) {
+        io { if (hash !in imageOwner) throw HopException.NotFound("No friend has this image") }
+        scope.launch {
+            delay(FETCH_MS)
+            synchronized(lock) { localImages += hash }
+            _events.tryEmit(HopEvent.ImageReady(hash))
+        }
+    }
+
+    override suspend fun setImageCacheLimit(bytes: Long) = io { imageCacheLimit = bytes }
+    override suspend fun setNetworkMetered(metered: Boolean) = io { this.metered = metered }
+    override suspend fun setAutoDownloadNetwork(on: Boolean) = io { autoDownloadNetwork = on }
+
+    override suspend fun storageUsage(): StorageUsage = io {
+        val own = ownImages.sumOf { (blobs[it]?.size ?: 0).toLong() }
+        // Demo images are generated, so estimate them at a typical compressed size.
+        val cached = localImages.filter { it !in ownImages }.size * 140_000L +
+            imageOwner.keys.count { it !in localImages && imageAvailableLocked(it) } * 140_000L
+        StorageUsage(
+            feedsBytes = posts.sumOf { (it.text?.length ?: 0) + 220L } + likes.size * 140L + reposts.size * 140L,
+            imagesBytes = cached + own,
+            ownImagesBytes = own,
+            limitBytes = imageCacheLimit,
+        )
+    }
+
+    // ---- 0.2: reply summary and grouped notifications ----------------------------------
+
+    override suspend fun replySummary(id: MsgId): ReplySummary = io {
+        val replies = posts.filter { it.replyTo == id && it.text != null && it.author !in blocked }.sortedByDescending { it.ts }
+        ReplySummary(
+            count = replies.size,
+            recentAuthors = replies.map { it.author }.distinct().take(3).map(::profileLocked),
+            lastTs = replies.firstOrNull()?.ts ?: 0L,
+        )
+    }
+
+    override suspend fun notificationsGrouped(limit: Int): List<NotificationGroup> = io {
+        requireMe()
+        val list = notifs.filter { it.actor !in blocked }.sortedByDescending { it.ts }
+        val out = ArrayList<NotificationGroup>()
+        // Open groups by (kind, target); a group stays open for 24 h from its newest item.
+        val open = HashMap<Pair<NotificationKind, MsgId?>, Int>()
+        val members = HashMap<Int, MutableList<NotifRec>>()
+        for (n in list) {
+            val priority = n.kind.priority
+            val groupable = priority != NotificationPriority.High &&
+                (n.kind == NotificationKind.Like || n.kind == NotificationKind.Repost || n.kind == NotificationKind.Follow)
+            val key = n.kind to n.post
+            val idx = if (groupable) open[key] else null
+            if (idx != null && members.getValue(idx).first().ts - n.ts <= DAY) {
+                members.getValue(idx) += n
+            } else {
+                out += NotificationGroup(n.id, n.kind, priority, emptyList(), 0, null, n.ts, n.read)
+                members[out.lastIndex] = mutableListOf(n)
+                if (groupable) open[key] = out.lastIndex
+            }
+        }
+        out.mapIndexed { i, g ->
+            val items = members.getValue(i)
+            val actors = items.map { it.actor }.distinct()
+            g.copy(
+                actors = actors.take(5).map(::profileLocked),
+                actorCount = actors.size,
+                post = items.first().post?.let { postsById[it] }?.let { postLocked(it, null) },
+                read = items.all { it.read },
+            )
+        }.take(limit)
+    }
+
+    // ---- 0.2: groups -------------------------------------------------------------------
+
+    private fun shortName(f: FeedId): String {
+        if (f == me) return "You"
+        val u = users.getValue(f)
+        return (u.displayName ?: u.generatedName).substringBefore(' ')
+    }
+
+    private fun groupLocked(g: GroupRec): Group {
+        val m = requireMe()
+        val last = g.messages.lastOrNull()
+        return Group(
+            id = g.id,
+            name = g.name,
+            members = g.members.filter { it !in blocked }.map(::profileLocked),
+            admin = g.admin,
+            lastText = last?.let { msg ->
+                msg.text?.let { if (msg.author == m) "You: $it" else "${shortName(msg.author)}: $it" } ?: msg.event
+            },
+            lastTs = last?.ts,
+            unread = g.unread,
+            iAmMember = m in g.members && !g.left,
+        )
+    }
+
+    private fun groupMsgLocked(msg: GroupMsgRec) = GroupMessage(
+        id = msg.id,
+        author = profileLocked(msg.author),
+        fromMe = msg.author == me,
+        text = msg.text,
+        event = msg.event,
+        ts = msg.ts,
+    )
+
+    private fun requireGroup(id: String): GroupRec = groupRecs[id] ?: throw HopException.NotFound("This group isn't on this phone")
+
+    private fun requireAdmin(g: GroupRec) {
+        if (g.admin != requireMe()) throw HopException.Invalid("Only the person who created the group can change it")
+    }
+
+    override suspend fun createGroup(name: String, members: List<FeedId>): Group {
+        val group = io {
+            val m = requireMe()
+            val n = name.trim()
+            if (n.isEmpty()) throw HopException.Invalid("Give the group a name")
+            val chosen = members.distinct().filter { it != m }
+            if (chosen.isEmpty()) throw HopException.Invalid("Add at least one person")
+            if (chosen.size + 1 > Limits.GROUP_MAX_MEMBERS) throw HopException.Invalid("Groups have up to ${Limits.GROUP_MAX_MEMBERS} people")
+            chosen.forEach { f ->
+                val hop = hopOf(f)
+                if (hop == null || hop == 0) throw HopException.Invalid("You can add people up to two hops away")
+            }
+            val g = GroupRec(nextId("grp").removePrefix("%").take(26), n.take(Limits.GROUP_NAME_MAX), m, (listOf(m) + chosen).toMutableList())
+            g.messages += GroupMsgRec(nextId("g"), m, null, "You created the group", clock())
+            g.messages += GroupMsgRec(nextId("g"), m, null, "You added ${chosen.joinToString(", ") { shortName(it) }}", clock())
+            groupRecs[g.id] = g
+            groupLocked(g)
+        }
+        emit(HopEvent.GroupsChanged(group.id))
+        return group
+    }
+
+    override suspend fun groupAdd(groupId: String, members: List<FeedId>) {
+        io {
+            val g = requireGroup(groupId)
+            requireAdmin(g)
+            val add = members.distinct().filter { it !in g.members }
+            if (g.members.size + add.size > Limits.GROUP_MAX_MEMBERS) throw HopException.Invalid("Groups have up to ${Limits.GROUP_MAX_MEMBERS} people")
+            if (add.isEmpty()) return@io
+            g.members += add
+            g.messages += GroupMsgRec(nextId("g"), requireMe(), null, "You added ${add.joinToString(", ") { shortName(it) }}", clock())
+        }
+        emit(HopEvent.GroupsChanged(groupId))
+    }
+
+    override suspend fun groupRemove(groupId: String, members: List<FeedId>) {
+        io {
+            val g = requireGroup(groupId)
+            requireAdmin(g)
+            val gone = members.filter { it in g.members && it != g.admin }
+            if (gone.isEmpty()) return@io
+            g.members.removeAll(gone.toSet())
+            g.messages += GroupMsgRec(nextId("g"), requireMe(), null, "You removed ${gone.joinToString(", ") { shortName(it) }}", clock())
+        }
+        emit(HopEvent.GroupsChanged(groupId))
+    }
+
+    override suspend fun groupRename(groupId: String, name: String) {
+        io {
+            val g = requireGroup(groupId)
+            requireAdmin(g)
+            val n = name.trim().take(Limits.GROUP_NAME_MAX)
+            if (n.isEmpty()) throw HopException.Invalid("Give the group a name")
+            g.name = n
+            g.messages += GroupMsgRec(nextId("g"), requireMe(), null, "You renamed the group to \"$n\"", clock())
+        }
+        emit(HopEvent.GroupsChanged(groupId))
+    }
+
+    override suspend fun leaveGroup(groupId: String) {
+        io {
+            val g = requireGroup(groupId)
+            val m = requireMe()
+            g.messages += GroupMsgRec(nextId("g"), m, null, "You left", clock())
+            g.members.remove(m)
+            g.left = true
+        }
+        emit(HopEvent.GroupsChanged(groupId))
+    }
+
+    override suspend fun groups(): List<Group> = io {
+        requireMe()
+        groupRecs.values.map(::groupLocked).sortedByDescending { it.lastTs ?: 0 }
+    }
+
+    override suspend fun groupMessages(groupId: String, limit: Int): List<GroupMessage> = io {
+        val g = requireGroup(groupId)
+        g.unread = 0
+        g.messages.sortedBy { it.ts }.takeLast(limit).map(::groupMsgLocked)
+    }
+
+    override suspend fun sendGroupMessage(groupId: String, text: String): GroupMessage {
+        val msg = io {
+            val m = requireMe()
+            val g = requireGroup(groupId)
+            if (m !in g.members) throw HopException.Invalid("You're no longer in this group")
+            val t = text.trim()
+            if (t.isEmpty()) throw HopException.Invalid("Write something first")
+            if (t.hopLength() > Limits.DM_MAX_CHARS) throw HopException.Invalid("Messages are limited to ${Limits.DM_MAX_CHARS} characters")
+            val rec = GroupMsgRec(nextId("g"), m, t, null, clock())
+            g.messages += rec
+            groupMsgLocked(rec)
+        }
+        emit(HopEvent.GroupsChanged(groupId))
+        if (simulateActivity) {
+            scope.launch {
+                delay(2_200)
+                synchronized(lock) {
+                    val g = groupRecs[groupId] ?: return@launch
+                    val other = g.members.firstOrNull { it != me } ?: return@launch
+                    g.messages += GroupMsgRec(nextId("g"), other, "Count me in.", null, clock())
+                    g.unread++
+                }
+                _events.tryEmit(HopEvent.GroupsChanged(groupId))
+            }
+        }
+        return msg
+    }
+
+    /** Test hook: a member writes to a group. */
+    fun simulateGroupMessage(groupId: String, slug: String, text: String) {
+        synchronized(lock) {
+            val g = groupRecs.getValue(groupId)
+            g.messages += GroupMsgRec(nextId("g"), feed(slug), text, null, clock())
+            g.unread++
+        }
+        _events.tryEmit(HopEvent.GroupsChanged(groupId))
+    }
+
+    // ---- 0.2: calls -----------------------------------------------------------------------
+
+    private fun emitCall(c: CallRec) {
+        _events.tryEmit(
+            HopEvent.CallChanged(
+                CallUpdate(c.id, c.peer, c.state, c.video, remoteMuted = false, remoteCameraOn = c.video && c.state !is CallState.Ended),
+            ),
+        )
+    }
+
+    private fun setCallState(c: CallRec, state: CallState) {
+        synchronized(lock) {
+            if (call !== c) return
+            c.state = state
+            if (state == CallState.Active) c.startedAt = clock()
+            if (state is CallState.Ended) {
+                call = null
+                synchronized(loopback) { loopback.clear() }
+            }
+        }
+        if (state == CallState.Active) peerMedia?.start(c.id, c.video, mediaSink)
+        if (state is CallState.Ended) peerMedia?.stop()
+        emitCall(c)
+    }
+
+    /** Peer media goes to whichever listener the app has installed. */
+    private val mediaSink = object : CallMediaListener {
+        override fun onAudio(callId: String, pcm: ShortArray) { mediaListener?.onAudio(callId, pcm) }
+        override fun onVideo(callId: String, frame: ByteArray, keyframe: Boolean, tsUs: Long) { mediaListener?.onVideo(callId, frame, keyframe, tsUs) }
+        override fun onBitrateHint(callId: String, kbps: Int) { mediaListener?.onBitrateHint(callId, kbps) }
+    }
+
+    override suspend fun callStart(feed: FeedId, video: Boolean): String {
+        val c = io {
+            requireMe()
+            val hop = hopOf(feed)
+            if (hop == null || hop == 0) throw HopException.Invalid("You can call people up to two hops away")
+            if (call != null) throw HopException.Invalid("You're already in a call")
+            CallRec(nextId("call").removePrefix("%").take(20), feed, video, CallState.Outgoing, outgoing = true).also { call = it }
+        }
+        emitCall(c)
+        scope.launch {
+            delay(CALL_RING_MS)
+            if (call !== c) return@launch
+            setCallState(c, CallState.Ringing)
+            delay(CALL_ANSWER_MS)
+            if (call !== c) return@launch
+            setCallState(c, CallState.Connecting)
+            delay(CALL_CONNECT_MS)
+            if (call !== c) return@launch
+            setCallState(c, CallState.Active)
+        }
+        return c.id
+    }
+
+    /** Test hook and demo: [slug] calls me. Returns the call id. */
+    fun simulateIncomingCall(slug: String, video: Boolean = false): String {
+        val c = synchronized(lock) {
+            call?.let { return it.id }
+            CallRec(nextId("call").removePrefix("%").take(20), feed(slug), video, CallState.Incoming, outgoing = false).also { call = it }
+        }
+        emitCall(c)
+        scope.launch {
+            delay(CALL_RING_TIMEOUT_MS)
+            if (call === c && c.state == CallState.Incoming) setCallState(c, CallState.Ended("missed"))
+        }
+        return c.id
+    }
+
+    /** Test hook: the other side hangs up. */
+    fun simulateRemoteHangup() {
+        val c = synchronized(lock) { call } ?: return
+        setCallState(c, CallState.Ended("remote"))
+    }
+
+    private fun requireCall(id: String): CallRec = synchronized(lock) { call?.takeIf { it.id == id } } ?: throw HopException.NotFound("That call has ended")
+
+    override suspend fun callAccept(callId: String, video: Boolean) {
+        val c = requireCall(callId)
+        if (video) c.video = true
+        c.cameraOn = video
+        setCallState(c, CallState.Connecting)
+        scope.launch {
+            delay(CALL_CONNECT_MS)
+            if (call === c) setCallState(c, CallState.Active)
+        }
+    }
+
+    override suspend fun callDecline(callId: String) {
+        val c = runCatching { requireCall(callId) }.getOrNull() ?: return
+        setCallState(c, CallState.Ended("declined"))
+    }
+
+    override suspend fun callEnd(callId: String) {
+        val c = runCatching { requireCall(callId) }.getOrNull() ?: return
+        setCallState(c, CallState.Ended("hangup"))
+    }
+
+    override suspend fun callSetMuted(callId: String, muted: Boolean) {
+        requireCall(callId).muted = muted
+    }
+
+    override suspend fun callSetCamera(callId: String, on: Boolean) {
+        val c = requireCall(callId)
+        c.cameraOn = on
+        peerMedia?.localCamera(on)
+        if (on && !c.video) {
+            c.video = true
+            emitCall(c)
+        }
+    }
+
+    override suspend fun callStats(callId: String): CallStats {
+        val c = requireCall(callId)
+        val t = ((clock() - c.startedAt) / 1000).toInt()
+        return CallStats(
+            rttMs = 38 + (t * 7) % 23,
+            lossPct = ((t * 13) % 10) / 10f,
+            jitterMs = 4 + t % 5,
+            audioKbps = 32,
+            videoKbps = if (c.video && c.cameraOn) 640 else 0,
+            direct = true,
+        )
+    }
+
+    /** Loops our audio back ~200 ms later at half volume: you hear yourself, as from a far phone. */
+    override fun callSendAudio(callId: String, pcm: ShortArray) {
+        val c = call ?: return
+        if (c.id != callId || c.state != CallState.Active || peerMedia?.providesAudio == true) return
+        val out = synchronized(loopback) {
+            loopback.addLast(ShortArray(pcm.size) { (pcm[it] / 2).toShort() })
+            if (loopback.size > LOOPBACK_FRAMES) loopback.removeFirst() else null
+        }
+        out?.let { mediaListener?.onAudio(callId, it) }
+    }
+
+    override fun callSendVideo(callId: String, frame: ByteArray, keyframe: Boolean, tsUs: Long) {
+        val c = call ?: return
+        if (c.id != callId || c.state != CallState.Active || peerMedia?.providesVideo == true) return
+        mediaListener?.onVideo(callId, frame, keyframe, tsUs)
+    }
+
+    override fun callRequestKeyframe(callId: String) {
+        peerMedia?.requestKeyframe()
+    }
+
+    override fun setCallMediaListener(listener: CallMediaListener?) {
+        mediaListener = listener
+    }
+
+    /** Test hook: the current call, if any. */
+    fun currentCallId(): String? = synchronized(lock) { call?.id }
+    fun currentCallMuted(): Boolean = synchronized(lock) { call?.muted == true }
+
     // ---- Simulation -------------------------------------------------------------------
 
     private fun simulateReactions(post: Post) {
@@ -671,7 +1243,14 @@ class FakeBackend(
     /** Test hook: the demo slug's feed id. */
     fun feedOf(slug: String): FeedId = slugs.getValue(slug)
 
-    private companion object {
-        const val MINUTE = 60_000L
+    companion object {
+        private const val MINUTE = 60_000L
+        private const val DAY = 24 * 60 * MINUTE
+        const val FETCH_MS = 1_200L
+        const val CALL_RING_MS = 900L
+        const val CALL_ANSWER_MS = 2_400L
+        const val CALL_CONNECT_MS = 600L
+        const val CALL_RING_TIMEOUT_MS = 45_000L
+        const val LOOPBACK_FRAMES = 10
     }
 }

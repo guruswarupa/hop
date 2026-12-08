@@ -147,6 +147,12 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun toast(msg: String) = container.toast(msg)
 
+    fun simulateCall() = viewModelScope.launch {
+        container.toast("Maya will call in 5 seconds")
+        kotlinx.coroutines.delay(5_000)
+        (container.backend as? social.hop.data.fake.FakeBackend)?.simulateIncomingCall("maya", video = true)
+    }
+
     fun setDemo(on: Boolean, context: Context) = viewModelScope.launch {
         container.prefs.setDemoMode(on)
         container.prefs.setOnboardingDone(false)
@@ -173,9 +179,11 @@ fun SettingsScreen() {
     val c = HopTheme.colors
     var batteryOk by remember { mutableStateOf(SyncController.isIgnoringBatteryOptimizations(context)) }
     var notifOk by remember { mutableStateOf(notificationsAllowed(context)) }
+    var fullScreenOk by remember { mutableStateOf(fullScreenCallsAllowed(context)) }
     LifecycleResumeEffect(Unit) {
         batteryOk = SyncController.isIgnoringBatteryOptimizations(context)
         notifOk = notificationsAllowed(context)
+        fullScreenOk = fullScreenCallsAllowed(context)
         vm.refresh()
         onPauseOrDispose { }
     }
@@ -194,7 +202,7 @@ fun SettingsScreen() {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             state.me?.let { me ->
                 Row(Modifier.padding(Space.page), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(me.avatarSeed, 56.dp)
+                    Avatar(me, 56.dp)
                     Spacer(Modifier.width(Space.m))
                     Column {
                         Text(me.name, style = HopTheme.type.title, color = c.text)
@@ -244,6 +252,17 @@ fun SettingsScreen() {
                 )
             }
 
+            if (Build.VERSION.SDK_INT >= 34) {
+                SettingRow(
+                    title = "Incoming calls",
+                    detail = if (fullScreenOk) "Calls ring full screen, even when your phone is locked."
+                    else "Let calls ring full screen when your phone is locked. Otherwise they show as a notification.",
+                    trailing = {
+                        if (fullScreenOk) StatusText("On") else PillButton("Allow", { openFullScreenIntentSettings(context) }, small = true, style = ButtonStyle.Outline, modifier = Modifier.testTag("allow-full-screen"))
+                    },
+                )
+            }
+
             Section("Pubs")
             Text(
                 "A pub is an always-on Hop peer anyone can run. It's optional: it helps your posts travel while your friends' phones sleep. Pubs see what your friends can see, nothing private.",
@@ -266,7 +285,7 @@ fun SettingsScreen() {
             StatRow("Peers connected", st?.peers?.toString() ?: "–")
             StatRow("Feeds replicated", st?.feeds?.toString() ?: "–")
             StatRow("Messages stored", st?.messages?.toString() ?: "–")
-            StatRow("Storage", Format.bytes(state.storageBytes))
+            NavRow("Storage", "${Format.bytes(state.storageBytes)} on this phone. Images, cache limit", tag = "settings-storage") { nav.go(social.hop.ui.Routes.STORAGE) }
             st?.relayUrl?.let { StatRow("Relay", it.substringAfter("://").trimEnd('/', '.')) }
             st?.nodeId?.let { id ->
                 Column(
@@ -293,10 +312,19 @@ fun SettingsScreen() {
                         )
                     },
                 )
+                if (vm.isDemo) {
+                    SettingRow(
+                        title = "Incoming call",
+                        detail = "Have Maya call you in a few seconds. Lock the phone to see it ring.",
+                        trailing = { PillButton("Ring me", { vm.simulateCall() }, small = true, style = ButtonStyle.Outline, modifier = Modifier.testTag("demo-ring")) },
+                    )
+                }
             }
 
             Section("About")
-            StatRow("Version", BuildConfig.VERSION_NAME + if (vm.isDemo) " · demo" else "")
+            social.hop.ui.update.UpdateSettings()
+            NavRow("How Hop works", "Signed posts, two hops, and being good to each other", tag = "settings-guidelines") { nav.go(social.hop.ui.Routes.GUIDELINES) }
+            if (vm.isDemo) StatRow("Mode", "Demo network")
             Text(
                 "Hop has no servers. Posts are signed on your phone and carried friend to friend. Set in Inter, licensed under the SIL Open Font License.",
                 style = HopTheme.type.caption,
@@ -370,6 +398,26 @@ private fun ChoiceRow(title: String, detail: String, selected: Boolean, testTag:
 }
 
 @Composable
+internal fun NavRow(title: String, detail: String, tag: String, onClick: () -> Unit) {
+    val c = HopTheme.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(remember { MutableInteractionSource() }, ripple(), onClick = onClick)
+            .padding(horizontal = Space.page, vertical = 12.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = HopTheme.type.headline, color = c.text)
+            Text(detail, style = HopTheme.type.callout, color = c.secondary, modifier = Modifier.padding(top = 2.dp))
+        }
+        Spacer(Modifier.width(Space.m))
+        Icon(HopIcons.Chevron, null, Modifier.size(18.dp), tint = c.tertiary)
+    }
+}
+
+@Composable
 private fun SettingRow(title: String, detail: String, trailing: @Composable () -> Unit) {
     val c = HopTheme.colors
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -416,6 +464,15 @@ private fun AddPubField(onAdd: (String) -> Unit) {
         Spacer(Modifier.width(Space.s))
         PillButton("Add", { onAdd(text); text = "" }, small = true, enabled = text.isNotBlank())
     }
+}
+
+private fun fullScreenCallsAllowed(context: Context): Boolean =
+    Build.VERSION.SDK_INT < 34 || context.getSystemService(android.app.NotificationManager::class.java)?.canUseFullScreenIntent() != false
+
+private fun openFullScreenIntentSettings(context: Context) {
+    if (Build.VERSION.SDK_INT < 34) return
+    runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}"))) }
+        .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) } }
 }
 
 private fun notificationsAllowed(context: Context): Boolean =

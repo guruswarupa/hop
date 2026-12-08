@@ -1,6 +1,17 @@
 package social.hop.ui.settings
 
+import android.graphics.Bitmap
+import android.graphics.RectF
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import social.hop.media.ImageCodec
+import social.hop.ui.common.rememberImagePickers
+import social.hop.ui.components.HopIcons
+import social.hop.util.Format
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,6 +62,9 @@ data class EditProfileState(
     val bio: String = "",
     val saving: Boolean = false,
     val saved: Boolean = false,
+    /** A picked photo waiting to be cropped. */
+    val cropping: Bitmap? = null,
+    val encoding: Boolean = false,
 )
 
 class EditProfileViewModel(private val container: AppContainer) : ViewModel() {
@@ -64,6 +78,39 @@ class EditProfileViewModel(private val container: AppContainer) : ViewModel() {
             }
         }
     }
+
+    fun cropPhoto(bitmap: Bitmap) = _state.update { it.copy(cropping = bitmap) }
+    fun cancelCrop() = _state.update { it.copy(cropping = null) }
+
+    fun usePhoto(rect: FloatArray) {
+        val source = _state.value.cropping ?: return
+        _state.update { it.copy(encoding = true) }
+        viewModelScope.launch {
+            runCatching {
+                val encoded = withContext(Dispatchers.Default) {
+                    ImageCodec.avatar(source, RectF(rect[0], rect[1], rect[2], rect[3]))
+                }
+                container.backend.setAvatar(encoded.bytes)
+                container.backend.me()
+            }.onSuccess { me ->
+                _state.update { it.copy(me = me, cropping = null, encoding = false) }
+                container.toast("Photo updated. Friends see it as they sync.")
+            }.onFailure { e ->
+                _state.update { it.copy(encoding = false) }
+                container.toast(e.friendly())
+            }
+        }
+    }
+
+    fun removePhoto() {
+        viewModelScope.launch {
+            runCatching { container.backend.setAvatar(null); container.backend.me() }
+                .onSuccess { me -> _state.update { it.copy(me = me) }; container.toast("Photo removed") }
+                .onFailure { e -> container.toast(e.friendly()) }
+        }
+    }
+
+    fun toast(msg: String) = container.toast(msg)
 
     fun onName(v: String) = _state.update { it.copy(name = v.take(Limits.DISPLAY_NAME_MAX)) }
     fun onBio(v: String) = _state.update { it.copy(bio = v.take(Limits.BIO_MAX)) }
@@ -89,6 +136,12 @@ fun EditProfileScreen() {
     val nav = LocalNavigator.current
     val c = HopTheme.colors
     LaunchedEffect(state.saved) { if (state.saved) nav.back() }
+    val pickers = rememberImagePickers(maxEdge = 1024, onImages = { it.firstOrNull()?.let(vm::cropPhoto) }, onError = vm::toast)
+    state.cropping?.let { bmp ->
+        BackHandler(onBack = vm::cancelCrop)
+        AvatarCrop(bmp, working = state.encoding, onCancel = vm::cancelCrop, onUse = vm::usePhoto)
+        return
+    }
 
     Column(Modifier.fillMaxSize().background(c.background).imePadding()) {
         HopTopBar("Edit profile", onBack = nav::back, actions = {
@@ -97,15 +150,30 @@ fun EditProfileScreen() {
         val me = state.me ?: return@Column
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Column(Modifier.fillMaxWidth().padding(vertical = Space.xl), horizontalAlignment = Alignment.CenterHorizontally) {
-                Avatar(me.avatarSeed, 96.dp)
+                Avatar(me, 96.dp, modifier = Modifier.testTag("edit-avatar"))
                 Spacer(Modifier.height(Space.m))
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    PillButton("Choose photo", { pickers.pick(1) }, small = true, style = ButtonStyle.Outline, leading = HopIcons.Photo, modifier = Modifier.testTag("choose-photo"))
+                    PillButton("Take photo", pickers.takePhoto, small = true, style = ButtonStyle.Outline, leading = HopIcons.Camera, modifier = Modifier.testTag("take-photo"))
+                }
+                Spacer(Modifier.height(Space.m))
+                val photo = me.avatarImage
                 Text(
-                    "Your avatar is drawn from your key, so it's the same on every phone and can't be faked.",
+                    if (photo != null) "Photo, ${Format.bytes(photo.size.toLong())}. It travels with your profile, so it's kept tiny."
+                    else "Without a photo, your avatar is drawn from your key: the same on every phone, and it can't be faked.",
                     style = HopTheme.type.caption,
                     color = c.secondary,
-                    modifier = Modifier.padding(horizontal = Space.xxl),
+                    modifier = Modifier.padding(horizontal = Space.xxl).testTag("avatar-caption"),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
+                if (photo != null) {
+                    Text(
+                        "Remove photo",
+                        style = HopTheme.type.label,
+                        color = c.secondary,
+                        modifier = Modifier.padding(top = Space.s).clickable(onClick = vm::removePhoto).padding(8.dp).testTag("remove-photo"),
+                    )
+                }
             }
             Hairline()
             Field("Name", state.name, vm::onName, placeholder = me.generatedName, limit = Limits.DISPLAY_NAME_MAX, tag = "name-field")

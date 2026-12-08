@@ -33,6 +33,8 @@ data class Profile(
     val iFollow: Boolean,
     val followsMe: Boolean,
     val blocked: Boolean,
+    /** Profile photo (WebP/JPEG/PNG, at most 4096 bytes), or null for the generated avatar. */
+    val avatarImage: ByteArray? = null,
 ) {
     /** What to show as the person's name. */
     val name: String get() = displayName?.takeIf { it.isNotBlank() } ?: generatedName
@@ -50,7 +52,8 @@ data class Profile(
             avatarSeed.contentEquals(other.avatarSeed) && hop == other.hop &&
             followingCount == other.followingCount && followersCount == other.followersCount &&
             postsCount == other.postsCount && isMe == other.isMe && iFollow == other.iFollow &&
-            followsMe == other.followsMe && blocked == other.blocked
+            followsMe == other.followsMe && blocked == other.blocked &&
+            (avatarImage?.contentEquals(other.avatarImage) ?: (other.avatarImage == null))
     }
 
     override fun hashCode(): Int {
@@ -65,6 +68,7 @@ data class Profile(
         result = 31 * result + iFollow.hashCode()
         result = 31 * result + followsMe.hashCode()
         result = 31 * result + blocked.hashCode()
+        result = 31 * result + (avatarImage?.contentHashCode() ?: 0)
         return result
     }
 }
@@ -101,6 +105,12 @@ data class Post(
      * in a likes list. Null (fake data) falls back to [repostTs] or [ts].
      */
     val sortTs: Long? = null,
+    /** Up to four images, in order. */
+    val images: List<PostImage> = emptyList(),
+    /** For replies: the parent post when it is held locally (feeds fold replies into it). */
+    val parent: QuotedPost? = null,
+    /** Thread root id, for replies. */
+    val root: MsgId? = null,
 ) {
     /** Pagination cursor: pass the smallest value of a page as `beforeTs`. */
     val cursorTs: Long get() = sortTs ?: repostTs ?: ts
@@ -122,7 +132,17 @@ data class SearchResults(
     val posts: List<Post>,
 )
 
-enum class NotificationKind { Like, Reply, Repost, Mention, Follow, Quote, InviteAccepted }
+enum class NotificationKind { Like, Reply, Repost, Mention, Follow, Quote, InviteAccepted, GroupMessage }
+
+/** How loudly a notification is shown: High = full card, Medium = row, Low = grouped and quiet. */
+enum class NotificationPriority { High, Medium, Low }
+
+val NotificationKind.priority: NotificationPriority
+    get() = when (this) {
+        NotificationKind.Reply, NotificationKind.Mention, NotificationKind.Quote, NotificationKind.GroupMessage -> NotificationPriority.High
+        NotificationKind.Follow, NotificationKind.InviteAccepted -> NotificationPriority.Medium
+        NotificationKind.Like, NotificationKind.Repost -> NotificationPriority.Low
+    }
 
 data class Notification(
     val id: String,
@@ -131,7 +151,128 @@ data class Notification(
     val post: Post?,
     val ts: Long,
     val read: Boolean,
+    val priority: NotificationPriority = kind.priority,
 )
+
+/**
+ * `notifications_grouped`: likes, reposts and follows on the same target within
+ * 24 h become one group; High items are never grouped.
+ */
+data class NotificationGroup(
+    val id: String,
+    val kind: NotificationKind,
+    val priority: NotificationPriority,
+    /** Most recent first, at most 5. */
+    val actors: List<Profile>,
+    val actorCount: Int,
+    val post: Post?,
+    val ts: Long,
+    val read: Boolean,
+)
+
+/** An image attached to a post. [preview] is a tiny WebP (≤ 32 px) the client blurs. */
+data class PostImage(
+    val hash: String,
+    val width: Int,
+    val height: Int,
+    val preview: ByteArray,
+    /** The full image is on this phone. */
+    val available: Boolean,
+) {
+    override fun equals(other: Any?): Boolean =
+        other is PostImage && hash == other.hash && available == other.available && width == other.width && height == other.height
+
+    override fun hashCode(): Int = hash.hashCode() * 31 + available.hashCode()
+}
+
+/** An encoded image ready to attach to a post. */
+class ImageInput(
+    val data: ByteArray,
+    val preview: ByteArray,
+    val width: Int,
+    val height: Int,
+    val mime: String,
+)
+
+data class StorageUsage(
+    val feedsBytes: Long,
+    val imagesBytes: Long,
+    val ownImagesBytes: Long,
+    val limitBytes: Long,
+)
+
+data class ReplySummary(
+    val count: Int,
+    /** Up to 3, most recent first. */
+    val recentAuthors: List<Profile>,
+    val lastTs: Long,
+)
+
+// ---- Groups ------------------------------------------------------------------
+
+data class Group(
+    val id: String,
+    val name: String,
+    val members: List<Profile>,
+    /** Feed id of the creator, who may add, remove and rename. */
+    val admin: FeedId,
+    val lastText: String?,
+    val lastTs: Long?,
+    val unread: Int,
+    val iAmMember: Boolean,
+)
+
+data class GroupMessage(
+    val id: String,
+    val author: Profile,
+    val fromMe: Boolean,
+    /** Null for membership events. */
+    val text: String?,
+    /** A system line such as "Maya added Kenji". */
+    val event: String?,
+    val ts: Long,
+)
+
+// ---- Calls -------------------------------------------------------------------
+
+sealed interface CallState {
+    data object Outgoing : CallState
+    data object Ringing : CallState
+    data object Incoming : CallState
+    data object Connecting : CallState
+    data object Active : CallState
+    data class Ended(val reason: String) : CallState
+}
+
+/** `HopEvent::CallState`. */
+data class CallUpdate(
+    val callId: String,
+    val peer: FeedId,
+    val state: CallState,
+    val video: Boolean,
+    val remoteMuted: Boolean,
+    val remoteCameraOn: Boolean,
+)
+
+data class CallStats(
+    val rttMs: Int,
+    val lossPct: Float,
+    val jitterMs: Int,
+    val audioKbps: Int,
+    val videoKbps: Int,
+    val direct: Boolean,
+)
+
+/** Media from the core during a call. Called on a core thread: never block. */
+interface CallMediaListener {
+    /** 20 ms of 48 kHz mono PCM (960 samples). */
+    fun onAudio(callId: String, pcm: ShortArray)
+    /** One encoded H.264 access unit (Annex B). */
+    fun onVideo(callId: String, frame: ByteArray, keyframe: Boolean, tsUs: Long)
+    fun onBitrateHint(callId: String, kbps: Int)
+    /** The peer needs a keyframe (lost sync, or frames dropped under congestion). */
+    fun onKeyframeRequest(callId: String) {}
+}
 
 data class Conversation(
     val peer: Profile,
@@ -161,6 +302,12 @@ sealed interface HopEvent {
     data object NotificationsChanged : HopEvent
     data class MessagesChanged(val withFeed: FeedId) : HopEvent
     data object StatusChanged : HopEvent
+    /** Newer profiles (name, bio, photo) arrived for these feeds. */
+    data class ProfilesChanged(val feeds: List<FeedId>) : HopEvent
+    /** A full image is now on this phone. */
+    data class ImageReady(val hash: String) : HopEvent
+    data class GroupsChanged(val groupId: String) : HopEvent
+    data class CallChanged(val update: CallUpdate) : HopEvent
 }
 
 /** Mirrors `HopError` from the core. */
@@ -179,4 +326,15 @@ object Limits {
     const val DM_MAX_CHARS = 2000
     const val DISPLAY_NAME_MAX = 50
     const val BIO_MAX = 160
+    const val AVATAR_MAX_BYTES = 4096
+    const val AVATAR_SIDE = 96
+    const val IMAGES_PER_POST = 4
+    const val IMAGE_LONG_EDGE = 1280
+    const val IMAGE_MAX_BYTES = 200 * 1024
+    const val PREVIEW_LONG_EDGE = 32
+    const val PREVIEW_MAX_BYTES = 1200
+    const val GROUP_MAX_MEMBERS = 32
+    const val GROUP_NAME_MAX = 60
+    const val CALL_FRAME_SAMPLES = 960
+    const val CALL_SAMPLE_RATE = 48_000
 }

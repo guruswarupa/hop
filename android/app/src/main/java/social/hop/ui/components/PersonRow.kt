@@ -42,7 +42,7 @@ fun PersonRow(
                 .padding(horizontal = Space.page, vertical = 12.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            Avatar(person.avatarSeed, 44.dp, Modifier.shared(sharedKey), contentDescription = person.name)
+            Avatar(person, 44.dp, Modifier.shared(sharedKey), contentDescription = person.name)
             Spacer(Modifier.width(Space.m))
             Column(Modifier.weight(1f)) {
                 Text(person.name, style = HopTheme.type.headline, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import social.hop.AppContainer
 import social.hop.data.model.Conversation
+import social.hop.data.model.Group
 import social.hop.data.model.HopEvent
 import social.hop.data.model.Profile
 import social.hop.ui.LocalNavigator
@@ -57,12 +58,30 @@ import social.hop.ui.theme.HopTheme
 import social.hop.ui.theme.Space
 import social.hop.util.Format
 
+/** A row in Messages: a one-to-one conversation or a group. */
+sealed interface Inbox {
+    val key: String
+    val ts: Long
+    data class Direct(val convo: Conversation) : Inbox {
+        override val key get() = "dm-" + convo.peer.feed
+        override val ts get() = convo.lastTs
+    }
+    data class InGroup(val group: Group) : Inbox {
+        override val key get() = "group-" + group.id
+        override val ts get() = group.lastTs ?: 0L
+    }
+}
+
 data class MessagesState(
     val conversations: List<Conversation> = emptyList(),
+    val groups: List<Group> = emptyList(),
     val loading: Boolean = true,
     val refreshing: Boolean = false,
     val error: String? = null,
-)
+) {
+    val inbox: List<Inbox> get() =
+        (conversations.map { Inbox.Direct(it) } + groups.filter { it.iAmMember }.map { Inbox.InGroup(it) }).sortedByDescending { it.ts }
+}
 
 class MessagesViewModel(private val container: AppContainer) : ViewModel() {
     private val _state = MutableStateFlow(MessagesState())
@@ -71,7 +90,7 @@ class MessagesViewModel(private val container: AppContainer) : ViewModel() {
     init {
         load()
         viewModelScope.launch {
-            container.backend.events.filter { it is HopEvent.MessagesChanged }.collect { load(silent = true) }
+            container.backend.events.filter { it is HopEvent.MessagesChanged || it is HopEvent.GroupsChanged }.collect { load(silent = true) }
         }
     }
 
@@ -79,10 +98,10 @@ class MessagesViewModel(private val container: AppContainer) : ViewModel() {
         if (refreshing) _state.update { it.copy(refreshing = true) }
         viewModelScope.launch {
             val t0 = System.currentTimeMillis()
-            runCatching { container.backend.conversations() }
-                .onSuccess {
+            runCatching { container.backend.conversations() to runCatching { container.backend.groups() }.getOrDefault(emptyList()) }
+                .onSuccess { (convos, groups) ->
                     if (refreshing) kotlinx.coroutines.delay((650 - (System.currentTimeMillis() - t0)).coerceAtLeast(0))
-                    _state.value = MessagesState(it, loading = false)
+                    _state.value = MessagesState(convos, groups, loading = false)
                 }
                 .onFailure { e -> _state.update { it.copy(loading = false, refreshing = false, error = if (silent) it.error else e.friendly()) } }
         }
@@ -99,14 +118,17 @@ fun MessagesScreen() {
         onPauseOrDispose { }
     }
     Column(Modifier.fillMaxSize().background(HopTheme.colors.background)) {
-        HopTopBar("Messages", actions = { HopIconButton(HopIcons.Pen, "New message", { nav.go(Routes.NEW_MESSAGE) }) })
+        HopTopBar("Messages", actions = {
+            HopIconButton(HopIcons.People, "New group", { nav.go(Routes.NEW_GROUP) }, modifier = Modifier.testTag("new-group"))
+            HopIconButton(HopIcons.Pen, "New message", { nav.go(Routes.NEW_MESSAGE) })
+        })
         when {
             state.loading -> CenteredLoader()
-            state.error != null && state.conversations.isEmpty() -> ErrorState(state.error!!, { vm.load() })
+            state.error != null && state.inbox.isEmpty() -> ErrorState(state.error!!, { vm.load() })
             else -> HopRefreshBox(state.refreshing, { vm.load(refreshing = true) }) {
                 LazyColumn(Modifier.fillMaxSize().testTag("conversations")) {
                     item("privacy") { PrivacyNote() }
-                    if (state.conversations.isEmpty()) {
+                    if (state.inbox.isEmpty()) {
                         item("empty") {
                             EmptyState(
                                 "No messages yet",
@@ -116,8 +138,11 @@ fun MessagesScreen() {
                             )
                         }
                     }
-                    items(state.conversations, key = { it.peer.feed }) { convo ->
-                        ConversationRow(convo) { nav.chat(convo.peer.feed) }
+                    items(state.inbox, key = { it.key }) { row ->
+                        when (row) {
+                            is Inbox.Direct -> ConversationRow(row.convo) { nav.chat(row.convo.peer.feed) }
+                            is Inbox.InGroup -> GroupRow(row.group) { nav.group(row.group.id) }
+                        }
                     }
                 }
             }
@@ -147,7 +172,7 @@ private fun ConversationRow(convo: Conversation, onClick: () -> Unit) {
     val unread = convo.unread > 0
     Column(Modifier.fillMaxWidth().clickable(remember { MutableInteractionSource() }, ripple(), onClick = onClick).testTag("conversation-${convo.peer.handle}")) {
         Row(Modifier.padding(horizontal = Space.page, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(convo.peer.avatarSeed, 48.dp)
+            Avatar(convo.peer, 48.dp)
             Spacer(Modifier.width(Space.m))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

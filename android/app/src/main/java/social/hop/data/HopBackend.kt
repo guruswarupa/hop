@@ -1,7 +1,15 @@
 package social.hop.data
 
 import kotlinx.coroutines.flow.Flow
+import social.hop.data.model.CallMediaListener
+import social.hop.data.model.CallStats
 import social.hop.data.model.ChatMessage
+import social.hop.data.model.Group
+import social.hop.data.model.GroupMessage
+import social.hop.data.model.ImageInput
+import social.hop.data.model.NotificationGroup
+import social.hop.data.model.ReplySummary
+import social.hop.data.model.StorageUsage
 import social.hop.data.model.Conversation
 import social.hop.data.model.FeedId
 import social.hop.data.model.HopEvent
@@ -100,6 +108,59 @@ interface HopBackend {
     suspend fun acceptInvite(code: String): Profile
 
     suspend fun status(): NodeStatus
+
+    // ---- 0.2: profile photos ----------------------------------------------------
+
+    /** Sets (or with null, clears) the profile photo. At most 4096 bytes. */
+    suspend fun setAvatar(image: ByteArray?)
+
+    // ---- 0.2: images in posts -------------------------------------------------
+
+    suspend fun postWithImages(text: String, replyTo: MsgId?, quote: MsgId?, images: List<ImageInput>): Post
+
+    /** The full image if it is on this phone. Never touches the network. */
+    suspend fun image(hash: String): ByteArray?
+
+    /** Asks peers for the image; [HopEvent.ImageReady] follows on success. */
+    suspend fun fetchImage(hash: String)
+    suspend fun setImageCacheLimit(bytes: Long)
+    suspend fun setNetworkMetered(metered: Boolean)
+    suspend fun setAutoDownloadNetwork(on: Boolean)
+    suspend fun storageUsage(): StorageUsage
+
+    // ---- 0.2: reply folding and notifications -----------------------------------
+
+    suspend fun replySummary(id: MsgId): ReplySummary
+    suspend fun notificationsGrouped(limit: Int): List<NotificationGroup>
+
+    // ---- 0.2: group chats -------------------------------------------------------
+
+    suspend fun createGroup(name: String, members: List<FeedId>): Group
+    suspend fun groupAdd(groupId: String, members: List<FeedId>)
+    suspend fun groupRemove(groupId: String, members: List<FeedId>)
+    suspend fun groupRename(groupId: String, name: String)
+    suspend fun leaveGroup(groupId: String)
+    suspend fun groups(): List<Group>
+    suspend fun groupMessages(groupId: String, limit: Int): List<GroupMessage>
+    suspend fun sendGroupMessage(groupId: String, text: String): GroupMessage
+
+    // ---- 0.2: calls ---------------------------------------------------------------
+
+    /** Returns the call id. Progress arrives as [HopEvent.CallChanged]. */
+    suspend fun callStart(feed: FeedId, video: Boolean): String
+    suspend fun callAccept(callId: String, video: Boolean)
+    suspend fun callDecline(callId: String)
+    suspend fun callEnd(callId: String)
+    suspend fun callSetMuted(callId: String, muted: Boolean)
+    suspend fun callSetCamera(callId: String, on: Boolean)
+    suspend fun callStats(callId: String): CallStats
+
+    /** Hot path, not suspending: 960 samples of 48 kHz mono PCM. Must not block for long. */
+    fun callSendAudio(callId: String, pcm: ShortArray)
+    /** Hot path: one encoded H.264 access unit. */
+    fun callSendVideo(callId: String, frame: ByteArray, keyframe: Boolean, tsUs: Long)
+    fun callRequestKeyframe(callId: String)
+    fun setCallMediaListener(listener: CallMediaListener?)
 }
 
 /** Number of user-perceived characters, as counted against the 500 limit. */

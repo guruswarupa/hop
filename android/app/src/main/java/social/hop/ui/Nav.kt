@@ -22,6 +22,13 @@ object Routes {
     const val SETTINGS = "settings"
     const val EDIT_PROFILE = "editProfile"
     const val NEW_MESSAGE = "newMessage"
+    const val GUIDELINES = "guidelines"
+    const val STORAGE = "storage"
+    const val NEW_GROUP = "newGroup"
+    const val GROUP = "group/{id}"
+    const val GROUP_INFO = "groupInfo/{id}"
+    const val GROUP_ADD = "groupAdd/{id}"
+    const val CALL = "call"
 
     val tabs = setOf(HOME, DISCOVER, NOTIFICATIONS, MESSAGES, ME)
 
@@ -34,6 +41,9 @@ object Routes {
     fun follows(feed: String, which: String) = "follows/${Uri.encode(feed)}/$which"
     fun chat(feed: String) = "chat/${Uri.encode(feed)}"
     fun search(q: String) = "search?q=${Uri.encode(q)}"
+    fun group(id: String) = "group/${Uri.encode(id)}"
+    fun groupInfo(id: String) = "groupInfo/${Uri.encode(id)}"
+    fun groupAdd(id: String) = "groupAdd/${Uri.encode(id)}"
 }
 
 /** Typed navigation helpers over the NavController. */
@@ -66,6 +76,7 @@ class Navigator(val controller: NavHostController) {
     fun follows(feed: String, which: String) = go(Routes.follows(feed, which))
     fun chat(feed: String) = go(Routes.chat(feed))
     fun search(q: String) = go(Routes.search(q))
+    fun group(id: String) = go(Routes.group(id))
 
     fun toMain() {
         controller.navigate(Routes.HOME) {

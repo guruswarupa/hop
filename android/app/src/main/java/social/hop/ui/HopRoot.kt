@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -121,7 +122,7 @@ class RootViewModel(private val container: AppContainer) : ViewModel() {
         }
         viewModelScope.launch {
             container.backend.events
-                .filter { it is HopEvent.NotificationsChanged || it is HopEvent.MessagesChanged || it is HopEvent.TimelineChanged }
+                .filter { it is HopEvent.NotificationsChanged || it is HopEvent.MessagesChanged || it is HopEvent.TimelineChanged || it is HopEvent.ProfilesChanged || it is HopEvent.GroupsChanged }
                 .collect { refreshBadges() }
         }
     }
@@ -201,8 +202,15 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
     NotificationPermissionOnce(route == Routes.HOME)
 
     // testTagsAsResourceId: UI automation (uiautomator, the adb e2e script) finds elements by test tag.
+    val call by container.calls.state.collectAsStateWithLifecycle()
+    val callMinimized by container.calls.minimized.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().background(c.background).semantics { testTagsAsResourceId = true }) {
         Column(Modifier.fillMaxSize()) {
+            AnimatedVisibility(call != null && callMinimized && call?.ended == false, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                val last = remember { mutableStateOf(call) }
+                if (call != null) last.value = call
+                last.value?.let { social.hop.ui.call.ReturnToCallBar(it) { container.calls.minimized.value = false } }
+            }
             SharedTransitionLayout(Modifier.weight(1f)) {
                 CompositionLocalProvider(LocalSharedScope provides this) {
                     NavHost(
@@ -223,6 +231,26 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
             ) {
                 BottomBar(route, state, nav)
             }
+        }
+        val viewer by container.images.viewer.collectAsStateWithLifecycle()
+        AnimatedVisibility(
+            visible = viewer != null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(180)),
+        ) {
+            // Keep the last request while fading out.
+            val last = remember { mutableStateOf(viewer) }
+            if (viewer != null) last.value = viewer
+            last.value?.let { req -> social.hop.ui.components.ImageViewer(req, onDismiss = { container.images.viewer.value = null }) }
+        }
+        AnimatedVisibility(
+            visible = call != null && !callMinimized,
+            enter = fadeIn(tween(220)) + androidx.compose.animation.slideInVertically(tween(260)) { it / 12 },
+            exit = fadeOut(tween(220)),
+        ) {
+            val last = remember { mutableStateOf(call) }
+            if (call != null) last.value = call
+            last.value?.let { social.hop.ui.call.CallScreen(container.calls, it) }
         }
         SnackbarHost(
             snackbar,
@@ -278,6 +306,12 @@ private fun NavGraphBuilder.graph() {
     screen(Routes.SETTINGS) { SettingsScreen() }
     screen(Routes.EDIT_PROFILE) { EditProfileScreen() }
     screen(Routes.NEW_MESSAGE) { NewMessageScreen() }
+    screen(Routes.GUIDELINES) { GuidelinesScreen() }
+    screen(Routes.STORAGE) { social.hop.ui.settings.StorageScreen() }
+    screen(Routes.NEW_GROUP) { social.hop.ui.messages.NewGroupScreen() }
+    screen(Routes.GROUP, listOf(navArgument("id") { type = NavType.StringType })) { social.hop.ui.messages.GroupChatScreen(it.arguments!!.getString("id")!!) }
+    screen(Routes.GROUP_INFO, listOf(navArgument("id") { type = NavType.StringType })) { social.hop.ui.messages.GroupInfoScreen(it.arguments!!.getString("id")!!) }
+    screen(Routes.GROUP_ADD, listOf(navArgument("id") { type = NavType.StringType })) { social.hop.ui.messages.GroupAddScreen(it.arguments!!.getString("id")!!) }
 }
 
 private fun NavGraphBuilder.screen(
@@ -315,6 +349,15 @@ private fun popEnter(s: AnimatedContentTransitionScope<NavBackStackEntry>): Ente
 private fun popExit(s: AnimatedContentTransitionScope<NavBackStackEntry>): ExitTransition = when {
     isCompose(s.initialState) -> slideOutVertically(tween(DURATION)) { it / 3 } + fadeOut(tween(DURATION))
     else -> slideOutHorizontally(tween(DURATION)) { it } + fadeOut(tween(DURATION))
+}
+
+@Composable
+private fun GuidelinesScreen() {
+    val nav = LocalNavigator.current
+    Column(Modifier.fillMaxSize().background(HopTheme.colors.background).navigationBarsPadding()) {
+        social.hop.ui.components.HopTopBar("How Hop works", onBack = nav::back, showDivider = false)
+        social.hop.ui.onboarding.Guidelines(onDone = nav::back, doneLabel = "Done")
+    }
 }
 
 @Composable
@@ -376,7 +419,7 @@ private fun BottomBar(route: String?, state: RootState, nav: Navigator) {
                                     Modifier.padding(3.5.dp)
                                 },
                             ),
-                    ) { Avatar(me.avatarSeed, 23.dp) }
+                    ) { Avatar(me, 23.dp) }
                 }
             }
         }

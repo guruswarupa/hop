@@ -1,0 +1,114 @@
+package social.hop.call
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
+import social.hop.MainActivity
+import social.hop.R
+import social.hop.data.model.Profile
+
+/** Incoming, ongoing and missed call notifications, in the platform's call style. */
+class CallNotifications(private val context: Context) {
+
+    fun incoming(call: CallUi) {
+        if (!allowed()) return
+        createChannels(context)
+        val person = person(context, call.peer)
+        val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING)
+            .setSmallIcon(R.drawable.ic_stat_hop)
+            .setColor(ACCENT)
+            .setContentTitle(call.peer.name)
+            .setContentText(if (call.video) "Incoming video call" else "Incoming call")
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setSilent(true) // The Ringer plays the phone's ringtone.
+            .setFullScreenIntent(openCall(context, answer = false), true)
+            .setContentIntent(openCall(context, answer = false))
+            .setStyle(NotificationCompat.CallStyle.forIncomingCall(person, action(context, CallActionReceiver.ACTION_DECLINE), openCall(context, answer = true)))
+            .addPerson(person)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(ID_INCOMING, notification) }
+    }
+
+    fun cancelIncoming() {
+        NotificationManagerCompat.from(context).cancel(ID_INCOMING)
+    }
+
+    fun missed(call: CallUi) {
+        if (!allowed()) return
+        createChannels(context)
+        val intent = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(MainActivity.EXTRA_ROUTE, "chat/${android.net.Uri.encode(call.peer.feed)}")
+        val n = NotificationCompat.Builder(context, CHANNEL_MISSED)
+            .setSmallIcon(R.drawable.ic_stat_hop)
+            .setColor(ACCENT)
+            .setContentTitle("Missed call")
+            .setContentText(call.peer.name)
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(context, 31, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(call.callId.hashCode(), n) }
+    }
+
+    private fun allowed(): Boolean =
+        Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    companion object {
+        const val CHANNEL_INCOMING = "calls"
+        const val CHANNEL_ONGOING = "calls_ongoing"
+        const val CHANNEL_MISSED = "calls_missed"
+        const val ID_INCOMING = 41
+        const val ID_ONGOING = 42
+        private const val ACCENT = 0xFFFF5B2E.toInt()
+
+        fun createChannels(context: Context) {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            nm.createNotificationChannels(
+                listOf(
+                    NotificationChannel(CHANNEL_INCOMING, "Incoming calls", NotificationManager.IMPORTANCE_HIGH).apply {
+                        description = "Rings when a friend calls you"
+                        setSound(null, null)
+                        enableVibration(false)
+                    },
+                    NotificationChannel(CHANNEL_ONGOING, "Calls in progress", NotificationManager.IMPORTANCE_LOW).apply {
+                        description = "Shown while you're on a call"
+                        setShowBadge(false)
+                    },
+                    NotificationChannel(CHANNEL_MISSED, "Missed calls", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                        description = "Calls you didn't pick up"
+                    },
+                ),
+            )
+        }
+
+        fun person(context: Context, p: Profile): Person {
+            val icon = p.avatarImage?.let { bytes -> runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() }?.let { IconCompat.createWithBitmap(it) }
+            return Person.Builder().setName(p.name).setKey(p.feed).setImportant(true).apply { icon?.let(::setIcon) }.build()
+        }
+
+        fun openCall(context: Context, answer: Boolean): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_CALL, if (answer) MainActivity.CALL_ANSWER else MainActivity.CALL_SHOW)
+            return PendingIntent.getActivity(context, if (answer) 21 else 20, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        }
+
+        fun action(context: Context, action: String): PendingIntent =
+            PendingIntent.getBroadcast(context, action.hashCode(), Intent(context, CallActionReceiver::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+}

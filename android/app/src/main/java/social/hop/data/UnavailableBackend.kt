@@ -2,6 +2,7 @@ package social.hop.data
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import social.hop.data.model.*
 import social.hop.data.model.ChatMessage
 import social.hop.data.model.Conversation
 import social.hop.data.model.HopEvent
@@ -56,4 +57,34 @@ class UnavailableBackend(private val reason: String) : HopBackend {
     override suspend fun createInvite(): String = no()
     override suspend fun acceptInvite(code: String): Profile = no()
     override suspend fun status(): NodeStatus = no()
+
+    override suspend fun setAvatar(image: ByteArray?) = no()
+    override suspend fun postWithImages(text: String, replyTo: String?, quote: String?, images: List<ImageInput>): Post = no()
+    override suspend fun image(hash: String): ByteArray? = null
+    override suspend fun fetchImage(hash: String) = no()
+    override suspend fun setImageCacheLimit(bytes: Long) = Unit
+    override suspend fun setNetworkMetered(metered: Boolean) = Unit
+    override suspend fun setAutoDownloadNetwork(on: Boolean) = Unit
+    override suspend fun storageUsage(): StorageUsage = no()
+    override suspend fun replySummary(id: String): ReplySummary = no()
+    override suspend fun notificationsGrouped(limit: Int): List<NotificationGroup> = no()
+    override suspend fun createGroup(name: String, members: List<String>): Group = no()
+    override suspend fun groupAdd(groupId: String, members: List<String>) = no()
+    override suspend fun groupRemove(groupId: String, members: List<String>) = no()
+    override suspend fun groupRename(groupId: String, name: String) = no()
+    override suspend fun leaveGroup(groupId: String) = no()
+    override suspend fun groups(): List<Group> = no()
+    override suspend fun groupMessages(groupId: String, limit: Int): List<GroupMessage> = no()
+    override suspend fun sendGroupMessage(groupId: String, text: String): GroupMessage = no()
+    override suspend fun callStart(feed: String, video: Boolean): String = no()
+    override suspend fun callAccept(callId: String, video: Boolean) = no()
+    override suspend fun callDecline(callId: String) = no()
+    override suspend fun callEnd(callId: String) = no()
+    override suspend fun callSetMuted(callId: String, muted: Boolean) = no()
+    override suspend fun callSetCamera(callId: String, on: Boolean) = no()
+    override suspend fun callStats(callId: String): CallStats = no()
+    override fun callSendAudio(callId: String, pcm: ShortArray) = Unit
+    override fun callSendVideo(callId: String, frame: ByteArray, keyframe: Boolean, tsUs: Long) = Unit
+    override fun callRequestKeyframe(callId: String) = Unit
+    override fun setCallMediaListener(listener: CallMediaListener?) = Unit
 }

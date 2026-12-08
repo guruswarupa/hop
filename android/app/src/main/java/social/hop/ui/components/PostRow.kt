@@ -131,8 +131,7 @@ fun PostRow(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(Modifier.width(2.dp).height(10.dp).background(if (connectAbove) c.hairline else Color.Transparent))
-                Avatar(
-                    post.author.avatarSeed,
+                Avatar(post.author,
                     40.dp,
                     Modifier
                         .shared(sharedKey)
@@ -161,7 +160,11 @@ fun PostRow(
                     )
                 }
                 Spacer(Modifier.height(3.dp))
-                PostBody(post.text, actions.mention)
+                if (post.text != "" || post.images.isEmpty()) PostBody(post.text, actions.mention)
+                if (post.images.isNotEmpty() && post.text != null) {
+                    Spacer(Modifier.height(Space.s))
+                    PostImages(post.images, postId = post.id)
+                }
                 post.quote?.let { q ->
                     Spacer(Modifier.height(Space.s))
                     QuoteCard(q, onClick = { actions.open(post.copy(id = q.id, text = q.text, quote = null, repostedBy = null)) })
@@ -276,7 +279,7 @@ fun QuoteCard(q: QuotedPost, onClick: () -> Unit, modifier: Modifier = Modifier)
             .padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Avatar(q.author.avatarSeed, 18.dp)
+            Avatar(q.author, 18.dp)
             Spacer(Modifier.width(6.dp))
             Text(q.author.name, style = HopTheme.type.label.copy(fontWeight = FontWeight.SemiBold), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Text(" @${q.author.handle} · ${Format.relative(q.ts, now)}", style = HopTheme.type.caption, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)

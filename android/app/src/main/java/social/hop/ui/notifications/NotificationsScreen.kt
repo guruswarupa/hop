@@ -1,6 +1,16 @@
 package social.hop.ui.notifications
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import social.hop.ui.components.AvatarStack
+import social.hop.ui.components.HopTabs
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -40,7 +50,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import social.hop.AppContainer
 import social.hop.data.model.HopEvent
-import social.hop.data.model.Notification
+import social.hop.data.model.NotificationGroup
 import social.hop.data.model.NotificationKind
 import social.hop.ui.LocalNavigator
 import social.hop.ui.avatar.Avatar
@@ -60,11 +70,16 @@ import social.hop.ui.theme.Space
 import social.hop.util.Format
 
 data class NotificationsState(
-    val items: List<Notification> = emptyList(),
+    val items: List<NotificationGroup> = emptyList(),
+    /** Unread when this screen first loaded them: they stay under "New" for the session. */
+    val fresh: Set<String> = emptySet(),
+    val filter: NotificationFilter = NotificationFilter.All,
     val loading: Boolean = true,
     val refreshing: Boolean = false,
     val error: String? = null,
-)
+) {
+    val sections: List<NotificationSection> get() = NotificationLogic.sections(items, filter, fresh)
+}
 
 class NotificationsViewModel(private val container: AppContainer) : ViewModel() {
     private val _state = MutableStateFlow(NotificationsState())
@@ -73,20 +88,30 @@ class NotificationsViewModel(private val container: AppContainer) : ViewModel() 
     init {
         load()
         viewModelScope.launch {
-            container.backend.events.filter { it is HopEvent.NotificationsChanged || it is HopEvent.TimelineChanged }.collect { load(silent = true) }
+            container.backend.events.filter {
+                it is HopEvent.NotificationsChanged || it is HopEvent.TimelineChanged || it is HopEvent.ProfilesChanged
+            }.collect { load(silent = true) }
         }
     }
+
+    fun setFilter(f: NotificationFilter) = _state.update { it.copy(filter = f) }
 
     fun load(silent: Boolean = false, refreshing: Boolean = false) {
         if (refreshing) _state.update { it.copy(refreshing = true) }
         viewModelScope.launch {
             val t0 = System.currentTimeMillis()
-            runCatching { container.backend.notifications(100) }
+            runCatching { container.backend.notificationsGrouped(100) }
                 .onSuccess { list ->
                     if (refreshing) kotlinx.coroutines.delay((650 - (System.currentTimeMillis() - t0)).coerceAtLeast(0))
-                    // Keep this session's unread markers visible even after marking read.
-                    val unread = _state.value.items.filter { !it.read }.mapTo(HashSet()) { it.id }
-                    _state.value = NotificationsState(items = list.map { if (it.id in unread) it.copy(read = false) else it }, loading = false)
+                    _state.update { st ->
+                        st.copy(
+                            items = list,
+                            fresh = st.fresh + list.filter { !it.read }.map { it.id },
+                            loading = false,
+                            refreshing = false,
+                            error = null,
+                        )
+                    }
                     if (list.any { !it.read }) runCatching { container.backend.markNotificationsRead() }
                 }
                 .onFailure { e -> _state.update { it.copy(loading = false, refreshing = false, error = if (silent) it.error else e.friendly()) } }
@@ -100,19 +125,43 @@ fun NotificationsScreen() {
     val state by vm.state.collectAsStateWithLifecycle()
     val nav = LocalNavigator.current
     Column(Modifier.fillMaxSize().background(HopTheme.colors.background)) {
-        HopTopBar("Notifications")
+        HopTopBar("Notifications", showDivider = false)
+        HopTabs(
+            tabs = listOf("All", "Mentions"),
+            selected = state.filter.ordinal,
+            onSelect = { vm.setFilter(NotificationFilter.entries[it]) },
+            modifier = Modifier.testTag("notification-filter"),
+        )
         when {
             state.loading -> CenteredLoader()
             state.error != null && state.items.isEmpty() -> ErrorState(state.error!!, { vm.load() })
             else -> HopRefreshBox(state.refreshing, { vm.load(refreshing = true) }) {
-                if (state.items.isEmpty()) {
-                    EmptyState("Nothing yet", "Likes, replies and new followers arrive here as your friends' phones sync with yours.")
+                val sections = state.sections
+                if (sections.isEmpty()) {
+                    if (state.filter == NotificationFilter.Mentions) {
+                        EmptyState("No mentions yet", "Replies, mentions and quotes of your posts gather here.")
+                    } else {
+                        EmptyState("Nothing yet", "Likes, replies and new followers arrive here as your friends' phones sync with yours.")
+                    }
                 } else {
-                    LazyColumn(Modifier.fillMaxSize().testTag("notifications")) {
-                        items(state.items, key = { it.id }) { n ->
-                            NotificationRow(n) {
-                                val post = n.post
-                                if (post != null) nav.thread(post.id) else nav.profile(n.actor.feed)
+                    LazyColumn(Modifier.fillMaxSize().testTag("notifications"), contentPadding = PaddingValues(bottom = 24.dp)) {
+                        for (section in sections) {
+                            item("header-${section.title}") {
+                                SectionHeader(section.title, Modifier.animateItem())
+                            }
+                            items(section.items, key = { it.id }) { n ->
+                                val open = {
+                                    val post = n.post
+                                    if (post != null) nav.thread(post.id) else n.actors.firstOrNull()?.let { nav.profile(it.feed) }
+                                    Unit
+                                }
+                                Box(Modifier.animateItem()) {
+                                    when (NotificationLogic.style(n)) {
+                                        NotificationStyle.Card -> NotificationCard(n, n.id in state.fresh, open)
+                                        NotificationStyle.Row -> NotificationMediumRow(n, open)
+                                        NotificationStyle.Quiet -> NotificationQuietRow(n, open)
+                                    }
+                                }
                             }
                         }
                     }
@@ -123,63 +172,180 @@ fun NotificationsScreen() {
 }
 
 @Composable
-private fun NotificationRow(n: Notification, onClick: () -> Unit) {
+private fun SectionHeader(title: String, modifier: Modifier = Modifier) {
+    Text(
+        title,
+        style = HopTheme.type.label.copy(fontWeight = FontWeight.SemiBold),
+        color = HopTheme.colors.secondary,
+        modifier = modifier.fillMaxWidth().padding(start = Space.page, end = Space.page, top = 20.dp, bottom = 8.dp).testTag("section-$title"),
+    )
+}
+
+/** Icon and colour for each kind of notification. */
+@Composable
+fun kindIcon(kind: NotificationKind): Pair<ImageVector, Color> {
+    val k = HopTheme.colors.kind
+    return when (kind) {
+        NotificationKind.Like -> HopIcons.HeartFilled to k.like
+        NotificationKind.Reply -> HopIcons.Reply to k.reply
+        NotificationKind.Repost -> HopIcons.Repost to k.repost
+        NotificationKind.Mention -> HopIcons.At to k.mention
+        NotificationKind.Follow -> HopIcons.PersonAdd to k.follow
+        NotificationKind.Quote -> HopIcons.Quote to k.quote
+        NotificationKind.InviteAccepted -> HopIcons.Qr to k.follow
+        NotificationKind.GroupMessage -> HopIcons.People to k.reply
+    }
+}
+
+/** High: a full card with the post text, marked with a persimmon rule while new. */
+@Composable
+private fun NotificationCard(n: NotificationGroup, isNew: Boolean, onClick: () -> Unit) {
     val c = HopTheme.colors
     val now = LocalNow.current
-    val (icon, tint) = when (n.kind) {
-        NotificationKind.Like -> HopIcons.HeartFilled to c.accent
-        NotificationKind.Reply -> HopIcons.Reply to c.text
-        NotificationKind.Repost -> HopIcons.Repost to c.text
-        NotificationKind.Mention -> HopIcons.Reply to c.text
-        NotificationKind.Follow -> HopIcons.PersonAdd to c.text
-        NotificationKind.Quote -> HopIcons.Quote to c.text
-        NotificationKind.InviteAccepted -> HopIcons.Qr to c.text
-    }
-    val verb = when (n.kind) {
-        NotificationKind.Like -> "liked your post"
-        NotificationKind.Reply -> "replied to you"
-        NotificationKind.Repost -> "reposted your post"
-        NotificationKind.Mention -> "mentioned you"
-        NotificationKind.Follow -> "followed you"
-        NotificationKind.Quote -> "quoted your post"
-        NotificationKind.InviteAccepted -> "connected with you through an invite"
-    }
-    Column(
+    val (icon, tint) = kindIcon(n.kind)
+    val shape = RoundedCornerShape(16.dp)
+    val actor = n.actors.firstOrNull()
+    Row(
         Modifier
+            .padding(horizontal = 12.dp, vertical = 5.dp)
             .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clip(shape)
+            .background(c.surface)
+            .border(1.dp, c.hairline, shape)
             .clickable(remember { MutableInteractionSource() }, ripple(), onClick = onClick)
-            .testTag("notification-${n.kind}"),
+            .testTag("notification-card-${n.kind}"),
     ) {
-        Row(Modifier.padding(start = Space.page, end = Space.page, top = 14.dp, bottom = 14.dp)) {
-            Box(Modifier.width(Space.gutter), contentAlignment = Alignment.TopEnd) {
-                Icon(icon, null, Modifier.size(22.dp).padding(top = 2.dp), tint = tint)
-                if (!n.read) UnreadDot(Modifier.align(Alignment.TopStart).padding(top = 9.dp), size = 6.dp)
-            }
+        // The leading marker: persimmon while new, a hairline once seen.
+        Box(
+            Modifier
+                .padding(start = 6.dp, top = 14.dp, bottom = 14.dp)
+                .width(3.dp)
+                .fillMaxHeight()
+                .background(if (isNew) c.accent else c.hairline, RoundedCornerShape(2.dp))
+                .testTag(if (isNew) "marker-new" else "marker-seen"),
+        )
+        Row(Modifier.padding(start = 10.dp, end = 14.dp, top = 14.dp, bottom = 14.dp)) {
+            if (actor != null) Avatar(actor, 36.dp)
             Spacer(Modifier.width(Space.m))
             Column(Modifier.weight(1f)) {
-                Avatar(n.actor.avatarSeed, 32.dp)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = c.text)) { append(n.actor.name) }
-                        append(" $verb")
-                        withStyle(SpanStyle(color = c.secondary)) { append(" · ${Format.relative(n.ts, now)}") }
-                    },
-                    style = HopTheme.type.body,
-                    color = c.text,
-                )
-                n.post?.text?.let { text ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, null, Modifier.size(15.dp), tint = tint)
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text,
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = c.text)) { append(NotificationLogic.actors(n)) }
+                            append(" ${NotificationLogic.verb(n.kind)}")
+                        },
                         style = HopTheme.type.callout,
-                        color = if (n.kind == NotificationKind.Reply || n.kind == NotificationKind.Mention) c.text else c.secondary,
-                        maxLines = 3,
+                        color = c.secondary,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 4.dp),
+                        modifier = Modifier.weight(1f, false),
                     )
+                    Text(" · ${Format.relative(n.ts, now)}", style = HopTheme.type.callout, color = c.secondary, maxLines = 1)
+                }
+                n.post?.let { post ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        post.text ?: "This post was deleted by its author.",
+                        style = HopTheme.type.body,
+                        color = if (post.text == null) c.secondary else c.text,
+                        maxLines = 6,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    post.parent?.let { parent ->
+                        Text(
+                            "On your post: " + (parent.text ?: "deleted"),
+                            style = HopTheme.type.caption,
+                            color = c.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                    post.quote?.takeIf { n.kind == NotificationKind.Quote }?.let { q ->
+                        Text(
+                            "Quoting: " + (q.text ?: "deleted"),
+                            style = HopTheme.type.caption,
+                            color = c.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
                 }
             }
         }
-        Hairline()
+    }
+}
+
+/** Medium: follows and invites as a calm row. */
+@Composable
+private fun NotificationMediumRow(n: NotificationGroup, onClick: () -> Unit) {
+    val c = HopTheme.colors
+    val now = LocalNow.current
+    val (icon, tint) = kindIcon(n.kind)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(remember { MutableInteractionSource() }, ripple(), onClick = onClick)
+            .padding(horizontal = Space.page, vertical = 12.dp)
+            .testTag("notification-row-${n.kind}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(20.dp), tint = tint) }
+        Spacer(Modifier.width(10.dp))
+        AvatarStack(n.actors, 30.dp, max = 3)
+        Spacer(Modifier.width(Space.m))
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = c.text)) { append(NotificationLogic.actors(n)) }
+                append(" ${NotificationLogic.verb(n.kind)}")
+                withStyle(SpanStyle(color = c.secondary)) { append(" · ${Format.relative(n.ts, now)}") }
+            },
+            style = HopTheme.type.callout,
+            color = c.text,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Low: likes and reposts, grouped and quiet. */
+@Composable
+private fun NotificationQuietRow(n: NotificationGroup, onClick: () -> Unit) {
+    val c = HopTheme.colors
+    val now = LocalNow.current
+    val (icon, tint) = kindIcon(n.kind)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(remember { MutableInteractionSource() }, ripple(), onClick = onClick)
+            .padding(horizontal = Space.page, vertical = 9.dp)
+            .testTag("notification-quiet-${n.kind}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(16.dp), tint = tint) }
+        Spacer(Modifier.width(10.dp))
+        AvatarStack(n.actors, 22.dp, max = 3, ring = 1.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = c.text)) { append(NotificationLogic.actors(n)) }
+                    append(" ${NotificationLogic.verb(n.kind)}")
+                    withStyle(SpanStyle(color = c.tertiary)) { append(" · ${Format.relative(n.ts, now)}") }
+                },
+                style = HopTheme.type.caption.copy(fontSize = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                color = c.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            n.post?.text?.let {
+                Text(it, style = HopTheme.type.caption, color = c.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
