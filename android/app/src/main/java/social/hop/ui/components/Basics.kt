@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -110,19 +111,24 @@ fun PillButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed && !HopTheme.reducedMotion) 0.97f else 1f, label = "press")
-    val (bg, fg, border) = when (style) {
-        ButtonStyle.Accent -> Triple(c.accent, c.onAccent, Color.Transparent)
-        ButtonStyle.Ink -> Triple(c.text, c.background, Color.Transparent)
-        ButtonStyle.Outline -> Triple(Color.Transparent, c.text, c.hairline)
-        ButtonStyle.Quiet -> Triple(c.raised, c.text, Color.Transparent)
+    val filled = style == ButtonStyle.Accent || style == ButtonStyle.Ink
+    val (bg, fg, border) = when {
+        // Disabled filled buttons settle into a quiet surface rather than a faded accent.
+        !enabled && filled -> Triple(c.raised, c.tertiary, Color.Transparent)
+        style == ButtonStyle.Accent -> Triple(c.accent, c.onAccent, Color.Transparent)
+        style == ButtonStyle.Ink -> Triple(c.text, c.background, Color.Transparent)
+        style == ButtonStyle.Outline -> Triple(Color.Transparent, c.text, c.hairline)
+        else -> Triple(c.raised, c.text, Color.Transparent)
     }
-    val bgAnimated by animateColorAsState(if (enabled) bg else bg.copy(alpha = if (bg == Color.Transparent) 0f else 0.35f), label = "bg")
+    val bgAnimated by animateColorAsState(bg, label = "bg")
+    val fgAnimated by animateColorAsState(if (enabled || filled) fg else fg.copy(alpha = 0.6f), label = "fg")
     val height = if (small) 32.dp else 44.dp
     Row(
         modifier
             .scale(scale)
             .heightIn(min = height)
-            .background(bgAnimated, CircleShape)
+            .clip(CircleShape)
+            .background(bgAnimated)
             .border(1.dp, if (style == ButtonStyle.Outline) border else Color.Transparent, CircleShape)
             .clickable(interaction, ripple(bounded = true), enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = if (small) 14.dp else 20.dp),
@@ -130,13 +136,13 @@ fun PillButton(
         horizontalArrangement = Arrangement.Center,
     ) {
         if (leading != null) {
-            Icon(leading, null, Modifier.size(if (small) 16.dp else 18.dp), tint = fg.copy(alpha = if (enabled) 1f else 0.6f))
+            Icon(leading, null, Modifier.size(if (small) 16.dp else 18.dp), tint = fgAnimated)
             Spacer(Modifier.width(6.dp))
         }
         Text(
             text,
             style = HopTheme.type.label.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
-            color = fg.copy(alpha = if (enabled) 1f else 0.6f),
+            color = fgAnimated,
             maxLines = 1,
         )
     }
@@ -251,7 +257,7 @@ fun HopTabs(
                     Modifier
                         .weight(1f)
                         .height(46.dp)
-                        .clickable(remember { MutableInteractionSource() }, ripple(), role = Role.Tab) { onSelect(i) },
+                        .clickable(remember { MutableInteractionSource() }, null, role = Role.Tab) { onSelect(i) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -181,9 +182,10 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
         if (route in Routes.tabs) vm.refreshBadges()
     }
     // After the first arrival on Home, handle any pending deep link (notification tap, debug route).
-    LaunchedEffect(deepLink, route == Routes.HOME) {
-        if (deepLink != null && route == Routes.HOME) {
-            if (deepLink in Routes.tabs) nav.tab(deepLink) else nav.go(deepLink)
+    val ready = route != null && route != Routes.SPLASH && route != Routes.ONBOARDING
+    LaunchedEffect(deepLink, ready) {
+        if (deepLink != null && ready) {
+            if (deepLink in Routes.tabs) nav.tabFresh(deepLink) else nav.go(deepLink)
             onDeepLinkHandled()
         }
     }
@@ -214,13 +216,20 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
         }
         SnackbarHost(
             snackbar,
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (route in Routes.tabs) 64.dp else 16.dp),
+            Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(bottom = when (route) { Routes.HOME -> 140.dp; in Routes.tabs -> 72.dp; else -> 16.dp }),
         ) { data ->
-            Snackbar(
-                modifier = Modifier.padding(horizontal = 16.dp).testTag("toast"),
-                shape = RoundedCornerShape(14.dp),
-                containerColor = c.text,
-                contentColor = c.background,
+            // A flat ink pill: no elevation, no action button.
+            Box(
+                Modifier
+                    .padding(horizontal = 16.dp)
+                    .fillMaxWidth()
+                    .background(c.text, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 18.dp, vertical = 14.dp)
+                    .testTag("toast"),
             ) { Text(data.visuals.message, style = HopTheme.type.callout, color = c.background) }
         }
     }

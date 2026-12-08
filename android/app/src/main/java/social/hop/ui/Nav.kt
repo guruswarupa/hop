@@ -52,6 +52,14 @@ class Navigator(val controller: NavHostController) {
         }
     }
 
+    /** Opens a tab from outside the app (deep link, notification): a clean stack, nothing restored. */
+    fun tabFresh(route: String) {
+        controller.navigate(route) {
+            popUpTo(Routes.HOME) { inclusive = route == Routes.HOME }
+            launchSingleTop = true
+        }
+    }
+
     fun thread(id: String, key: String? = null) = go(Routes.thread(id, key))
     fun profile(feed: String, key: String? = null) = go(Routes.profile(feed, key))
     fun compose(replyTo: String? = null, quote: String? = null) = go(Routes.compose(replyTo, quote))

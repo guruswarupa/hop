@@ -332,6 +332,11 @@ private fun ProfileHeader(
                     highlightHop = if (p.isMe) null else p.hop,
                     highlightSeed = if (p.isMe) null else p.avatarSeed,
                     diagramSize = 96.dp,
+                    caption = when {
+                        p.isMe -> "Your posts travel this far, phone to phone."
+                        p.hop == 1 -> "${p.name.substringBefore(' ')}'s posts come straight from their phone to yours."
+                        else -> "A friend's phone carries ${p.name.substringBefore(' ')}'s posts to yours."
+                    },
                 )
             }
         }

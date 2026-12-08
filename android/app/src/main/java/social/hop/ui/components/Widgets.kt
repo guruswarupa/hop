@@ -137,6 +137,7 @@ fun ReachDiagram(
     highlightSeed: ByteArray? = null,
     diagramSize: Dp = 112.dp,
     showLegend: Boolean = true,
+    caption: String = "Your posts travel this far, phone to phone.",
 ) {
     val c = HopTheme.colors
     val centerSpec = remember(centerSeed.contentHashCode()) { AvatarSpec.from(centerSeed) }
@@ -195,7 +196,7 @@ fun ReachDiagram(
                 LegendRow(dot = c.text, label = "1 hop", value = hop1)
                 LegendRow(dot = c.secondary, label = "2 hops", value = hop2)
                 Text(
-                    "Your posts travel this far, phone to phone.",
+                    caption,
                     style = HopTheme.type.caption,
                     color = c.secondary,
                     modifier = Modifier.padding(top = 2.dp).width(170.dp),

@@ -3,6 +3,7 @@ package social.hop.ui.onboarding
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -62,7 +63,6 @@ import social.hop.ui.common.hopViewModel
 import social.hop.ui.components.ButtonStyle
 import social.hop.ui.components.HopLoader
 import social.hop.ui.components.HopMark
-import social.hop.ui.components.NodesFigure
 import social.hop.ui.components.PillButton
 import social.hop.ui.invite.AcceptInviteForm
 import social.hop.ui.theme.HopTheme
@@ -171,9 +171,11 @@ fun OnboardingScreen() {
 }
 
 @Composable
-private fun Page(content: @Composable ColumnScope.() -> Unit, bottom: @Composable ColumnScope.() -> Unit) {
+private fun Page(content: @Composable ColumnScope.() -> Unit, bottom: @Composable ColumnScope.() -> Unit, centered: Boolean = false) {
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Space.xl)) { content() }
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = if (centered) Alignment.Center else Alignment.TopStart) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Space.xl)) { content() }
+        }
         Column(Modifier.fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.l)) { bottom() }
     }
 }
@@ -183,9 +185,11 @@ private fun Welcome(state: OnboardingState, onCreate: () -> Unit, onRestore: () 
     val c = HopTheme.colors
     Page(
         content = {
-            Spacer(Modifier.height(72.dp))
-            HopMark(size = 44.dp)
-            Spacer(Modifier.height(Space.xxl))
+            Spacer(Modifier.height(56.dp))
+            HopMark(size = 40.dp)
+            Spacer(Modifier.height(56.dp))
+            WelcomeFigure()
+            Spacer(Modifier.height(48.dp))
             Text("Social, without\nthe servers.", style = HopTheme.type.display.copy(fontSize = androidx.compose.ui.unit.TextUnit(34f, androidx.compose.ui.unit.TextUnitType.Sp), lineHeight = androidx.compose.ui.unit.TextUnit(40f, androidx.compose.ui.unit.TextUnitType.Sp)), color = c.text)
             Spacer(Modifier.height(Space.l))
             Text(
@@ -193,8 +197,6 @@ private fun Welcome(state: OnboardingState, onCreate: () -> Unit, onRestore: () 
                 style = HopTheme.type.bodyLarge,
                 color = c.secondary,
             )
-            Spacer(Modifier.height(Space.xxl))
-            NodesFigure(Modifier.padding(start = 0.dp))
             if (state.error != null) {
                 Spacer(Modifier.height(Space.xl))
                 Text(state.error, style = HopTheme.type.callout, color = c.danger)
@@ -276,7 +278,6 @@ private fun Reveal(me: Profile, restored: Boolean, onContinue: () -> Unit) {
     }
     Page(
         content = {
-            Spacer(Modifier.height(72.dp))
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Avatar(me.avatarSeed, 128.dp, assemble = assemble.value, modifier = Modifier.testTag("reveal-avatar"))
                 Spacer(Modifier.height(Space.xl))
@@ -302,6 +303,7 @@ private fun Reveal(me: Profile, restored: Boolean, onContinue: () -> Unit) {
         bottom = {
             PillButton("Continue", onContinue, style = ButtonStyle.Ink, modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = 0.4f + 0.6f * rest.value }.testTag("reveal-continue"))
         },
+        centered = true,
     )
 }
 
@@ -345,3 +347,73 @@ private fun InviteStep(state: OnboardingState, vm: OnboardingViewModel) {
     )
 }
 
+
+
+/**
+ * Three phones, two hops. A persimmon dot travels from you to a friend and on to
+ * theirs, which is the whole idea of Hop in one loop.
+ */
+@Composable
+private fun WelcomeFigure(modifier: Modifier = Modifier) {
+    val c = HopTheme.colors
+    val reduced = HopTheme.reducedMotion
+    val seeds = remember {
+        listOf("you", "friend", "theirs").map {
+            java.security.MessageDigest.getInstance("SHA-256").digest("hop-welcome:$it".toByteArray())
+        }
+    }
+    val t = if (reduced) {
+        1f
+    } else {
+        val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "welcome")
+        val v by transition.animateFloat(
+            0f, 1f,
+            androidx.compose.animation.core.infiniteRepeatable(tween(3200, easing = androidx.compose.animation.core.LinearEasing)),
+            label = "t",
+        )
+        v
+    }
+    val av = 52.dp
+    val figureHeight = 128.dp
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth().height(figureHeight)) {
+        val lefts = listOf(0.dp, (maxWidth - av) / 2, maxWidth - av)
+        val top = figureHeight - av
+        androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+            val a = av.toPx()
+            val y = top.toPx() - 8.dp.toPx()
+            val xs = lefts.map { it.toPx() + a / 2f }
+            val lift = 44.dp.toPx()
+            val dash = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = 1.5.dp.toPx(),
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 5.dp.toPx())),
+            )
+            for (i in 0 until 2) {
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(xs[i], y)
+                    quadraticTo((xs[i] + xs[i + 1]) / 2f, y - 2 * lift, xs[i + 1], y)
+                }
+                drawPath(path, c.tertiary, style = dash)
+            }
+            // 0..0.38 first hop, 0.38..0.5 rest, 0.5..0.88 second hop, then rest on the far phone.
+            fun ease(x: Float) = FastOutSlowInEasing.transform(x.coerceIn(0f, 1f))
+            val (seg, s) = when {
+                t < 0.38f -> 0 to ease(t / 0.38f)
+                t < 0.5f -> 0 to 1f
+                t < 0.88f -> 1 to ease((t - 0.5f) / 0.38f)
+                else -> 1 to 1f
+            }
+            val x0 = xs[seg]
+            val x1 = xs[seg + 1]
+            val mx = (x0 + x1) / 2f
+            val my = y - 2 * lift
+            val u = 1f - s
+            val px = u * u * x0 + 2 * u * s * mx + s * s * x1
+            val py = u * u * y + 2 * u * s * my + s * s * y
+            drawCircle(c.accent, 5.dp.toPx(), androidx.compose.ui.geometry.Offset(px, py))
+        }
+        lefts.forEachIndexed { i, x ->
+            Avatar(seeds[i], av, Modifier.padding(start = x, top = top))
+        }
+    }
+}
