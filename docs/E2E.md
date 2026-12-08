@@ -97,6 +97,24 @@ python3 -u scripts/e2e/v02.py --only update --update-dir <dir with hop-0.2.0-upd
 | 9 | In-app update: card, download, SHA-256 check, signer check, installer prompt; a wrongly signed APK is refused | NOT RUN on the final build | The `updateTest` build type, fake feed and APKs (0.2.1-test, versionCode 3, same key; and a copy signed `CN=Not Hop`) are ready. The step itself was not run in the time box. `UpdateFeedTest` checks that the release build has no feed override, so it uses GitHub. |
 | 10 | 0.1 regression (run6) | DMs PASS (A→B 6.6 s, B→A 2.1 s); rename PASS (15.5 s); restart PASS (resynced 8.0 s); 2-hop CLI peers PASS (C on A's Network 9.3 s, D never); pub PASS (13.7 s after A came back); block PASS; **live post FAIL, airplane recovery FAIL** | Both failures are the same symptom: a new post was not seen on the other phone's Home within 90 s and 180 s. On B's Home, an older thread with replies sat above newer posts, so the post was probably below the fold (0.2 activity ordering) rather than undelivered; DMs and 2-hop delivery worked at the same time. Not investigated (time box). Like/reply/notification depend on the live post and failed with it; they passed in run4. |
 
+### Rerun on the live-feed fix (run7, 2026-12-08)
+
+Release APK built from 39efad6 (same app and core as the final commit), SHA-256 `2caa221ea132cde641d786d59a027845416b6384f5e090ee5b920d3869763f80`, versionName 0.2.0, versionCode 2. Phases onboarding, avatar, images, folding and regression ran from a fresh install: 20/20 PASS. Only the reruns of earlier failures are listed here.
+
+| # | Step | Result | Timings |
+|---|---|---|---|
+| live feed | Someone else's new post on B's Home (39efad6) | PASS | at the top: shown as the first post 4.1 s after A sent it, no pill; scrolled down: "New posts" pill 2.1 s after send, the post stays off screen until the pill is tapped, then the list goes to the top with it first and the pill goes away |
+| 3c | Offline delivery via the pub (B offline, A posts 2 fresh images, A offline, B back) | PASS | pub held the post and both blobs when the composer closed; B got the post 8.8 s and both full images 2.0 s after coming back, with A offline |
+| 4 | Reply folding | PASS | reply on A 2.1 s after send; folded 4.3 s after it appeared ("Hushed replied") |
+| 10 | Live post, like and reply, notifications, airplane recovery | PASS | live post on B's Home 2.2 s; like + reply 15.7 s; A sees both notifications and the reply 19.2 s; airplane: offline banner, queued post on A 11.1 s after reconnect. DMs, rename, restart, 2-hop, pub and block passed again |
+| 9 | In-app update (`updateTest` 0.2.0 → 0.2.1-test, versionCode 3, local feed) | PASS | wrongly signed APK (`CN=Not Hop`, checksum matching) refused: "This update isn't signed by the same key as your Hop. Nothing was installed.", version unchanged; real APK: SHA-256 checked against SHA256SUMS, signer checked, system installer prompt 72.8 s after Update, installed versionName 0.2.1-test / versionCode 3, app opens |
+
+Release build updater wiring (checked in code): `BuildConfig.UPDATE_FEED_URL` is empty outside `updateTest` (the release APK contains no `10.0.2.2`), so it uses `GitHubReleaseSource` on `https://api.github.com/repos/nareshkarthigeyan/hop/releases/latest`; it picks the first non-draft, non-prerelease asset named `hop-*.apk` (e.g. `hop-0.2.0.apk`) and `SHA256SUMS`, and `Checksums.parse` reads `<sha256>  <filename>` lines as written by `scripts/make-sums.sh`.
+
+Driver: the 3c step was decorated wrongly in the uncommitted fix (the step wrapper sat on the helper), now fixed; the fake feed's port is `HOP_E2E_UPDATE_PORT` and must match the `updateTest` build (`-Phop.updateFeed`).
+
+Suites on the final commit: `cargo test --workspace` 130 passed; `cargo clippy --workspace --all-targets -- -D warnings` clean; `testDebugUnitTest` 101 passed.
+
 Call quality (run6, emulators on one Mac, direct path):
 
 | | Voice A | Voice B | Video A | Video B |
