@@ -44,6 +44,7 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
     private val rxFrames = java.util.concurrent.atomic.AtomicLong()
     private val underruns = java.util.concurrent.atomic.AtomicLong()
     private val dropped = java.util.concurrent.atomic.AtomicLong()
+    private val trimmed = java.util.concurrent.atomic.AtomicLong()
     @Volatile private var trackUnderruns = 0
     @Volatile private var cushionFrames = START_CUSHION_FRAMES
 
@@ -133,7 +134,7 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
             AudioTrack.Builder()
                 .setAudioAttributes(attrs)
                 .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                .setBufferSizeInBytes(maxOf(minPlay, frame * 2 * (MAX_CUSHION_FRAMES + 3)))
+                .setBufferSizeInBytes(maxOf(minPlay, frame * 2 * (MAX_CUSHION_FRAMES + TRIM_SLACK_FRAMES + 2)))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         }.getOrNull()
@@ -177,6 +178,13 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
             var filling = false
             while (running) {
                 val got = incoming.poll(FRAME_WAIT_MS, TimeUnit.MILLISECONDS)
+                if (got != null && written - t.playbackHeadPosition > (cushionFrames + TRIM_SLACK_FRAMES) * frame && isQuiet(got)) {
+                    // More is queued in the track than the cushion calls for: every gap padded above
+                    // and any drift between the core's clock and the speaker's stays as latency for
+                    // good. Skip a quiet frame (a pause between words) to bring it back down.
+                    trimmed.incrementAndGet()
+                    continue
+                }
                 val pcm = if (got != null) {
                     if (filling) fadeIn(got)
                     filling = false
@@ -210,7 +218,7 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
                     val gc = gcStats()
                     android.util.Log.i(
                         "HopCall",
-                        "audio mic=${micFrames.get()} rx=${rxFrames.get()} underruns=${underruns.get()} dropped=${dropped.get()} " +
+                        "audio mic=${micFrames.get()} rx=${rxFrames.get()} underruns=${underruns.get()} dropped=${dropped.get()} trimmed=${trimmed.get()} " +
                             "trackUnderruns=$trackUnderruns cushion=${cushionFrames * FRAME_MS}ms " +
                             "recorder=${record != null} gc5s=${gc.first - gc0.first} gcMs5s=${gc.second - gc0.second}",
                     )
@@ -317,6 +325,8 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
         const val MAX_CUSHION_FRAMES = 6
         /** How long to wait for the next frame: one frame period plus a little slack. */
         const val FRAME_WAIT_MS = 25L
+        /** Frames queued in the track beyond the cushion before quiet frames are skipped. */
+        const val TRIM_SLACK_FRAMES = 3
     }
 }
 
@@ -331,6 +341,14 @@ internal fun fadeOutFrom(from: Int, size: Int): ShortArray {
     for (i in 0 until n) out[i] = (from * (n - i) / n).toShort()
     return out
 }
+
+/** Peak below about -36 dBFS: a pause, or dithered silence, that can be skipped unheard. */
+internal fun isQuiet(pcm: ShortArray): Boolean {
+    for (x in pcm) if (x > QUIET_PEAK || x < -QUIET_PEAK) return false
+    return true
+}
+
+private const val QUIET_PEAK = 500
 
 /** Ramps the start of [pcm] up from zero so audio resuming after a gap doesn't click. */
 internal fun fadeIn(pcm: ShortArray) {
