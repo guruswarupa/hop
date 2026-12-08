@@ -1,6 +1,25 @@
 package social.hop.ui.compose
 
+import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import social.hop.data.model.ImageInput
+import social.hop.media.ImageCodec
+import social.hop.ui.common.rememberImagePickers
+import social.hop.ui.components.HopIcons
+import social.hop.ui.components.ImageShape
+import social.hop.ui.components.ThinSpinner
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -79,10 +98,16 @@ data class ComposeState(
     val quote: Post? = null,
     val sending: Boolean = false,
     val sent: Boolean = false,
+    val images: List<Attachment> = emptyList(),
 ) {
     val length: Int get() = text.trim().hopLength()
-    val canSend: Boolean get() = !sending && text.isNotBlank() && text.trim().hopLength() <= Limits.POST_MAX_CHARS
+    val encoding: Boolean get() = images.any { it.input == null }
+    val canSend: Boolean get() = !sending && !encoding && (text.isNotBlank() || images.isNotEmpty()) && text.trim().hopLength() <= Limits.POST_MAX_CHARS
+    val roomForImages: Int get() = Limits.IMAGES_PER_POST - images.size
 }
+
+/** An image in the composer: shown at once, encoded to WebP in the background. */
+data class Attachment(val key: Long, val thumb: Bitmap, val input: ImageInput? = null)
 
 class ComposeViewModel(
     private val container: AppContainer,
@@ -103,12 +128,39 @@ class ComposeViewModel(
 
     fun onText(text: String) = _state.update { it.copy(text = text) }
 
+    private var nextKey = 0L
+
+    fun addImages(bitmaps: List<Bitmap>) {
+        val room = _state.value.roomForImages
+        if (room <= 0) return
+        val added = bitmaps.take(room).map { Attachment(nextKey++, ImageCodec.scaleToFit(it, 360), null) to it }
+        _state.update { it.copy(images = it.images + added.map { a -> a.first }) }
+        added.forEach { (a, full) ->
+            viewModelScope.launch {
+                runCatching { withContext(Dispatchers.Default) { ImageCodec.postImage(full) } }
+                    .onSuccess { input -> _state.update { s -> s.copy(images = s.images.map { if (it.key == a.key) it.copy(input = input) else it }) } }
+                    .onFailure {
+                        _state.update { s -> s.copy(images = s.images.filterNot { it.key == a.key }) }
+                        container.toast("Couldn't prepare that image")
+                    }
+            }
+        }
+    }
+
+    fun removeImage(key: Long) = _state.update { s -> s.copy(images = s.images.filterNot { it.key == key }) }
+
+    fun toast(msg: String) = container.toast(msg)
+
     fun send() {
         val s = _state.value
         if (!s.canSend) return
         _state.update { it.copy(sending = true) }
         viewModelScope.launch {
-            runCatching { container.backend.post(s.text, replyToId, quoteId) }
+            runCatching {
+                val inputs = s.images.mapNotNull { it.input }
+                if (inputs.isEmpty()) container.backend.post(s.text, replyToId, quoteId)
+                else container.backend.postWithImages(s.text.trim().ifEmpty { null }, replyToId, quoteId, inputs)
+            }
                 .onSuccess { post ->
                     container.justPosted.value = post.id
                     if (replyToId != null) container.toast("Reply sent")
@@ -131,6 +183,7 @@ fun ComposeScreen(replyTo: String?, quote: String?) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val c = HopTheme.colors
+    val pickers = rememberImagePickers(maxEdge = Limits.IMAGE_LONG_EDGE * 2, onImages = vm::addImages, onError = vm::toast)
 
     LaunchedEffect(Unit) {
         focus.requestFocus()
@@ -204,6 +257,10 @@ fun ComposeScreen(replyTo: String?, quote: String?) {
                                 .testTag("compose-field"),
                         )
                     }
+                    if (state.images.isNotEmpty()) {
+                        Spacer(Modifier.height(Space.m))
+                        Attachments(state.images, vm::removeImage)
+                    }
                     state.quote?.let { q ->
                         Spacer(Modifier.height(Space.m))
                         QuoteCard(QuotedPost(q.id, q.author, q.text, q.ts), onClick = {})
@@ -218,6 +275,17 @@ fun ComposeScreen(replyTo: String?, quote: String?) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.m),
         ) {
+            val room = state.roomForImages
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = room > 0) { pickers.pick(room) }
+                    .testTag("add-images"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(HopIcons.Photo, "Add images", Modifier.size(22.dp), tint = if (room > 0) c.text else c.tertiary)
+            }
             Text(
                 audienceLine(state.me, state.replyTo),
                 style = HopTheme.type.caption,
@@ -259,6 +327,47 @@ private fun ReplyContext(post: Post) {
                 Text(" @${post.author.handle}", style = HopTheme.type.callout, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(post.text ?: "This post was deleted.", style = HopTheme.type.body, color = c.text, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun Attachments(images: List<Attachment>, onRemove: (Long) -> Unit) {
+    val c = HopTheme.colors
+    Row(Modifier.horizontalScroll(rememberScrollState()).testTag("attachments"), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        images.forEach { a ->
+            key(a.key) {
+                val bmp = remember(a.thumb) { a.thumb.asImageBitmap() }
+                Box(Modifier.size(96.dp).testTag("attachment")) {
+                    Image(
+                        bmp,
+                        null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(ImageShape)
+                            .border(1.dp, c.hairline, ImageShape),
+                    )
+                    if (a.input == null) {
+                        Box(Modifier.fillMaxSize().clip(ImageShape).background(c.background.copy(alpha = 0.35f)), contentAlignment = Alignment.Center) {
+                            ThinSpinner(18.dp, c.text)
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(5.dp)
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .clickable { onRemove(a.key) }
+                            .testTag("remove-attachment"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(HopIcons.Close, "Remove image", Modifier.size(14.dp), tint = Color.White)
+                    }
+                }
+            }
         }
     }
 }
