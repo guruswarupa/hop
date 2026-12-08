@@ -1,18 +1,19 @@
-﻿# Hop for Windows (desktop/): tests and builds the installer.
+﻿# Hop for desktop (desktop/): tests the app and builds its installers for Windows, macOS and Linux.
 #
-#   - On a pull request that touches the desktop app or the core: build and test, keep the
-#     installer as a workflow artifact. Nothing is published.
-#   - On a version tag (git tag v0.2.2 && git push origin v0.2.2): the same, then attach
-#     hop-<version>-windows-x64-setup.exe (and its checksum) to the GitHub release, creating the
-#     release if it does not exist yet. The installer's version is taken from the tag.
-#   - By hand (Actions -> Desktop -> Run workflow): build and keep the installer as an artifact.
+# Like pub-build.yml, this never touches a GitHub release itself. It runs on pull requests that touch the
+# desktop app or the core, by hand, and when main.yml calls it with the release version. Each system keeps
+# its installers and their checksums as the workflow artifact `hop-desktop-<version>-<system>`, which the
+# release job can download and add to the release assets (docs/DESKTOP.md shows how):
 #
-# The installer is not code-signed, so Windows SmartScreen shows a warning the first time.
+#   Windows  hop-<version>-windows-x64-setup.exe
+#   macOS    hop-<version>-macos-universal.dmg      (Apple silicon and Intel in one)
+#   Linux    hop-<version>-linux-x64.deb and hop-<version>-linux-x64.AppImage
+#
+# None of them is code-signed: Windows SmartScreen and macOS Gatekeeper ask for confirmation the first time
+# (see docs/DESKTOP.md). Signing and notarization need certificates the project does not have yet.
 name: Desktop
 
 on:
-  push:
-    tags: ["v*"]
   pull_request:
     paths:
       - "desktop/**"
@@ -21,88 +22,124 @@ on:
       - "Cargo.lock"
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: Version built into the installers and their names (default the version in tauri.conf.json)
+        type: string
+        default: ""
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: desktop-${{ github.ref }}
+  # Includes the caller's name: when called from main.yml, github.workflow is the caller's.
+  group: desktop-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  windows:
-    name: Windows installer
-    runs-on: windows-latest
-    timeout-minutes: 75
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            slug: windows
+            bundles: nsis
+          - name: macOS
+            os: macos-latest
+            slug: macos
+            bundles: dmg
+            # One build that runs on Apple silicon and Intel Macs.
+            tauri_args: --target universal-apple-darwin
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - name: Linux
+            # Ubuntu 22.04: the oldest runner with WebKitGTK 4.1, so the AppImage runs on more systems.
+            os: ubuntu-22.04
+            slug: linux
+            bundles: deb,appimage
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
 
+      - name: Linux system libraries
+        if: matrix.slug == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+            libasound2-dev libssl-dev pkg-config patchelf xdg-utils file
+
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: "desktop/src-tauri -> target"
+          key: ${{ matrix.slug }}
 
       - name: Install the Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
 
       - name: Version
         id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            TAG="$GITHUB_REF_NAME"
-            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::'$TAG' is not a version tag like v1.2.3"; exit 1; }
-            VERSION="${TAG#v}"
-          else
-            TAG=""
+          VERSION="${INPUT_VERSION#v}"
+          if [[ -z "$VERSION" ]]; then
             VERSION="$(grep -m1 '"version"' desktop/src-tauri/tauri.conf.json | sed -E 's/.*"version": *"([^"]+)".*/\1/')"
           fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::'$VERSION' is not a version like 1.2.3"; exit 1; }
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Building Hop for Windows $VERSION"
+          echo "Building Hop for ${{ matrix.name }} $VERSION"
 
       - name: Test (interface and Rust)
         run: |
           node --test desktop/tests/avatar.test.mjs desktop/tests/dialogs.test.mjs
           cargo test --manifest-path desktop/src-tauri/Cargo.toml
 
-      - name: Build the installer
+      - name: Build the installers
         working-directory: desktop/src-tauri
-        run: cargo tauri build --bundles nsis --config "{\"version\":\"${{ steps.v.outputs.version }}\"}"
+        run: cargo tauri build --bundles ${{ matrix.bundles }} ${{ matrix.tauri_args }} --config "{\"version\":\"${{ steps.v.outputs.version }}\"}"
 
-      - name: Name the installer
-        id: pkg
+      - name: Name the installers
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          SLUG: ${{ matrix.slug }}
         run: |
           set -euo pipefail
-          SRC="$(ls desktop/src-tauri/target/release/bundle/nsis/*-setup.exe | head -n1)"
-          OUT="dist/hop-${{ steps.v.outputs.version }}-windows-x64-setup.exe"
           mkdir -p dist
-          cp "$SRC" "$OUT"
-          (cd dist && sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256")
-          ls -l dist
-          echo "file=$OUT" >> "$GITHUB_OUTPUT"
+          bundle="$(find desktop/src-tauri/target -type d -path '*/release/bundle' | head -n1)"
+          [[ -n "$bundle" ]] || { echo "::error::no bundle folder found"; exit 1; }
+          case "$SLUG" in
+            windows)
+              cp "$(ls "$bundle"/nsis/*-setup.exe | head -n1)" "dist/hop-$VERSION-windows-x64-setup.exe" ;;
+            macos)
+              cp "$(ls "$bundle"/dmg/*.dmg | head -n1)" "dist/hop-$VERSION-macos-universal.dmg" ;;
+            linux)
+              cp "$(ls "$bundle"/deb/*.deb | head -n1)" "dist/hop-$VERSION-linux-x64.deb"
+              cp "$(ls "$bundle"/appimage/*.AppImage | head -n1)" "dist/hop-$VERSION-linux-x64.AppImage" ;;
+          esac
+          cd dist
+          for f in *; do
+            case "$f" in *.sha256) continue ;; esac
+            if command -v sha256sum > /dev/null; then sha256sum "$f" > "$f.sha256"; else shasum -a 256 "$f" > "$f.sha256"; fi
+          done
+          ls -l
 
       - uses: actions/upload-artifact@v4
         with:
-          name: hop-windows-installer
+          name: hop-desktop-${{ steps.v.outputs.version }}-${{ matrix.slug }}
           path: dist/*
           if-no-files-found: error
-
-      - name: Attach to the GitHub release
-        if: ${{ github.ref_type == 'tag' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.v.outputs.tag }}
-          VERSION: ${{ steps.v.outputs.version }}
-        run: |
-          set -euo pipefail
-          if ! gh release view "$TAG" > /dev/null 2>&1; then
-            FLAGS=(--title "Hop $VERSION" --generate-notes --verify-tag)
-            [[ "$VERSION" == *-* ]] && FLAGS+=(--prerelease)
-            gh release create "$TAG" "${FLAGS[@]}" || gh release view "$TAG" > /dev/null  # the other release workflow may have just made it
-          fi
-          gh release upload "$TAG" dist/* --clobber

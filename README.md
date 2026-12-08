@@ -37,9 +37,10 @@ same key as the Hop you have.
 Releases are automatic: every merged fix or feature ships as a new version
 shortly after it is merged (see [CONTRIBUTING.md](CONTRIBUTING.md#how-a-pr-becomes-a-release)).
 
-**On a Windows PC:** download `hop-<version>-windows-x64-setup.exe` from the same release and
-run it (Windows may ask you to confirm the first time). Create an account, or restore your phone's
-account with its 24 words. See [docs/DESKTOP.md](docs/DESKTOP.md).
+**On a computer** (Windows, macOS or Linux): download the desktop app for your system from the same
+release (`.exe`, `.dmg`, or `.AppImage`/`.deb`) and open it; the system may ask you to confirm the
+first time, because the installers are not signed yet. Create an account here, then connect it to your
+phone with an invite. See [docs/DESKTOP.md](docs/DESKTOP.md).
 
 ## How it works
 

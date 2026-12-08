@@ -29,13 +29,19 @@ fn out<T: Serialize>(r: Result<T, HopError>) -> R {
 }
 
 fn s(a: &Value, k: &str) -> Result<String, String> {
-    a.get(k).and_then(Value::as_str).map(str::to_owned).ok_or_else(|| format!("missing {k}"))
+    a.get(k)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("missing {k}"))
 }
 fn opt_s(a: &Value, k: &str) -> Option<String> {
     a.get(k).and_then(Value::as_str).map(str::to_owned)
 }
 fn num(a: &Value, k: &str, default: u32) -> u32 {
-    a.get(k).and_then(Value::as_u64).map(|n| n as u32).unwrap_or(default)
+    a.get(k)
+        .and_then(Value::as_u64)
+        .map(|n| n as u32)
+        .unwrap_or(default)
 }
 fn opt_i(a: &Value, k: &str) -> Option<i64> {
     a.get(k).and_then(Value::as_i64)
@@ -46,12 +52,18 @@ fn flag(a: &Value, k: &str) -> bool {
 fn list(a: &Value, k: &str) -> Vec<String> {
     a.get(k)
         .and_then(Value::as_array)
-        .map(|l| l.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+        .map(|l| {
+            l.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 fn images(a: &Value) -> Result<Vec<ImageInput>, String> {
-    let Some(items) = a.get("images").and_then(Value::as_array) else { return Ok(vec![]) };
+    let Some(items) = a.get("images").and_then(Value::as_array) else {
+        return Ok(vec![]);
+    };
     items
         .iter()
         .map(|i| {
@@ -82,19 +94,28 @@ pub fn call(node: &HopNode, audio: &CallAudio, dir: &Path, method: &str, a: &Val
         }
         // --- posting
         "post" => out(node.post(s(a, "text")?, opt_s(a, "reply_to"), opt_s(a, "quote"))),
-        "post_with_images" => out(node.post_with_images(s(a, "text")?, opt_s(a, "reply_to"), opt_s(a, "quote"), images(a)?)),
+        "post_with_images" => out(node.post_with_images(
+            s(a, "text")?,
+            opt_s(a, "reply_to"),
+            opt_s(a, "quote"),
+            images(a)?,
+        )),
         "like" => out(node.like(s(a, "id")?)),
         "unlike" => out(node.unlike(s(a, "id")?)),
         "repost" => out(node.repost(s(a, "id")?)),
         "delete_post" => out(node.delete_post(s(a, "id")?)),
         // --- reading
         "home_timeline" => out(node.home_timeline(num(a, "limit", 30), opt_i(a, "before_ts"))),
-        "network_timeline" => out(node.network_timeline(num(a, "limit", 30), opt_i(a, "before_ts"))),
+        "network_timeline" => {
+            out(node.network_timeline(num(a, "limit", 30), opt_i(a, "before_ts")))
+        }
         "thread" => out(node.thread(s(a, "id")?)),
         "reply_summary" => out(node.reply_summary(s(a, "id")?)),
         "profile" => out(node.profile(s(a, "feed")?)),
         "posts_by" => out(node.posts_by(s(a, "feed")?, num(a, "limit", 30), opt_i(a, "before_ts"))),
-        "replies_by" => out(node.replies_by(s(a, "feed")?, num(a, "limit", 30), opt_i(a, "before_ts"))),
+        "replies_by" => {
+            out(node.replies_by(s(a, "feed")?, num(a, "limit", 30), opt_i(a, "before_ts")))
+        }
         "likes_by" => out(node.likes_by(s(a, "feed")?, num(a, "limit", 30), opt_i(a, "before_ts"))),
         "following" => out(node.following(s(a, "feed")?)),
         "followers" => out(node.followers(s(a, "feed")?)),
@@ -108,10 +129,17 @@ pub fn call(node: &HopNode, audio: &CallAudio, dir: &Path, method: &str, a: &Val
         "block" => out(node.block(s(a, "feed")?)),
         "unblock" => out(node.unblock(s(a, "feed")?)),
         // --- images
-        "image" => Ok(node.image(s(a, "hash")?).map(|b| Value::String(b64::data_url(&b))).unwrap_or(Value::Null)),
+        "image" => Ok(node
+            .image(s(a, "hash")?)
+            .map(|b| Value::String(b64::data_url(&b)))
+            .unwrap_or(Value::Null)),
         "fetch_image" => out(node.fetch_image(s(a, "hash")?)),
         "storage_usage" => out(node.storage_usage()),
-        "set_image_cache_limit" => out(node.set_image_cache_limit(a.get("bytes").and_then(Value::as_u64).unwrap_or(200_000_000))),
+        "set_image_cache_limit" => out(node.set_image_cache_limit(
+            a.get("bytes")
+                .and_then(Value::as_u64)
+                .unwrap_or(200_000_000),
+        )),
         // --- messages
         "conversations" => out(node.conversations()),
         "messages" => out(node.messages(s(a, "with_feed")?, num(a, "limit", 200))),
@@ -155,7 +183,10 @@ pub fn call(node: &HopNode, audio: &CallAudio, dir: &Path, method: &str, a: &Val
 /// The pubs in use, each labelled the way the phone labels them: a default, one chosen automatically,
 /// or one the person added.
 fn pubs_info(node: &HopNode, dir: &Path) -> R {
-    let defaults: Vec<String> = hop_core::default_pubs_cached(dir).into_iter().map(|d| d.feed).collect();
+    let defaults: Vec<String> = hop_core::default_pubs_cached(dir)
+        .into_iter()
+        .map(|d| d.feed)
+        .collect();
     let rows = node.pubs_info().map_err(err)?;
     Ok(Value::Array(
         rows.into_iter()
@@ -172,9 +203,13 @@ fn pubs_info(node: &HopNode, dir: &Path) -> R {
 fn add_pub(node: &HopNode, dir: &Path, text: &str) -> R {
     let mut cfg = PubsConfig::load(dir);
     if let Some(code) = pubs::find_invite(text) {
-        let info = hop_core::parse_invite(code.clone()).map_err(|_| "That invite code isn't valid.".to_string())?;
+        let info = hop_core::parse_invite(code.clone())
+            .map_err(|_| "That invite code isn't valid.".to_string())?;
         if !info.is_pub {
-            return Err("That's a friend's invite, not a pub's. Friends' invites go on the Invite page.".into());
+            return Err(
+                "That's a friend's invite, not a pub's. Friends' invites go on the Invite page."
+                    .into(),
+            );
         }
         cfg.removed.retain(|f| f != &info.inviter);
         if !cfg.invites.contains(&code) {
@@ -182,7 +217,10 @@ fn add_pub(node: &HopNode, dir: &Path, text: &str) -> R {
         }
         cfg.save(dir)?;
         let p = node.accept_invite(code).map_err(err)?;
-        let name = p.display_name.filter(|n| !n.trim().is_empty()).unwrap_or(p.generated_name);
+        let name = p
+            .display_name
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(p.generated_name);
         return Ok(json!({ "message": format!("Added {name}") }));
     }
     let id = text.trim();
@@ -198,10 +236,18 @@ fn add_pub(node: &HopNode, dir: &Path, text: &str) -> R {
 /// Stops using a pub, and remembers it: a removed default does not come back at the next start.
 fn remove_pub(node: &HopNode, dir: &Path, feed: &str) -> R {
     let mut cfg = PubsConfig::load(dir);
-    if hop_core::default_pubs_cached(dir).iter().any(|d| d.feed == feed) && !cfg.removed.iter().any(|f| f == feed) {
+    if hop_core::default_pubs_cached(dir)
+        .iter()
+        .any(|d| d.feed == feed)
+        && !cfg.removed.iter().any(|f| f == feed)
+    {
         cfg.removed.push(feed.to_string());
     }
-    cfg.invites.retain(|i| hop_core::parse_invite(i.clone()).map(|x| x.inviter != feed).unwrap_or(true));
+    cfg.invites.retain(|i| {
+        hop_core::parse_invite(i.clone())
+            .map(|x| x.inviter != feed)
+            .unwrap_or(true)
+    });
     cfg.save(dir)?;
     out(node.remove_pub(feed.to_string()))
 }

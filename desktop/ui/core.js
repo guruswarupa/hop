@@ -174,7 +174,7 @@ export function emptyState(title, body) {
 }
 export const spinner = () => h("div", { class: "spinner", "aria-label": "Loading" });
 
-// ---- images from the PC -----------------------------------------------------------------------------
+// ---- images from the computer -----------------------------------------------------------------------------
 const loadImage = (file) => new Promise((res, rej) => {
   const url = URL.createObjectURL(file);
   const img = new Image();

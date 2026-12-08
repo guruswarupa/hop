@@ -471,7 +471,7 @@ function soundCard() {
   });
   return h("div", { class: "card" },
     h("h3", {}, "Calls and sound"),
-    h("p", { class: "muted" }, "Voice calls use your PC's default microphone and speakers. Use headphones: there is no echo cancellation, so on speakers the other person hears themselves."),
+    h("p", { class: "muted" }, "Voice calls use your computer's default microphone and speakers. Use headphones: there is no echo cancellation, so on speakers the other person hears themselves."),
     devs,
     h("div", { class: "row gap", style: { marginTop: "12px" } }, tone, mic),
     result);
@@ -535,30 +535,30 @@ export function settings(root) {
           }, "Save"))),
       h("div", { class: "card" },
         h("h3", {}, "Back up your account"),
-        h("p", { class: "muted" }, "Your account is a key on this PC. Your 24 recovery words are the only way to move it to a phone or another PC."),
+        h("p", { class: "muted" }, "Your account is a key on this computer. Your 24 recovery words are the only way to move it to a phone or another computer."),
         h("button", { class: "btn", on: { click: showWords } }, icon("Key", 18), "Show recovery words"),
         words),
       h("div", { class: "card" },
-        h("h3", {}, "This PC"),
-        h("p", { class: "muted" }, "An account can be online on only one device at a time: its key is also its network address, so a phone and a PC using the same account keep knocking each other offline. To use both, give this PC its own account and connect the two with an invite."),
+        h("h3", {}, "This computer"),
+        h("p", { class: "muted" }, "An account can be online on only one device at a time: its key is also its network address, so a phone and a computer using the same account keep knocking each other offline. To use both, give this computer its own account and connect the two with an invite."),
         h("button", {
           class: "btn danger",
           on: {
             click: async () => {
-              if (await confirmDialog("Sign out of this PC?", "This removes the account, its feeds and its messages from this PC, and Hop restarts. Your phone and other people are not affected, and you can restore the account any time with its 24 recovery words.", "Sign out", true)) {
+              if (await confirmDialog("Sign out of this computer?", "This removes the account, its feeds and its messages from this computer, and Hop restarts. Your phone and other people are not affected, and you can restore the account any time with its 24 recovery words.", "Sign out", true)) {
                 const done = await attempt(async () => { await invoke("sign_out"); return true; });
                 if (done) location.replace(location.pathname); // back to the welcome screen
               }
             },
           },
-        }, "Sign out of this PC")),
+        }, "Sign out of this computer")),
       ),
       h("div", { class: "col" },
       h("div", { class: "card" },
         h("h3", {}, "Network"),
         kv("Status", status.online ? "Online" : "Offline"),
         kv("Connected peers", String(status.peers)),
-        kv("Feeds on this PC", String(status.feeds)),
+        kv("Feeds on this computer", String(status.feeds)),
         kv("Messages held", String(status.messages))),
       pubsCard(pubs, auto),
       soundCard(),

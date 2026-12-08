@@ -14,7 +14,7 @@ function welcome() {
   const restore = h("div", { class: "stack hidden" },
     words,
     h("p", { class: "muted small", style: { margin: 0 } },
-      "Heads up: an account can only be online on one device at a time. If this account is also open on your phone, the phone and this PC will keep knocking each other offline. Close Hop on the phone while you use the PC, or create a separate account here and connect the two with an invite."),
+      "Heads up: an account can only be online on one device at a time. If this account is also open on your phone, the phone and this computer will keep knocking each other offline. Close Hop on the phone while you use the computer, or create a separate account here and connect the two with an invite."),
     h("button", {
       class: "btn primary block",
       on: {
@@ -35,7 +35,7 @@ function welcome() {
       h("div", { class: "panel" },
         h("img", { class: "logo", src: "logo.png", alt: "" }),
         h("h1", {}, "Hop"),
-        h("p", { class: "muted" }, "A social network with no servers. Your account is a key on this PC, and your posts travel friend to friend."),
+        h("p", { class: "muted" }, "A social network with no servers. Your account is a key on this computer, and your posts travel friend to friend."),
         h("div", { class: "stack" },
           h("button", {
             class: "btn primary block",
@@ -112,7 +112,7 @@ async function drawSide() {
           h("div", { class: "row gap" },
             h("span", { style: { width: "9px", height: "9px", borderRadius: "50%", background: st.online ? "#2e9b57" : "var(--tertiary)" } }),
             h("b", {}, st.online ? "Online" : "Offline")),
-          h("div", { class: "muted small", style: { marginTop: "6px" } }, st.peers + (st.peers === 1 ? " peer" : " peers") + " · " + st.feeds + " feeds on this PC")));
+          h("div", { class: "muted small", style: { marginTop: "6px" } }, st.peers + (st.peers === 1 ? " peer" : " peers") + " · " + st.feeds + " feeds on this computer")));
     }
     return out;
   });

@@ -19,6 +19,10 @@ android:
   - changed-files:
       - any-glob-to-any-file:
           - android/**
+desktop:
+  - changed-files:
+      - any-glob-to-any-file:
+          - desktop/**
 pub:
   - changed-files:
       - any-glob-to-any-file:

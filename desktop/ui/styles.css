@@ -4,8 +4,9 @@
   --hairline: #E7E4DE; --accent: #FF5B2E; --on-accent: #111214; --accent-text: #C2410C; --accent-soft: #FFEDE6;
   --danger: #D7263D; --rim: rgba(17,18,20,.08); --scrim: rgba(17,18,20,.4);
   --like: #B2465E; --repost: #3D7F4A; --mention: #6E58A8;
-  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --display: "Segoe UI Variable Display", "Segoe UI Semibold", "Segoe UI", system-ui, sans-serif;
+  /* The system's own font on each OS: Segoe UI on Windows, San Francisco on macOS, Cantarell/Roboto on Linux. */
+  --font: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Inter", "Cantarell", "Roboto", "Helvetica Neue", sans-serif;
+  --display: system-ui, -apple-system, "Segoe UI Variable Display", "Segoe UI", "SF Pro Display", "Inter", "Cantarell", "Roboto", "Helvetica Neue", sans-serif;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {

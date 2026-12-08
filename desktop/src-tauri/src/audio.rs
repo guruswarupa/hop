@@ -1,4 +1,4 @@
-//! Voice calls: the microphone and speakers of the PC (WASAPI through cpal), joined to the core's
+//! Voice calls: the microphone and speakers of the computer (WASAPI, CoreAudio or ALSA through cpal), joined to the core's
 //! 48 kHz mono, 20 ms frames. The core does the encoding, the jitter buffer and the concealment;
 //! this turns whatever the sound card runs at into those frames and back.
 //!
@@ -12,10 +12,10 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use serde_json::json;
 use cpal::{FromSample, Sample, SampleFormat, SizedSample, Stream};
 use hop_core::HopNode;
 use hop_core::hop_net::MediaSink;
+use serde_json::json;
 
 const RATE: f32 = 48_000.0;
 const FRAME: usize = 960;
@@ -62,7 +62,10 @@ pub struct CallAudio {
 
 impl Default for CallAudio {
     fn default() -> Self {
-        CallAudio { shared: Arc::new(Shared::default()), running: Mutex::new(None) }
+        CallAudio {
+            shared: Arc::new(Shared::default()),
+            running: Mutex::new(None),
+        }
     }
 }
 
@@ -78,7 +81,12 @@ impl CallAudio {
     /// Opens the microphone and speakers for `call_id` and starts sending its audio. Anything that
     /// cannot be opened is passed to `report` (the window shows it), so a call without sound is never silent
     /// about why.
-    pub fn start(&self, node: Arc<HopNode>, call_id: String, report: Arc<dyn Fn(String) + Send + Sync>) {
+    pub fn start(
+        &self,
+        node: Arc<HopNode>,
+        call_id: String,
+        report: Arc<dyn Fn(String) + Send + Sync>,
+    ) {
         self.stop();
         *self.shared.call.lock().unwrap() = Some(call_id.clone());
         self.shared.play.lock().unwrap().clear();
@@ -87,22 +95,27 @@ impl CallAudio {
         let shared = self.shared.clone();
         let stop2 = stop.clone();
         // The streams live on their own thread: cpal streams must stay where they were made.
-        let thread = std::thread::Builder::new().name("hop-call-audio".into()).spawn(move || {
-            let (tx, rx) = mpsc::channel::<Vec<i16>>();
-            let streams = open_streams(shared, tx, &*report);
-            let id = call_id.clone();
-            let sender = std::thread::spawn(move || {
-                while let Ok(frame) = rx.recv() {
-                    let _ = node.call_send_audio(id.clone(), frame);
+        let thread = std::thread::Builder::new()
+            .name("hop-call-audio".into())
+            .spawn(move || {
+                let (tx, rx) = mpsc::channel::<Vec<i16>>();
+                let streams = open_streams(shared, tx, &*report);
+                let id = call_id.clone();
+                let sender = std::thread::spawn(move || {
+                    while let Ok(frame) = rx.recv() {
+                        let _ = node.call_send_audio(id.clone(), frame);
+                    }
+                });
+                while !stop2.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(50));
                 }
+                drop(streams); // closes the input stream, which ends the sender
+                let _ = sender.join();
             });
-            while !stop2.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            drop(streams); // closes the input stream, which ends the sender
-            let _ = sender.join();
+        *self.running.lock().unwrap() = thread.ok().map(|t| Running {
+            stop,
+            thread: Some(t),
         });
-        *self.running.lock().unwrap() = thread.ok().map(|t| Running { stop, thread: Some(t) });
     }
 
     pub fn stop(&self) {
@@ -117,7 +130,11 @@ impl CallAudio {
     }
 }
 
-fn open_streams(shared: Arc<Shared>, tx: mpsc::Sender<Vec<i16>>, report: &(dyn Fn(String) + Send + Sync)) -> (Option<Stream>, Option<Stream>) {
+fn open_streams(
+    shared: Arc<Shared>,
+    tx: mpsc::Sender<Vec<i16>>,
+    report: &(dyn Fn(String) + Send + Sync),
+) -> (Option<Stream>, Option<Stream>) {
     let host = cpal::default_host();
     let input = match host.default_input_device() {
         None => {
@@ -128,7 +145,9 @@ fn open_streams(shared: Arc<Shared>, tx: mpsc::Sender<Vec<i16>>, report: &(dyn F
             Ok(s) => Some(s),
             Err(e) => {
                 eprintln!("hop: microphone: {e}");
-                report(format!("Couldn't open the microphone ({e}). Check Windows Settings, Privacy, Microphone, and allow desktop apps."));
+                report(format!(
+                    "Couldn't open the microphone ({e}). Check Windows Settings, Privacy, Microphone, and allow desktop apps."
+                ));
                 None
             }
         },
@@ -150,13 +169,19 @@ fn open_streams(shared: Arc<Shared>, tx: mpsc::Sender<Vec<i16>>, report: &(dyn F
     (input, output)
 }
 
-/// The PC's default microphone and speakers, for the Settings page.
+/// The computer's default microphone and speakers, for the Settings page.
 pub fn describe() -> serde_json::Value {
     let host = cpal::default_host();
     let info = |d: Option<cpal::Device>, input: bool| -> serde_json::Value {
-        let Some(d) = d else { return serde_json::Value::Null };
+        let Some(d) = d else {
+            return serde_json::Value::Null;
+        };
         let name = d.name().unwrap_or_else(|_| "Unknown device".into());
-        let cfg = if input { d.default_input_config() } else { d.default_output_config() };
+        let cfg = if input {
+            d.default_input_config()
+        } else {
+            d.default_output_config()
+        };
         match cfg {
             Ok(c) => json!({ "name": name, "rate": c.sample_rate().0, "channels": c.channels() }),
             Err(e) => json!({ "name": name, "error": e.to_string() }),
@@ -167,7 +192,9 @@ pub fn describe() -> serde_json::Value {
 
 /// Plays a short beep on the default speakers so the person can tell whether they work.
 pub fn test_tone() -> Result<(), String> {
-    let dev = cpal::default_host().default_output_device().ok_or("No speakers or headphones found.")?;
+    let dev = cpal::default_host()
+        .default_output_device()
+        .ok_or("No speakers or headphones found.")?;
     let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
     let (channels, rate) = (cfg.channels() as usize, cfg.sample_rate().0 as f32);
     let conf = cfg.config();
@@ -182,7 +209,12 @@ pub fn test_tone() -> Result<(), String> {
     Ok(())
 }
 
-fn tone<T: SizedSample + FromSample<f32>>(dev: &cpal::Device, conf: &cpal::StreamConfig, channels: usize, rate: f32) -> Result<Stream, String> {
+fn tone<T: SizedSample + FromSample<f32>>(
+    dev: &cpal::Device,
+    conf: &cpal::StreamConfig,
+    channels: usize,
+    rate: f32,
+) -> Result<Stream, String> {
     let mut t = 0f32;
     dev.build_output_stream(
         conf,
@@ -204,7 +236,9 @@ fn tone<T: SizedSample + FromSample<f32>>(dev: &cpal::Device, conf: &cpal::Strea
 
 /// Listens to the default microphone for a moment and returns the loudest level heard, 0.0 to 1.0.
 pub fn mic_level() -> Result<f32, String> {
-    let dev = cpal::default_host().default_input_device().ok_or("No microphone found.")?;
+    let dev = cpal::default_host()
+        .default_input_device()
+        .ok_or("No microphone found.")?;
     let cfg = dev.default_input_config().map_err(|e| e.to_string())?;
     let conf = cfg.config();
     let peak = Arc::new(std::sync::atomic::AtomicU32::new(0));
@@ -220,7 +254,11 @@ pub fn mic_level() -> Result<f32, String> {
     Ok(f32::from_bits(peak.load(Ordering::Relaxed)).min(1.0))
 }
 
-fn level<T: SizedSample>(dev: &cpal::Device, conf: &cpal::StreamConfig, peak: Arc<std::sync::atomic::AtomicU32>) -> Result<Stream, String>
+fn level<T: SizedSample>(
+    dev: &cpal::Device,
+    conf: &cpal::StreamConfig,
+    peak: Arc<std::sync::atomic::AtomicU32>,
+) -> Result<Stream, String>
 where
     f32: FromSample<T>,
 {
@@ -297,7 +335,11 @@ fn build_out<T: SizedSample + FromSample<f32>>(
     Ok(stream)
 }
 
-fn input_stream(dev: &cpal::Device, shared: Arc<Shared>, tx: mpsc::Sender<Vec<i16>>) -> Result<Stream, String> {
+fn input_stream(
+    dev: &cpal::Device,
+    shared: Arc<Shared>,
+    tx: mpsc::Sender<Vec<i16>>,
+) -> Result<Stream, String> {
     let cfg = dev.default_input_config().map_err(|e| e.to_string())?;
     let (channels, rate) = (cfg.channels() as usize, cfg.sample_rate().0 as f32);
     let conf = cfg.config();
@@ -328,7 +370,8 @@ where
             conf,
             move |data: &[T], _| {
                 for frame in data.chunks(channels) {
-                    let x = frame.iter().map(|s| f32::from_sample(*s)).sum::<f32>() / channels as f32;
+                    let x =
+                        frame.iter().map(|s| f32::from_sample(*s)).sum::<f32>() / channels as f32;
                     while pos < 1.0 {
                         acc.push(prev + (x - prev) * pos);
                         pos += step;
@@ -340,7 +383,13 @@ where
                     let muted = shared.muted.load(Ordering::Relaxed);
                     let pcm: Vec<i16> = acc
                         .drain(..FRAME)
-                        .map(|v| if muted { 0 } else { (v * 32767.0).clamp(-32768.0, 32767.0) as i16 })
+                        .map(|v| {
+                            if muted {
+                                0
+                            } else {
+                                (v * 32767.0).clamp(-32768.0, 32767.0) as i16
+                            }
+                        })
                         .collect();
                     let _ = tx.send(pcm);
                 }

@@ -14,7 +14,7 @@ const REASON = {
   busy: "Busy right now",
   "no answer": "No answer",
   missed: "Missed call",
-  unreachable: "Couldn't reach them. They may be offline. If this account is also open on a phone, the phone and this PC knock each other off the network: close Hop on one of them, or use a separate account on this PC.",
+  unreachable: "Couldn't reach them. They may be offline. If this account is also open on a phone, the phone and this computer knock each other off the network: close Hop on one of them, or use a separate account on this computer.",
   refused: "Calls are for people within two hops",
   "connection lost": "Connection lost",
   hangup: "Call ended",
