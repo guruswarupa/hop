@@ -708,8 +708,48 @@ internal open class UniffiForeignFutureResultVoid(
 internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
     fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultVoid.UniffiByValue,)
 }
+internal interface UniffiCallbackInterfaceCallMediaListenerMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`callId`: RustBuffer.ByValue,`pcm`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceCallMediaListenerMethod1 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`callId`: RustBuffer.ByValue,`frame`: RustBuffer.ByValue,`keyframe`: Byte,`tsUs`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceCallMediaListenerMethod2 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`callId`: RustBuffer.ByValue,`kbps`: Int,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceCallMediaListenerMethod3 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`callId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceHopListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`event`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onAudio", "onVideo", "onBitrateHint", "onKeyframeRequest")
+internal open class UniffiVTableCallbackInterfaceCallMediaListener(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `onAudio`: UniffiCallbackInterfaceCallMediaListenerMethod0? = null,
+    @JvmField internal var `onVideo`: UniffiCallbackInterfaceCallMediaListenerMethod1? = null,
+    @JvmField internal var `onBitrateHint`: UniffiCallbackInterfaceCallMediaListenerMethod2? = null,
+    @JvmField internal var `onKeyframeRequest`: UniffiCallbackInterfaceCallMediaListenerMethod3? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `onAudio`: UniffiCallbackInterfaceCallMediaListenerMethod0? = null,
+        `onVideo`: UniffiCallbackInterfaceCallMediaListenerMethod1? = null,
+        `onBitrateHint`: UniffiCallbackInterfaceCallMediaListenerMethod2? = null,
+        `onKeyframeRequest`: UniffiCallbackInterfaceCallMediaListenerMethod3? = null,
+    ): UniffiVTableCallbackInterfaceCallMediaListener(`uniffiFree`,`uniffiClone`,`onAudio`,`onVideo`,`onBitrateHint`,`onKeyframeRequest`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceCallMediaListener) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `onAudio` = other.`onAudio`
+        `onVideo` = other.`onVideo`
+        `onBitrateHint` = other.`onBitrateHint`
+        `onKeyframeRequest` = other.`onKeyframeRequest`
+    }
+
 }
 @Structure.FieldOrder("uniffiFree", "uniffiClone", "onEvent")
 internal open class UniffiVTableCallbackInterfaceHopListener(
@@ -756,6 +796,28 @@ internal object IntegrityCheckingUniffiLib {
 
     internal fun ensureInitialized() = Unit
     external fun uniffi_hop_core_checksum_func_has_identity(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_call_accept(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_call_decline(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_call_end(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_call_request_keyframe(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_call_send_audio(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_call_send_video(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_call_set_camera(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_call_set_muted(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_call_start(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_call_stats(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_set_call_media_listener(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_accept_invite(
     ): Int
@@ -825,9 +887,53 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_unlike(
     ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_create_group(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_fetch_image(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_group_add(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_group_messages(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_group_remove(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_group_rename(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_groups(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_image(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_leave_group(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_notifications_grouped(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_post_with_images(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_reply_summary(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_send_group_message(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_set_auto_download_network(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_set_avatar(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_set_image_cache_limit(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_set_network_metered(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_storage_usage(
+    ): Int
     external fun uniffi_hop_core_checksum_constructor_hopnode_open(
     ): Int
     external fun uniffi_hop_core_checksum_constructor_hopnode_restore(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_callmedialistener_on_audio(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_callmedialistener_on_video(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_callmedialistener_on_bitrate_hint(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_callmedialistener_on_keyframe_request(
     ): Int
     external fun uniffi_hop_core_checksum_method_hoplistener_on_event(
     ): Int
@@ -848,6 +954,7 @@ internal object UniffiLib {
     init {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "hop"))
         uniffiEnsureInitialized()
+        uniffiCallbackInterfaceCallMediaListener.register(this)
         uniffiCallbackInterfaceHopListener.register(this)
         
     }
@@ -861,6 +968,28 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_hop_core_fn_constructor_hopnode_restore(`dataDir`: RustBuffer.ByValue,`mnemonic`: RustBuffer.ByValue,`config`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_hop_core_fn_method_hopnode_call_accept(`ptr`: Long,`callId`: RustBuffer.ByValue,`video`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_call_decline(`ptr`: Long,`callId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_call_end(`ptr`: Long,`callId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_call_request_keyframe(`ptr`: Long,`callId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_call_send_audio(`ptr`: Long,`callId`: RustBuffer.ByValue,`pcm`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_call_send_video(`ptr`: Long,`callId`: RustBuffer.ByValue,`frame`: RustBuffer.ByValue,`keyframe`: Byte,`tsUs`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_call_set_camera(`ptr`: Long,`callId`: RustBuffer.ByValue,`on`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_call_set_muted(`ptr`: Long,`callId`: RustBuffer.ByValue,`muted`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_call_start(`ptr`: Long,`feed`: RustBuffer.ByValue,`video`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_call_stats(`ptr`: Long,`callId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_set_call_media_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_accept_invite(`ptr`: Long,`code`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_block(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -928,6 +1057,44 @@ internal object UniffiLib {
     external fun uniffi_hop_core_fn_method_hopnode_unfollow(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_unlike(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_create_group(`ptr`: Long,`name`: RustBuffer.ByValue,`members`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_fetch_image(`ptr`: Long,`hash`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_group_add(`ptr`: Long,`groupId`: RustBuffer.ByValue,`members`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_group_messages(`ptr`: Long,`groupId`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_group_remove(`ptr`: Long,`groupId`: RustBuffer.ByValue,`members`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_group_rename(`ptr`: Long,`groupId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_groups(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_image(`ptr`: Long,`hash`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_leave_group(`ptr`: Long,`groupId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_notifications_grouped(`ptr`: Long,`limit`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_post_with_images(`ptr`: Long,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,`quote`: RustBuffer.ByValue,`images`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_reply_summary(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_send_group_message(`ptr`: Long,`groupId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_set_auto_download_network(`ptr`: Long,`on`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_set_avatar(`ptr`: Long,`image`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_set_image_cache_limit(`ptr`: Long,`bytes`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_set_network_metered(`ptr`: Long,`metered`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_storage_usage(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_init_callback_vtable_callmedialistener(`vtable`: UniffiVTableCallbackInterfaceCallMediaListener,
     ): Unit
     external fun uniffi_hop_core_fn_init_callback_vtable_hoplistener(`vtable`: UniffiVTableCallbackInterfaceHopListener,
     ): Unit
@@ -1055,6 +1222,39 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hop_core_checksum_func_has_identity() and 0xFFFF) != 19611) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_accept() and 0xFFFF) != 35225) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_decline() and 0xFFFF) != 65365) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_end() and 0xFFFF) != 64513) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_request_keyframe() and 0xFFFF) != 23096) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_send_audio() and 0xFFFF) != 42458) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_send_video() and 0xFFFF) != 55112) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_set_camera() and 0xFFFF) != 15004) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_set_muted() and 0xFFFF) != 63114) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_start() and 0xFFFF) != 61396) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_stats() and 0xFFFF) != 61046) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_set_call_media_listener() and 0xFFFF) != 6717) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_accept_invite() and 0xFFFF) != 49382) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1157,10 +1357,76 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hop_core_checksum_method_hopnode_unlike() and 0xFFFF) != 57283) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_create_group() and 0xFFFF) != 17944) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_fetch_image() and 0xFFFF) != 27447) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_group_add() and 0xFFFF) != 53112) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_group_messages() and 0xFFFF) != 45879) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_group_remove() and 0xFFFF) != 18552) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_group_rename() and 0xFFFF) != 38061) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_groups() and 0xFFFF) != 41888) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_image() and 0xFFFF) != 10322) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_leave_group() and 0xFFFF) != 65234) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_notifications_grouped() and 0xFFFF) != 26434) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_post_with_images() and 0xFFFF) != 6084) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_reply_summary() and 0xFFFF) != 20810) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_send_group_message() and 0xFFFF) != 38943) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_set_auto_download_network() and 0xFFFF) != 53851) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_set_avatar() and 0xFFFF) != 47487) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_set_image_cache_limit() and 0xFFFF) != 15071) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_set_network_metered() and 0xFFFF) != 40240) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_storage_usage() and 0xFFFF) != 40389) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hop_core_checksum_constructor_hopnode_open() and 0xFFFF) != 63211) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_constructor_hopnode_restore() and 0xFFFF) != 13334) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_callmedialistener_on_audio() and 0xFFFF) != 2978) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_callmedialistener_on_video() and 0xFFFF) != 7622) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_callmedialistener_on_bitrate_hint() and 0xFFFF) != 29901) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_callmedialistener_on_keyframe_request() and 0xFFFF) != 6815) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hoplistener_on_event() and 0xFFFF) != 20439) {
@@ -1384,6 +1650,56 @@ public object FfiConverterUByte: FfiConverter<UByte, Byte> {
 /**
  * @suppress
  */
+public object FfiConverterUShort: FfiConverter<UShort, Short> {
+    override fun lift(value: Short): UShort {
+        return value.toUShort()
+    }
+
+    fun lift(value: Int): UShort {
+        return value.toUShort()
+    }
+
+    override fun read(buf: ByteBuffer): UShort {
+        return lift(buf.getShort())
+    }
+
+    override fun lower(value: UShort): Short {
+        return value.toShort()
+    }
+
+    override fun allocationSize(value: UShort) = 2UL
+
+    override fun write(value: UShort, buf: ByteBuffer) {
+        buf.putShort(value.toShort())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterShort: FfiConverter<Short, Short> {
+    override fun lift(value: Short): Short {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Short {
+        return buf.getShort()
+    }
+
+    override fun lower(value: Short): Short {
+        return value
+    }
+
+    override fun allocationSize(value: Short) = 2UL
+
+    override fun write(value: Short, buf: ByteBuffer) {
+        buf.putShort(value)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterUInt: FfiConverter<UInt, Int> {
     override fun lift(value: Int): UInt {
         return value.toUInt()
@@ -1447,6 +1763,29 @@ public object FfiConverterLong: FfiConverter<Long, Long> {
 
     override fun write(value: Long, buf: ByteBuffer) {
         buf.putLong(value)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterFloat: FfiConverter<Float, Float> {
+    override fun lift(value: Float): Float {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Float {
+        return buf.getFloat()
+    }
+
+    override fun lower(value: Float): Float {
+        return value
+    }
+
+    override fun allocationSize(value: Float) = 4UL
+
+    override fun write(value: Float, buf: ByteBuffer) {
+        buf.putFloat(value)
     }
 }
 
@@ -1651,6 +1990,49 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
 public interface HopNodeInterface {
     
     /**
+     * Answers an incoming call (`video`: whether I send video).
+     */
+    fun `callAccept`(`callId`: kotlin.String, `video`: kotlin.Boolean)
+    
+    fun `callDecline`(`callId`: kotlin.String)
+    
+    /**
+     * Hangs up (or cancels an outgoing call that is still ringing).
+     */
+    fun `callEnd`(`callId`: kotlin.String)
+    
+    /**
+     * Asks the peer for a keyframe (e.g. my decoder lost sync).
+     */
+    fun `callRequestKeyframe`(`callId`: kotlin.String)
+    
+    /**
+     * 20 ms of 48 kHz mono PCM (960 samples).
+     */
+    fun `callSendAudio`(`callId`: kotlin.String, `pcm`: List<kotlin.Short>)
+    
+    /**
+     * One encoded H.264 access unit (Annex B).
+     */
+    fun `callSendVideo`(`callId`: kotlin.String, `frame`: kotlin.ByteArray, `keyframe`: kotlin.Boolean, `tsUs`: kotlin.Long)
+    
+    fun `callSetCamera`(`callId`: kotlin.String, `on`: kotlin.Boolean)
+    
+    fun `callSetMuted`(`callId`: kotlin.String, `muted`: kotlin.Boolean)
+    
+    /**
+     * Calls `feed` (who must be in my network and not blocked). Returns the call id.
+     */
+    fun `callStart`(`feed`: kotlin.String, `video`: kotlin.Boolean): kotlin.String
+    
+    fun `callStats`(`callId`: kotlin.String): CallStats
+    
+    /**
+     * Receives decoded audio and encoded video of every call.
+     */
+    fun `setCallMediaListener`(`listener`: CallMediaListener)
+    
+    /**
      * Accepts an invite: follows the inviter (or adds it as a pub), dials
      * it and waits briefly for confirmation. Returns the inviter.
      */
@@ -1749,6 +2131,85 @@ public interface HopNodeInterface {
     fun `unfollow`(`feed`: kotlin.String)
     
     fun `unlike`(`id`: kotlin.String)
+    
+    /**
+     * Creates a group with me as admin. Members (≤ 31 besides me) must be
+     * within my replication set and not blocked.
+     */
+    fun `createGroup`(`name`: kotlin.String, `members`: List<kotlin.String>): GroupView
+    
+    /**
+     * Downloads an image from whoever has it; `ImageReady` follows.
+     */
+    fun `fetchImage`(`hash`: kotlin.String)
+    
+    fun `groupAdd`(`groupId`: kotlin.String, `members`: List<kotlin.String>)
+    
+    /**
+     * The last `limit` messages and events of a group, oldest first; marks them read.
+     */
+    fun `groupMessages`(`groupId`: kotlin.String, `limit`: kotlin.UInt): List<GroupMessageView>
+    
+    /**
+     * Removes members. They get this message (so they know) but nothing after it.
+     */
+    fun `groupRemove`(`groupId`: kotlin.String, `members`: List<kotlin.String>)
+    
+    fun `groupRename`(`groupId`: kotlin.String, `name`: kotlin.String)
+    
+    /**
+     * My groups (current and former), most recently active first.
+     */
+    fun `groups`(): List<GroupView>
+    
+    /**
+     * The full image if held locally (never touches the network).
+     */
+    fun `image`(`hash`: kotlin.String): kotlin.ByteArray?
+    
+    fun `leaveGroup`(`groupId`: kotlin.String)
+    
+    /**
+     * Notifications folded for display: Like/Repost/Follow on the same
+     * target within 24 h become one group; everything else stands alone.
+     */
+    fun `notificationsGrouped`(`limit`: kotlin.UInt): List<NotificationGroup>
+    
+    /**
+     * Posts with up to 4 images (text may be empty when images are attached).
+     */
+    fun `postWithImages`(`text`: kotlin.String, `replyTo`: kotlin.String?, `quote`: kotlin.String?, `images`: List<ImageInput>): PostView
+    
+    /**
+     * Direct replies to `id` held locally: count, up to 3 recent authors, last time.
+     */
+    fun `replySummary`(`id`: kotlin.String): ReplySummary
+    
+    fun `sendGroupMessage`(`groupId`: kotlin.String, `text`: kotlin.String): GroupMessageView
+    
+    /**
+     * Also auto-download hop-2 ("network") images on unmetered networks.
+     */
+    fun `setAutoDownloadNetwork`(`on`: kotlin.Boolean)
+    
+    /**
+     * Sets (or with `None` clears) my profile photo: a square WebP (or
+     * JPEG/PNG) of at most 4096 bytes.
+     */
+    fun `setAvatar`(`image`: kotlin.ByteArray?)
+    
+    /**
+     * Byte limit of the cache of other people's images (default 200 MB).
+     * My own images are never evicted and do not count.
+     */
+    fun `setImageCacheLimit`(`bytes`: kotlin.ULong)
+    
+    /**
+     * The client reports whether the current network is metered.
+     */
+    fun `setNetworkMetered`(`metered`: kotlin.Boolean)
+    
+    fun `storageUsage`(): StorageUsage
     
     companion object
 }
@@ -1861,6 +2322,190 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
             }
         }
     }
+
+    
+    /**
+     * Answers an incoming call (`video`: whether I send video).
+     */
+    @Throws(HopException::class)override fun `callAccept`(`callId`: kotlin.String, `video`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_call_accept(
+        it,
+        
+        FfiConverterString.lower(`callId`),
+        FfiConverterBoolean.lower(`video`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(HopException::class)override fun `callDecline`(`callId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_call_decline(
+        it,
+        
+        FfiConverterString.lower(`callId`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Hangs up (or cancels an outgoing call that is still ringing).
+     */
+    @Throws(HopException::class)override fun `callEnd`(`callId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_call_end(
+        it,
+        
+        FfiConverterString.lower(`callId`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Asks the peer for a keyframe (e.g. my decoder lost sync).
+     */
+    @Throws(HopException::class)override fun `callRequestKeyframe`(`callId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_call_request_keyframe(
+        it,
+        
+        FfiConverterString.lower(`callId`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * 20 ms of 48 kHz mono PCM (960 samples).
+     */
+    @Throws(HopException::class)override fun `callSendAudio`(`callId`: kotlin.String, `pcm`: List<kotlin.Short>)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_call_send_audio(
+        it,
+        
+        FfiConverterString.lower(`callId`),
+        FfiConverterSequenceShort.lower(`pcm`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * One encoded H.264 access unit (Annex B).
+     */
+    @Throws(HopException::class)override fun `callSendVideo`(`callId`: kotlin.String, `frame`: kotlin.ByteArray, `keyframe`: kotlin.Boolean, `tsUs`: kotlin.Long)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_call_send_video(
+        it,
+        
+        FfiConverterString.lower(`callId`),
+        FfiConverterByteArray.lower(`frame`),
+        FfiConverterBoolean.lower(`keyframe`),
+        FfiConverterLong.lower(`tsUs`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(HopException::class)override fun `callSetCamera`(`callId`: kotlin.String, `on`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_call_set_camera(
+        it,
+        
+        FfiConverterString.lower(`callId`),
+        FfiConverterBoolean.lower(`on`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(HopException::class)override fun `callSetMuted`(`callId`: kotlin.String, `muted`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_call_set_muted(
+        it,
+        
+        FfiConverterString.lower(`callId`),
+        FfiConverterBoolean.lower(`muted`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Calls `feed` (who must be in my network and not blocked). Returns the call id.
+     */
+    @Throws(HopException::class)override fun `callStart`(`feed`: kotlin.String, `video`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_call_start(
+        it,
+        
+        FfiConverterString.lower(`feed`),
+        FfiConverterBoolean.lower(`video`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(HopException::class)override fun `callStats`(`callId`: kotlin.String): CallStats {
+            return FfiConverterTypeCallStats.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_call_stats(
+        it,
+        
+        FfiConverterString.lower(`callId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Receives decoded audio and encoded video of every call.
+     */override fun `setCallMediaListener`(`listener`: CallMediaListener)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_set_call_media_listener(
+        it,
+        
+        FfiConverterTypeCallMediaListener.lower(`listener`),_status)
+}
+    }
+    
+    
 
     
     /**
@@ -2394,6 +3039,315 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
     
 
     
+    /**
+     * Creates a group with me as admin. Members (≤ 31 besides me) must be
+     * within my replication set and not blocked.
+     */
+    @Throws(HopException::class)override fun `createGroup`(`name`: kotlin.String, `members`: List<kotlin.String>): GroupView {
+            return FfiConverterTypeGroupView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_create_group(
+        it,
+        
+        FfiConverterString.lower(`name`),
+        FfiConverterSequenceString.lower(`members`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Downloads an image from whoever has it; `ImageReady` follows.
+     */
+    @Throws(HopException::class)override fun `fetchImage`(`hash`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_fetch_image(
+        it,
+        
+        FfiConverterString.lower(`hash`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(HopException::class)override fun `groupAdd`(`groupId`: kotlin.String, `members`: List<kotlin.String>)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_group_add(
+        it,
+        
+        FfiConverterString.lower(`groupId`),
+        FfiConverterSequenceString.lower(`members`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The last `limit` messages and events of a group, oldest first; marks them read.
+     */
+    @Throws(HopException::class)override fun `groupMessages`(`groupId`: kotlin.String, `limit`: kotlin.UInt): List<GroupMessageView> {
+            return FfiConverterSequenceTypeGroupMessageView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_group_messages(
+        it,
+        
+        FfiConverterString.lower(`groupId`),
+        FfiConverterUInt.lower(`limit`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Removes members. They get this message (so they know) but nothing after it.
+     */
+    @Throws(HopException::class)override fun `groupRemove`(`groupId`: kotlin.String, `members`: List<kotlin.String>)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_group_remove(
+        it,
+        
+        FfiConverterString.lower(`groupId`),
+        FfiConverterSequenceString.lower(`members`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(HopException::class)override fun `groupRename`(`groupId`: kotlin.String, `name`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_group_rename(
+        it,
+        
+        FfiConverterString.lower(`groupId`),
+        FfiConverterString.lower(`name`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * My groups (current and former), most recently active first.
+     */
+    @Throws(HopException::class)override fun `groups`(): List<GroupView> {
+            return FfiConverterSequenceTypeGroupView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_groups(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The full image if held locally (never touches the network).
+     */override fun `image`(`hash`: kotlin.String): kotlin.ByteArray? {
+            return FfiConverterOptionalByteArray.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_image(
+        it,
+        
+        FfiConverterString.lower(`hash`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(HopException::class)override fun `leaveGroup`(`groupId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_leave_group(
+        it,
+        
+        FfiConverterString.lower(`groupId`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Notifications folded for display: Like/Repost/Follow on the same
+     * target within 24 h become one group; everything else stands alone.
+     */
+    @Throws(HopException::class)override fun `notificationsGrouped`(`limit`: kotlin.UInt): List<NotificationGroup> {
+            return FfiConverterSequenceTypeNotificationGroup.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_notifications_grouped(
+        it,
+        
+        FfiConverterUInt.lower(`limit`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Posts with up to 4 images (text may be empty when images are attached).
+     */
+    @Throws(HopException::class)override fun `postWithImages`(`text`: kotlin.String, `replyTo`: kotlin.String?, `quote`: kotlin.String?, `images`: List<ImageInput>): PostView {
+            return FfiConverterTypePostView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_post_with_images(
+        it,
+        
+        FfiConverterString.lower(`text`),
+        FfiConverterOptionalString.lower(`replyTo`),
+        FfiConverterOptionalString.lower(`quote`),
+        FfiConverterSequenceTypeImageInput.lower(`images`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Direct replies to `id` held locally: count, up to 3 recent authors, last time.
+     */
+    @Throws(HopException::class)override fun `replySummary`(`id`: kotlin.String): ReplySummary {
+            return FfiConverterTypeReplySummary.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_reply_summary(
+        it,
+        
+        FfiConverterString.lower(`id`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(HopException::class)override fun `sendGroupMessage`(`groupId`: kotlin.String, `text`: kotlin.String): GroupMessageView {
+            return FfiConverterTypeGroupMessageView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_send_group_message(
+        it,
+        
+        FfiConverterString.lower(`groupId`),
+        FfiConverterString.lower(`text`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Also auto-download hop-2 ("network") images on unmetered networks.
+     */
+    @Throws(HopException::class)override fun `setAutoDownloadNetwork`(`on`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_set_auto_download_network(
+        it,
+        
+        FfiConverterBoolean.lower(`on`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Sets (or with `None` clears) my profile photo: a square WebP (or
+     * JPEG/PNG) of at most 4096 bytes.
+     */
+    @Throws(HopException::class)override fun `setAvatar`(`image`: kotlin.ByteArray?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_set_avatar(
+        it,
+        
+        FfiConverterOptionalByteArray.lower(`image`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Byte limit of the cache of other people's images (default 200 MB).
+     * My own images are never evicted and do not count.
+     */
+    @Throws(HopException::class)override fun `setImageCacheLimit`(`bytes`: kotlin.ULong)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_set_image_cache_limit(
+        it,
+        
+        FfiConverterULong.lower(`bytes`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The client reports whether the current network is metered.
+     */override fun `setNetworkMetered`(`metered`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_set_network_metered(
+        it,
+        
+        FfiConverterBoolean.lower(`metered`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(HopException::class)override fun `storageUsage`(): StorageUsage {
+            return FfiConverterTypeStorageUsage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_storage_usage(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
 
     
 
@@ -2461,6 +3415,73 @@ public object FfiConverterTypeHopNode: FfiConverter<HopNode, Long> {
 
     override fun write(value: HopNode, buf: ByteBuffer) {
         buf.putLong(lower(value))
+    }
+}
+
+
+
+data class CallStats (
+    var `rttMs`: kotlin.UInt
+    , 
+    /**
+     * Audio packets lost (after the last second), percent.
+     */
+    var `lossPct`: kotlin.Float
+    , 
+    var `jitterMs`: kotlin.Float
+    , 
+    /**
+     * Receive rates over the last second.
+     */
+    var `audioKbps`: kotlin.UInt
+    , 
+    var `videoKbps`: kotlin.UInt
+    , 
+    /**
+     * True when the media path is direct (hole-punched), false via a relay.
+     */
+    var `direct`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCallStats: FfiConverterRustBuffer<CallStats> {
+    override fun read(buf: ByteBuffer): CallStats {
+        return CallStats(
+            FfiConverterUInt.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CallStats) = (
+            FfiConverterUInt.allocationSize(value.`rttMs`) +
+            FfiConverterFloat.allocationSize(value.`lossPct`) +
+            FfiConverterFloat.allocationSize(value.`jitterMs`) +
+            FfiConverterUInt.allocationSize(value.`audioKbps`) +
+            FfiConverterUInt.allocationSize(value.`videoKbps`) +
+            FfiConverterBoolean.allocationSize(value.`direct`)
+    )
+
+    override fun write(value: CallStats, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`rttMs`, buf)
+            FfiConverterFloat.write(value.`lossPct`, buf)
+            FfiConverterFloat.write(value.`jitterMs`, buf)
+            FfiConverterUInt.write(value.`audioKbps`, buf)
+            FfiConverterUInt.write(value.`videoKbps`, buf)
+            FfiConverterBoolean.write(value.`direct`, buf)
     }
 }
 
@@ -2557,6 +3578,262 @@ public object FfiConverterTypeConversationView: FfiConverterRustBuffer<Conversat
             FfiConverterString.write(value.`lastText`, buf)
             FfiConverterLong.write(value.`lastTs`, buf)
             FfiConverterUInt.write(value.`unread`, buf)
+    }
+}
+
+
+
+data class GroupMessageView (
+    var `id`: kotlin.String
+    , 
+    var `author`: ProfileView
+    , 
+    var `fromMe`: kotlin.Boolean
+    , 
+    /**
+     * Set for chat messages.
+     */
+    var `text`: kotlin.String?
+    , 
+    /**
+     * Set for membership events, e.g. "Maya added Kenji".
+     */
+    var `event`: kotlin.String?
+    , 
+    var `ts`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGroupMessageView: FfiConverterRustBuffer<GroupMessageView> {
+    override fun read(buf: ByteBuffer): GroupMessageView {
+        return GroupMessageView(
+            FfiConverterString.read(buf),
+            FfiConverterTypeProfileView.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GroupMessageView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterTypeProfileView.allocationSize(value.`author`) +
+            FfiConverterBoolean.allocationSize(value.`fromMe`) +
+            FfiConverterOptionalString.allocationSize(value.`text`) +
+            FfiConverterOptionalString.allocationSize(value.`event`) +
+            FfiConverterLong.allocationSize(value.`ts`)
+    )
+
+    override fun write(value: GroupMessageView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterTypeProfileView.write(value.`author`, buf)
+            FfiConverterBoolean.write(value.`fromMe`, buf)
+            FfiConverterOptionalString.write(value.`text`, buf)
+            FfiConverterOptionalString.write(value.`event`, buf)
+            FfiConverterLong.write(value.`ts`, buf)
+    }
+}
+
+
+
+data class GroupView (
+    /**
+     * 32 lowercase hex chars.
+     */
+    var `id`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    /**
+     * Current members (admin first).
+     */
+    var `members`: List<ProfileView>
+    , 
+    /**
+     * Feed id of the admin (creator).
+     */
+    var `admin`: kotlin.String
+    , 
+    var `lastText`: kotlin.String?
+    , 
+    var `lastTs`: kotlin.Long?
+    , 
+    var `unread`: kotlin.UInt
+    , 
+    var `iAmMember`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGroupView: FfiConverterRustBuffer<GroupView> {
+    override fun read(buf: ByteBuffer): GroupView {
+        return GroupView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypeProfileView.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GroupView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterSequenceTypeProfileView.allocationSize(value.`members`) +
+            FfiConverterString.allocationSize(value.`admin`) +
+            FfiConverterOptionalString.allocationSize(value.`lastText`) +
+            FfiConverterOptionalLong.allocationSize(value.`lastTs`) +
+            FfiConverterUInt.allocationSize(value.`unread`) +
+            FfiConverterBoolean.allocationSize(value.`iAmMember`)
+    )
+
+    override fun write(value: GroupView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterSequenceTypeProfileView.write(value.`members`, buf)
+            FfiConverterString.write(value.`admin`, buf)
+            FfiConverterOptionalString.write(value.`lastText`, buf)
+            FfiConverterOptionalLong.write(value.`lastTs`, buf)
+            FfiConverterUInt.write(value.`unread`, buf)
+            FfiConverterBoolean.write(value.`iAmMember`, buf)
+    }
+}
+
+
+
+/**
+ * An image to attach to a new post. `data`: WebP (or JPEG/PNG), long edge
+ * ≤ 1280 px, ≤ 200 KiB. `preview`: ≤ 32 px long edge, ≤ 1200 bytes.
+ * `mime`: "image/webp", "image/jpeg" or "image/png".
+ */
+data class ImageInput (
+    var `data`: kotlin.ByteArray
+    , 
+    var `preview`: kotlin.ByteArray
+    , 
+    var `width`: kotlin.UShort
+    , 
+    var `height`: kotlin.UShort
+    , 
+    var `mime`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeImageInput: FfiConverterRustBuffer<ImageInput> {
+    override fun read(buf: ByteBuffer): ImageInput {
+        return ImageInput(
+            FfiConverterByteArray.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ImageInput) = (
+            FfiConverterByteArray.allocationSize(value.`data`) +
+            FfiConverterByteArray.allocationSize(value.`preview`) +
+            FfiConverterUShort.allocationSize(value.`width`) +
+            FfiConverterUShort.allocationSize(value.`height`) +
+            FfiConverterString.allocationSize(value.`mime`)
+    )
+
+    override fun write(value: ImageInput, buf: ByteBuffer) {
+            FfiConverterByteArray.write(value.`data`, buf)
+            FfiConverterByteArray.write(value.`preview`, buf)
+            FfiConverterUShort.write(value.`width`, buf)
+            FfiConverterUShort.write(value.`height`, buf)
+            FfiConverterString.write(value.`mime`, buf)
+    }
+}
+
+
+
+/**
+ * An image attached to a post. `hash` is the lowercase hex blake3 of the
+ * full image; `available` means `image(hash)` returns it right now.
+ */
+data class ImageView (
+    var `hash`: kotlin.String
+    , 
+    var `width`: kotlin.UShort
+    , 
+    var `height`: kotlin.UShort
+    , 
+    var `preview`: kotlin.ByteArray
+    , 
+    var `available`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeImageView: FfiConverterRustBuffer<ImageView> {
+    override fun read(buf: ByteBuffer): ImageView {
+        return ImageView(
+            FfiConverterString.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ImageView) = (
+            FfiConverterString.allocationSize(value.`hash`) +
+            FfiConverterUShort.allocationSize(value.`width`) +
+            FfiConverterUShort.allocationSize(value.`height`) +
+            FfiConverterByteArray.allocationSize(value.`preview`) +
+            FfiConverterBoolean.allocationSize(value.`available`)
+    )
+
+    override fun write(value: ImageView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`hash`, buf)
+            FfiConverterUShort.write(value.`width`, buf)
+            FfiConverterUShort.write(value.`height`, buf)
+            FfiConverterByteArray.write(value.`preview`, buf)
+            FfiConverterBoolean.write(value.`available`, buf)
     }
 }
 
@@ -2662,6 +3939,94 @@ public object FfiConverterTypeNodeStatus: FfiConverterRustBuffer<NodeStatus> {
 
 
 
+/**
+ * Like/Repost/Follow notifications on the same target within 24 h, folded
+ * into one row ("Maya and 4 others liked your post"). High-priority kinds
+ * are never grouped (one group per notification).
+ */
+data class NotificationGroup (
+    /**
+     * Stable id: the id of the group's newest notification.
+     */
+    var `id`: kotlin.String
+    , 
+    var `kind`: NotificationKind
+    , 
+    var `priority`: NotificationPriority
+    , 
+    /**
+     * Most recent first, ≤ 5.
+     */
+    var `actors`: List<ProfileView>
+    , 
+    /**
+     * Distinct actors in the group.
+     */
+    var `actorCount`: kotlin.UInt
+    , 
+    var `post`: PostView?
+    , 
+    /**
+     * Time of the newest notification in the group.
+     */
+    var `ts`: kotlin.Long
+    , 
+    /**
+     * True when every notification in the group is read.
+     */
+    var `read`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNotificationGroup: FfiConverterRustBuffer<NotificationGroup> {
+    override fun read(buf: ByteBuffer): NotificationGroup {
+        return NotificationGroup(
+            FfiConverterString.read(buf),
+            FfiConverterTypeNotificationKind.read(buf),
+            FfiConverterTypeNotificationPriority.read(buf),
+            FfiConverterSequenceTypeProfileView.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterOptionalTypePostView.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NotificationGroup) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterTypeNotificationKind.allocationSize(value.`kind`) +
+            FfiConverterTypeNotificationPriority.allocationSize(value.`priority`) +
+            FfiConverterSequenceTypeProfileView.allocationSize(value.`actors`) +
+            FfiConverterUInt.allocationSize(value.`actorCount`) +
+            FfiConverterOptionalTypePostView.allocationSize(value.`post`) +
+            FfiConverterLong.allocationSize(value.`ts`) +
+            FfiConverterBoolean.allocationSize(value.`read`)
+    )
+
+    override fun write(value: NotificationGroup, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterTypeNotificationKind.write(value.`kind`, buf)
+            FfiConverterTypeNotificationPriority.write(value.`priority`, buf)
+            FfiConverterSequenceTypeProfileView.write(value.`actors`, buf)
+            FfiConverterUInt.write(value.`actorCount`, buf)
+            FfiConverterOptionalTypePostView.write(value.`post`, buf)
+            FfiConverterLong.write(value.`ts`, buf)
+            FfiConverterBoolean.write(value.`read`, buf)
+    }
+}
+
+
+
 data class NotificationView (
     var `id`: kotlin.String
     , 
@@ -2674,6 +4039,8 @@ data class NotificationView (
     var `ts`: kotlin.Long
     , 
     var `read`: kotlin.Boolean
+    , 
+    var `priority`: NotificationPriority
     
 ){
     
@@ -2696,6 +4063,7 @@ public object FfiConverterTypeNotificationView: FfiConverterRustBuffer<Notificat
             FfiConverterOptionalTypePostView.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterTypeNotificationPriority.read(buf),
         )
     }
 
@@ -2705,7 +4073,8 @@ public object FfiConverterTypeNotificationView: FfiConverterRustBuffer<Notificat
             FfiConverterTypeProfileView.allocationSize(value.`actor`) +
             FfiConverterOptionalTypePostView.allocationSize(value.`post`) +
             FfiConverterLong.allocationSize(value.`ts`) +
-            FfiConverterBoolean.allocationSize(value.`read`)
+            FfiConverterBoolean.allocationSize(value.`read`) +
+            FfiConverterTypeNotificationPriority.allocationSize(value.`priority`)
     )
 
     override fun write(value: NotificationView, buf: ByteBuffer) {
@@ -2715,6 +4084,7 @@ public object FfiConverterTypeNotificationView: FfiConverterRustBuffer<Notificat
             FfiConverterOptionalTypePostView.write(value.`post`, buf)
             FfiConverterLong.write(value.`ts`, buf)
             FfiConverterBoolean.write(value.`read`, buf)
+            FfiConverterTypeNotificationPriority.write(value.`priority`, buf)
     }
 }
 
@@ -2765,6 +4135,21 @@ data class PostView (
      * `likes_by` by the time of the like.
      */
     var `sortTs`: kotlin.Long
+    , 
+    /**
+     * Attached images (0..4).
+     */
+    var `images`: List<ImageView>
+    , 
+    /**
+     * For replies: the parent post, if held locally and visible.
+     */
+    var `parent`: QuotedPost?
+    , 
+    /**
+     * For replies: id of the thread's root post.
+     */
+    var `root`: kotlin.String?
     
 ){
     
@@ -2796,6 +4181,9 @@ public object FfiConverterTypePostView: FfiConverterRustBuffer<PostView> {
             FfiConverterOptionalTypeProfileView.read(buf),
             FfiConverterOptionalLong.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterSequenceTypeImageView.read(buf),
+            FfiConverterOptionalTypeQuotedPost.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -2814,7 +4202,10 @@ public object FfiConverterTypePostView: FfiConverterRustBuffer<PostView> {
             FfiConverterBoolean.allocationSize(value.`repostedByMe`) +
             FfiConverterOptionalTypeProfileView.allocationSize(value.`repostedBy`) +
             FfiConverterOptionalLong.allocationSize(value.`repostTs`) +
-            FfiConverterLong.allocationSize(value.`sortTs`)
+            FfiConverterLong.allocationSize(value.`sortTs`) +
+            FfiConverterSequenceTypeImageView.allocationSize(value.`images`) +
+            FfiConverterOptionalTypeQuotedPost.allocationSize(value.`parent`) +
+            FfiConverterOptionalString.allocationSize(value.`root`)
     )
 
     override fun write(value: PostView, buf: ByteBuffer) {
@@ -2833,6 +4224,9 @@ public object FfiConverterTypePostView: FfiConverterRustBuffer<PostView> {
             FfiConverterOptionalTypeProfileView.write(value.`repostedBy`, buf)
             FfiConverterOptionalLong.write(value.`repostTs`, buf)
             FfiConverterLong.write(value.`sortTs`, buf)
+            FfiConverterSequenceTypeImageView.write(value.`images`, buf)
+            FfiConverterOptionalTypeQuotedPost.write(value.`parent`, buf)
+            FfiConverterOptionalString.write(value.`root`, buf)
     }
 }
 
@@ -2866,6 +4260,12 @@ data class ProfileView (
     var `followsMe`: kotlin.Boolean
     , 
     var `blocked`: kotlin.Boolean
+    , 
+    /**
+     * Latest profile photo (WebP/JPEG/PNG, ≤ 4 KiB); `None` = use the
+     * generated avatar.
+     */
+    var `avatarImage`: kotlin.ByteArray?
     
 ){
     
@@ -2896,6 +4296,7 @@ public object FfiConverterTypeProfileView: FfiConverterRustBuffer<ProfileView> {
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalByteArray.read(buf),
         )
     }
 
@@ -2913,7 +4314,8 @@ public object FfiConverterTypeProfileView: FfiConverterRustBuffer<ProfileView> {
             FfiConverterBoolean.allocationSize(value.`isMe`) +
             FfiConverterBoolean.allocationSize(value.`iFollow`) +
             FfiConverterBoolean.allocationSize(value.`followsMe`) +
-            FfiConverterBoolean.allocationSize(value.`blocked`)
+            FfiConverterBoolean.allocationSize(value.`blocked`) +
+            FfiConverterOptionalByteArray.allocationSize(value.`avatarImage`)
     )
 
     override fun write(value: ProfileView, buf: ByteBuffer) {
@@ -2931,6 +4333,7 @@ public object FfiConverterTypeProfileView: FfiConverterRustBuffer<ProfileView> {
             FfiConverterBoolean.write(value.`iFollow`, buf)
             FfiConverterBoolean.write(value.`followsMe`, buf)
             FfiConverterBoolean.write(value.`blocked`, buf)
+            FfiConverterOptionalByteArray.write(value.`avatarImage`, buf)
     }
 }
 
@@ -2984,6 +4387,58 @@ public object FfiConverterTypeQuotedPost: FfiConverterRustBuffer<QuotedPost> {
 
 
 
+data class ReplySummary (
+    /**
+     * Direct replies held locally (not deleted, not blocked).
+     */
+    var `count`: kotlin.UInt
+    , 
+    /**
+     * Authors of the most recent replies, newest first, distinct, ≤ 3.
+     */
+    var `recentAuthors`: List<ProfileView>
+    , 
+    /**
+     * Time of the newest reply (0 if none).
+     */
+    var `lastTs`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeReplySummary: FfiConverterRustBuffer<ReplySummary> {
+    override fun read(buf: ByteBuffer): ReplySummary {
+        return ReplySummary(
+            FfiConverterUInt.read(buf),
+            FfiConverterSequenceTypeProfileView.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ReplySummary) = (
+            FfiConverterUInt.allocationSize(value.`count`) +
+            FfiConverterSequenceTypeProfileView.allocationSize(value.`recentAuthors`) +
+            FfiConverterLong.allocationSize(value.`lastTs`)
+    )
+
+    override fun write(value: ReplySummary, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`count`, buf)
+            FfiConverterSequenceTypeProfileView.write(value.`recentAuthors`, buf)
+            FfiConverterLong.write(value.`lastTs`, buf)
+    }
+}
+
+
+
 data class SearchResults (
     var `people`: List<ProfileView>
     , 
@@ -3017,6 +4472,66 @@ public object FfiConverterTypeSearchResults: FfiConverterRustBuffer<SearchResult
     override fun write(value: SearchResults, buf: ByteBuffer) {
             FfiConverterSequenceTypeProfileView.write(value.`people`, buf)
             FfiConverterSequenceTypePostView.write(value.`posts`, buf)
+    }
+}
+
+
+
+data class StorageUsage (
+    /**
+     * The feed database on disk.
+     */
+    var `feedsBytes`: kotlin.ULong
+    , 
+    /**
+     * All image blobs (mine and cached).
+     */
+    var `imagesBytes`: kotlin.ULong
+    , 
+    /**
+     * My own images (pinned, never evicted).
+     */
+    var `ownImagesBytes`: kotlin.ULong
+    , 
+    /**
+     * Cache limit for other people's images.
+     */
+    var `limitBytes`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeStorageUsage: FfiConverterRustBuffer<StorageUsage> {
+    override fun read(buf: ByteBuffer): StorageUsage {
+        return StorageUsage(
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: StorageUsage) = (
+            FfiConverterULong.allocationSize(value.`feedsBytes`) +
+            FfiConverterULong.allocationSize(value.`imagesBytes`) +
+            FfiConverterULong.allocationSize(value.`ownImagesBytes`) +
+            FfiConverterULong.allocationSize(value.`limitBytes`)
+    )
+
+    override fun write(value: StorageUsage, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`feedsBytes`, buf)
+            FfiConverterULong.write(value.`imagesBytes`, buf)
+            FfiConverterULong.write(value.`ownImagesBytes`, buf)
+            FfiConverterULong.write(value.`limitBytes`, buf)
     }
 }
 
@@ -3062,6 +4577,139 @@ public object FfiConverterTypeThreadView: FfiConverterRustBuffer<ThreadView> {
             FfiConverterSequenceTypePostView.write(value.`replies`, buf)
     }
 }
+
+
+
+sealed class CallState {
+    
+    object Outgoing : CallState()
+    
+    
+    object Ringing : CallState()
+    
+    
+    object Incoming : CallState()
+    
+    
+    object Connecting : CallState()
+    
+    
+    object Active : CallState()
+    
+    
+    /**
+     * `reason`: "hangup", "ended", "declined", "busy", "no answer", "missed",
+     * "unreachable", "refused", "connection lost".
+     */
+    data class Ended(
+        val `reason`: kotlin.String) : CallState()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCallState : FfiConverterRustBuffer<CallState>{
+    override fun read(buf: ByteBuffer): CallState {
+        return when(buf.getInt()) {
+            1 -> CallState.Outgoing
+            2 -> CallState.Ringing
+            3 -> CallState.Incoming
+            4 -> CallState.Connecting
+            5 -> CallState.Active
+            6 -> CallState.Ended(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: CallState): ULong = when(value) {
+        is CallState.Outgoing -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is CallState.Ringing -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is CallState.Incoming -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is CallState.Connecting -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is CallState.Active -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is CallState.Ended -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`reason`)
+            )
+        }
+    }
+
+    override fun write(value: CallState, buf: ByteBuffer) {
+        when(value) {
+            is CallState.Outgoing -> {
+                buf.putInt(1)
+                Unit
+            }
+            is CallState.Ringing -> {
+                buf.putInt(2)
+                Unit
+            }
+            is CallState.Incoming -> {
+                buf.putInt(3)
+                Unit
+            }
+            is CallState.Connecting -> {
+                buf.putInt(4)
+                Unit
+            }
+            is CallState.Active -> {
+                buf.putInt(5)
+                Unit
+            }
+            is CallState.Ended -> {
+                buf.putInt(6)
+                FfiConverterString.write(value.`reason`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
 
 
 
@@ -3225,6 +4873,53 @@ sealed class HopEvent {
     object StatusChanged : HopEvent()
     
     
+    /**
+     * Newer profiles (name, bio or photo) of these feeds were ingested.
+     */
+    data class ProfilesChanged(
+        val `feeds`: List<kotlin.String>) : HopEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The image is now available through `image(hash)`.
+     */
+    data class ImageReady(
+        val `hash`: kotlin.String) : HopEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class GroupsChanged(
+        val `groupId`: kotlin.String) : HopEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class CallState(
+        val `callId`: kotlin.String, 
+        val `peer`: kotlin.String, 
+        val `state`: uniffi.hop.CallState, 
+        val `video`: kotlin.Boolean, 
+        val `remoteMuted`: kotlin.Boolean, 
+        val `remoteCameraOn`: kotlin.Boolean) : HopEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -3247,6 +4942,23 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 FfiConverterString.read(buf),
                 )
             4 -> HopEvent.StatusChanged
+            5 -> HopEvent.ProfilesChanged(
+                FfiConverterSequenceString.read(buf),
+                )
+            6 -> HopEvent.ImageReady(
+                FfiConverterString.read(buf),
+                )
+            7 -> HopEvent.GroupsChanged(
+                FfiConverterString.read(buf),
+                )
+            8 -> HopEvent.CallState(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterTypeCallState.read(buf),
+                FfiConverterBoolean.read(buf),
+                FfiConverterBoolean.read(buf),
+                FfiConverterBoolean.read(buf),
+                )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -3277,6 +4989,39 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 4UL
             )
         }
+        is HopEvent.ProfilesChanged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterSequenceString.allocationSize(value.`feeds`)
+            )
+        }
+        is HopEvent.ImageReady -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`hash`)
+            )
+        }
+        is HopEvent.GroupsChanged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`groupId`)
+            )
+        }
+        is HopEvent.CallState -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`callId`)
+                + FfiConverterString.allocationSize(value.`peer`)
+                + FfiConverterTypeCallState.allocationSize(value.`state`)
+                + FfiConverterBoolean.allocationSize(value.`video`)
+                + FfiConverterBoolean.allocationSize(value.`remoteMuted`)
+                + FfiConverterBoolean.allocationSize(value.`remoteCameraOn`)
+            )
+        }
     }
 
     override fun write(value: HopEvent, buf: ByteBuffer) {
@@ -3298,6 +5043,31 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 buf.putInt(4)
                 Unit
             }
+            is HopEvent.ProfilesChanged -> {
+                buf.putInt(5)
+                FfiConverterSequenceString.write(value.`feeds`, buf)
+                Unit
+            }
+            is HopEvent.ImageReady -> {
+                buf.putInt(6)
+                FfiConverterString.write(value.`hash`, buf)
+                Unit
+            }
+            is HopEvent.GroupsChanged -> {
+                buf.putInt(7)
+                FfiConverterString.write(value.`groupId`, buf)
+                Unit
+            }
+            is HopEvent.CallState -> {
+                buf.putInt(8)
+                FfiConverterString.write(value.`callId`, buf)
+                FfiConverterString.write(value.`peer`, buf)
+                FfiConverterTypeCallState.write(value.`state`, buf)
+                FfiConverterBoolean.write(value.`video`, buf)
+                FfiConverterBoolean.write(value.`remoteMuted`, buf)
+                FfiConverterBoolean.write(value.`remoteCameraOn`, buf)
+                Unit
+            }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
     }
 }
@@ -3315,7 +5085,11 @@ enum class NotificationKind {
     MENTION,
     FOLLOW,
     QUOTE,
-    INVITE_ACCEPTED;
+    INVITE_ACCEPTED,
+    /**
+     * Someone added me to a group chat.
+     */
+    GROUP_MESSAGE;
 
     
 
@@ -3342,6 +5116,176 @@ public object FfiConverterTypeNotificationKind: FfiConverterRustBuffer<Notificat
 }
 
 
+
+
+
+
+enum class NotificationPriority {
+    
+    /**
+     * Reply, mention, quote.
+     */
+    HIGH,
+    /**
+     * Follow, invite accepted, added to a group.
+     */
+    MEDIUM,
+    /**
+     * Like, repost.
+     */
+    LOW;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNotificationPriority: FfiConverterRustBuffer<NotificationPriority> {
+    override fun read(buf: ByteBuffer) = try {
+        NotificationPriority.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NotificationPriority) = 4UL
+
+    override fun write(value: NotificationPriority, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+
+/**
+ * Receives call media. Called from a dedicated thread per call.
+ */
+public interface CallMediaListener {
+    
+    /**
+     * 960 samples (20 ms, 48 kHz mono) of decoded audio, every 20 ms.
+     */
+    fun `onAudio`(`callId`: kotlin.String, `pcm`: List<kotlin.Short>)
+    
+    /**
+     * One encoded H.264 access unit from the peer, in order.
+     */
+    fun `onVideo`(`callId`: kotlin.String, `frame`: kotlin.ByteArray, `keyframe`: kotlin.Boolean, `tsUs`: kotlin.Long)
+    
+    /**
+     * Suggested video encoder bitrate (300–1200 kbps).
+     */
+    fun `onBitrateHint`(`callId`: kotlin.String, `kbps`: kotlin.UInt)
+    
+    /**
+     * Produce a keyframe as soon as possible (peer lost sync, or frames
+     * were dropped under congestion).
+     */
+    fun `onKeyframeRequest`(`callId`: kotlin.String)
+    
+    companion object
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceCallMediaListener {
+    internal object `onAudio`: UniffiCallbackInterfaceCallMediaListenerMethod0 {
+        override fun callback(`uniffiHandle`: Long,`callId`: RustBuffer.ByValue,`pcm`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeCallMediaListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onAudio`(
+                    FfiConverterString.lift(`callId`),
+                    FfiConverterSequenceShort.lift(`pcm`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onVideo`: UniffiCallbackInterfaceCallMediaListenerMethod1 {
+        override fun callback(`uniffiHandle`: Long,`callId`: RustBuffer.ByValue,`frame`: RustBuffer.ByValue,`keyframe`: Byte,`tsUs`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeCallMediaListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onVideo`(
+                    FfiConverterString.lift(`callId`),
+                    FfiConverterByteArray.lift(`frame`),
+                    FfiConverterBoolean.lift(`keyframe`),
+                    FfiConverterLong.lift(`tsUs`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onBitrateHint`: UniffiCallbackInterfaceCallMediaListenerMethod2 {
+        override fun callback(`uniffiHandle`: Long,`callId`: RustBuffer.ByValue,`kbps`: Int,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeCallMediaListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onBitrateHint`(
+                    FfiConverterString.lift(`callId`),
+                    FfiConverterUInt.lift(`kbps`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onKeyframeRequest`: UniffiCallbackInterfaceCallMediaListenerMethod3 {
+        override fun callback(`uniffiHandle`: Long,`callId`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeCallMediaListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onKeyframeRequest`(
+                    FfiConverterString.lift(`callId`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeCallMediaListener.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeCallMediaListener.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceCallMediaListener.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `onAudio`,
+        `onVideo`,
+        `onBitrateHint`,
+        `onKeyframeRequest`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_hop_core_fn_init_callback_vtable_callmedialistener(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypeCallMediaListener: FfiConverterCallbackInterface<CallMediaListener>()
 
 
 
@@ -3505,6 +5449,38 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
 /**
  * @suppress
  */
+public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteArray?> {
+    override fun read(buf: ByteBuffer): kotlin.ByteArray? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterByteArray.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.ByteArray?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterByteArray.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.ByteArray?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterByteArray.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypePostView: FfiConverterRustBuffer<PostView?> {
     override fun read(buf: ByteBuffer): PostView? {
         if (buf.get().toInt() == 0) {
@@ -3601,6 +5577,34 @@ public object FfiConverterOptionalTypeQuotedPost: FfiConverterRustBuffer<QuotedP
 /**
  * @suppress
  */
+public object FfiConverterSequenceShort: FfiConverterRustBuffer<List<kotlin.Short>> {
+    override fun read(buf: ByteBuffer): List<kotlin.Short> {
+        val len = buf.getInt()
+        return List<kotlin.Short>(len) {
+            FfiConverterShort.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.Short>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterShort.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.Short>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterShort.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
     override fun read(buf: ByteBuffer): List<kotlin.String> {
         val len = buf.getInt()
@@ -3675,6 +5679,146 @@ public object FfiConverterSequenceTypeConversationView: FfiConverterRustBuffer<L
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeConversationView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeGroupMessageView: FfiConverterRustBuffer<List<GroupMessageView>> {
+    override fun read(buf: ByteBuffer): List<GroupMessageView> {
+        val len = buf.getInt()
+        return List<GroupMessageView>(len) {
+            FfiConverterTypeGroupMessageView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<GroupMessageView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeGroupMessageView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<GroupMessageView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeGroupMessageView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeGroupView: FfiConverterRustBuffer<List<GroupView>> {
+    override fun read(buf: ByteBuffer): List<GroupView> {
+        val len = buf.getInt()
+        return List<GroupView>(len) {
+            FfiConverterTypeGroupView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<GroupView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeGroupView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<GroupView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeGroupView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeImageInput: FfiConverterRustBuffer<List<ImageInput>> {
+    override fun read(buf: ByteBuffer): List<ImageInput> {
+        val len = buf.getInt()
+        return List<ImageInput>(len) {
+            FfiConverterTypeImageInput.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ImageInput>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeImageInput.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ImageInput>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeImageInput.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeImageView: FfiConverterRustBuffer<List<ImageView>> {
+    override fun read(buf: ByteBuffer): List<ImageView> {
+        val len = buf.getInt()
+        return List<ImageView>(len) {
+            FfiConverterTypeImageView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ImageView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeImageView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ImageView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeImageView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeNotificationGroup: FfiConverterRustBuffer<List<NotificationGroup>> {
+    override fun read(buf: ByteBuffer): List<NotificationGroup> {
+        val len = buf.getInt()
+        return List<NotificationGroup>(len) {
+            FfiConverterTypeNotificationGroup.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NotificationGroup>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNotificationGroup.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NotificationGroup>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNotificationGroup.write(it, buf)
         }
     }
 }
