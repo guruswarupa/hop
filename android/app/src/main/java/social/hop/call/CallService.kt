@@ -23,31 +23,34 @@ class CallService : android.app.Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val call = current
-        if (call == null) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        // Every startForegroundService() must be answered with startForeground(), even when the
+        // call has already ended (a busy or declined call can end before this runs). Skipping it,
+        // or stopService() before it, kills the app with ForegroundServiceDidNotStartInTimeException.
         CallNotifications.createChannels(this)
-        val type = if (Build.VERSION.SDK_INT >= 30) {
-            var t = 0
-            if (granted(this, Manifest.permission.RECORD_AUDIO)) t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            if (call.cameraOn && granted(this, Manifest.permission.CAMERA)) t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-            if (t == 0 && Build.VERSION.SDK_INT >= 34) t = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            t
-        } else 0
-        val ok = runCatching { ServiceCompat.startForeground(this, CallNotifications.ID_ONGOING, notification(this, call), type) }.isSuccess
-        if (!ok) stopSelf()
+        val call = current
+        val ok = runCatching {
+            ServiceCompat.startForeground(this, CallNotifications.ID_ONGOING, notification(this, call), foregroundType(this, call))
+        }.isSuccess
+        if (pending > 0) pending--
+        if (call == null || !ok) {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
         return START_NOT_STICKY
     }
 
     companion object {
         @Volatile private var current: CallUi? = null
 
+        /** startForegroundService() calls that onStartCommand() hasn't answered yet (main thread). */
+        @Volatile internal var pending = 0
+            private set
+
         fun start(context: Context?, call: CallUi) {
             context ?: return
             current = call
-            runCatching { ContextCompat.startForegroundService(context, Intent(context, CallService::class.java)) }
+            val started = runCatching { ContextCompat.startForegroundService(context, Intent(context, CallService::class.java)) }.isSuccess
+            if (started) pending++
         }
 
         /** Refreshes the notification, and the service type when the camera changes. */
@@ -65,12 +68,33 @@ class CallService : android.app.Service() {
         fun stop(context: Context?) {
             current = null
             context ?: return
+            // A start still in flight must reach startForeground() first; onStartCommand() sees no
+            // call and stops the service itself.
+            if (pending > 0) return
             runCatching { context.stopService(Intent(context, CallService::class.java)) }
+        }
+
+        private fun foregroundType(context: Context, call: CallUi?): Int {
+            if (Build.VERSION.SDK_INT < 30) return 0
+            var t = 0
+            if (granted(context, Manifest.permission.RECORD_AUDIO)) t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            if (call?.cameraOn == true && granted(context, Manifest.permission.CAMERA)) t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            if (t == 0 && Build.VERSION.SDK_INT >= 34) t = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            return t
         }
 
         private fun granted(context: Context, perm: String) = ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
 
-        private fun notification(context: Context, call: CallUi): Notification {
+        private fun notification(context: Context, call: CallUi?): Notification {
+            if (call == null) {
+                // Only shown for the instant between startForeground() and stopForeground().
+                return NotificationCompat.Builder(context, CallNotifications.CHANNEL_ONGOING)
+                    .setSmallIcon(R.drawable.ic_stat_hop)
+                    .setContentTitle("Call ended")
+                    .setSilent(true)
+                    .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .build()
+            }
             val person = CallNotifications.person(context, call.peer)
             val text = when (call.state) {
                 CallState.Outgoing -> "Calling…"
