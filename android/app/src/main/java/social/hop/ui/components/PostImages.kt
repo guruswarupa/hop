@@ -11,7 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
@@ -70,32 +70,35 @@ fun PostImages(images: List<PostImage>, modifier: Modifier = Modifier, postId: S
     val container = LocalAppContainer.current
     val open: (Int) -> Unit = { i -> container.images.viewer.value = ViewerRequest(images, i) }
     val c = HopTheme.colors
-    BoxWithConstraints(
+    // A plain Box, not BoxWithConstraints: rows with thread connectors measure
+    // their content with IntrinsicSize.Min, and SubcomposeLayout (BoxWithConstraints)
+    // throws on intrinsic measurement, which crashed the feed on any reply to a
+    // post with images.
+    Box(
         modifier
             .fillMaxWidth()
             .clip(ImageShape)
             .border(1.dp, c.hairline, ImageShape)
             .testTag("images-$postId"),
     ) {
-        val w = maxWidth
         when (images.size) {
             1 -> {
                 val img = images[0]
                 val aspect = (img.width.toFloat() / img.height.coerceAtLeast(1)).coerceIn(0.8f, 1.9f)
-                ImageTile(img, Modifier.fillMaxWidth().height(minOf(w / aspect, 420.dp)), 0, open)
+                ImageTile(img, Modifier.fillMaxWidth().heightFromWidth { w -> minOf(w / aspect, 420.dp) }, 0, open)
             }
-            2 -> Row(Modifier.height(w * 0.6f), horizontalArrangement = Arrangement.spacedBy(Gap)) {
+            2 -> Row(Modifier.fillMaxWidth().heightFromWidth { it * 0.6f }, horizontalArrangement = Arrangement.spacedBy(Gap)) {
                 ImageTile(images[0], Modifier.weight(1f).fillMaxHeight(), 0, open)
                 ImageTile(images[1], Modifier.weight(1f).fillMaxHeight(), 1, open)
             }
-            3 -> Row(Modifier.height(w * 0.62f), horizontalArrangement = Arrangement.spacedBy(Gap)) {
+            3 -> Row(Modifier.fillMaxWidth().heightFromWidth { it * 0.62f }, horizontalArrangement = Arrangement.spacedBy(Gap)) {
                 ImageTile(images[0], Modifier.weight(1f).fillMaxHeight(), 0, open)
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(Gap)) {
                     ImageTile(images[1], Modifier.weight(1f).fillMaxWidth(), 1, open)
                     ImageTile(images[2], Modifier.weight(1f).fillMaxWidth(), 2, open)
                 }
             }
-            else -> Column(Modifier.height(w * 0.66f), verticalArrangement = Arrangement.spacedBy(Gap)) {
+            else -> Column(Modifier.fillMaxWidth().heightFromWidth { it * 0.66f }, verticalArrangement = Arrangement.spacedBy(Gap)) {
                 for (r in 0 until 2) {
                     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Gap)) {
                         ImageTile(images[r * 2], Modifier.weight(1f).fillMaxHeight(), r * 2, open)
@@ -106,6 +109,18 @@ fun PostImages(images: List<PostImage>, modifier: Modifier = Modifier, postId: S
         }
     }
 }
+
+/**
+ * Sizes the element to the incoming max width and a height computed from it.
+ * Unlike BoxWithConstraints this answers intrinsic-size queries.
+ */
+internal fun Modifier.heightFromWidth(height: (androidx.compose.ui.unit.Dp) -> androidx.compose.ui.unit.Dp): Modifier =
+    this.layout { measurable, constraints ->
+        val w = if (constraints.hasBoundedWidth) constraints.maxWidth else constraints.minWidth
+        val h = height(w.toDp()).roundToPx().coerceIn(constraints.minHeight, constraints.maxHeight)
+        val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
+        layout(w, h) { placeable.place(0, 0) }
+    }
 
 /**
  * One image: the blurred preview draws at once, then the full image cross-fades

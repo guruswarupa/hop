@@ -189,6 +189,32 @@ class V02FlowTest {
         rule.waitUntil(25_000) { rule.onAllNodesWithTag("images-${post.id}", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    /** Regression: a reply under a post with images made the feed measure the images'
+     *  BoxWithConstraints intrinsically (thread connector rows) and crashed the app. */
+    @Test
+    fun replyUnderAPostWithImagesDoesNotCrashTheFeed() {
+        start()
+        rule.onNodeWithTag("compose-fab").performClick()
+        waitTag("compose-field")
+        rule.onNodeWithTag("add-images").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithTag("attachment").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("compose-field").performTextInput("Pictures, then a reply")
+        rule.waitUntil(30_000) { rule.onAllNodes(hasTestTag("send-post") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("send-post").performClick()
+        val me = runBlocking { backend.me() }
+        rule.waitUntil(15_000) { runBlocking { backend.postsBy(me.feed, 5) }.any { it.text == "Pictures, then a reply" } }
+        val post = runBlocking { backend.postsBy(me.feed, 5) }.first { it.text == "Pictures, then a reply" }
+        waitTag("compose-fab", 15_000)
+        rule.onNodeWithTag("reply-${post.id}", useUnmergedTree = true).performClick()
+        waitTag("compose-field")
+        rule.onNodeWithTag("compose-field").performTextInput("And a reply under it")
+        rule.waitUntil(10_000) { rule.onAllNodes(hasTestTag("send-post") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("send-post").performClick()
+        // Home now shows the post with its reply below: the row with images is measured intrinsically.
+        rule.waitUntil(20_000) { rule.onAllNodesWithTag("thread-${post.id}", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(20_000) { rule.onAllNodesWithTag("images-${post.id}", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     @Test
     fun createAGroupAndSendAMessage() {
         start()
