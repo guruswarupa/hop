@@ -1,0 +1,157 @@
+//! Schema migrations. Each entry is applied once, in order, inside a transaction,
+//! and recorded in `schema_migrations`. Never edit an applied migration: append.
+
+pub const MIGRATIONS: &[(i64, &str)] = &[(
+    1,
+    r#"
+CREATE TABLE feeds (
+    feed      BLOB PRIMARY KEY,
+    head_seq  INTEGER NOT NULL,
+    head_id   BLOB NOT NULL,
+    forked_at INTEGER,
+    handle    TEXT NOT NULL,
+    gen_name  TEXT NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE messages (
+    id          BLOB PRIMARY KEY,
+    author      BLOB NOT NULL,
+    seq         INTEGER NOT NULL,
+    ts          INTEGER NOT NULL,
+    kind        INTEGER NOT NULL,
+    raw         BLOB NOT NULL,
+    received_at INTEGER NOT NULL,
+    UNIQUE (author, seq)
+);
+
+CREATE TABLE forks (
+    author      BLOB NOT NULL,
+    seq         INTEGER NOT NULL,
+    existing_id BLOB NOT NULL,
+    conflicting BLOB NOT NULL,
+    detected_at INTEGER NOT NULL,
+    PRIMARY KEY (author, seq)
+) WITHOUT ROWID;
+
+CREATE TABLE posts (
+    id       BLOB PRIMARY KEY,
+    author   BLOB NOT NULL,
+    seq      INTEGER NOT NULL,
+    ts       INTEGER NOT NULL,
+    sort_ts  INTEGER NOT NULL,
+    text     TEXT,
+    reply_to BLOB,
+    root     BLOB,
+    quote    BLOB,
+    deleted  INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+CREATE INDEX posts_author_ts ON posts (author, sort_ts);
+CREATE INDEX posts_sort_ts   ON posts (sort_ts);
+CREATE INDEX posts_reply_to  ON posts (reply_to) WHERE reply_to IS NOT NULL;
+CREATE INDEX posts_quote     ON posts (quote) WHERE quote IS NOT NULL;
+
+CREATE TABLE likes (
+    author BLOB NOT NULL,
+    target BLOB NOT NULL,
+    seq    INTEGER NOT NULL,
+    ts     INTEGER NOT NULL,
+    active INTEGER NOT NULL,
+    PRIMARY KEY (author, target)
+) WITHOUT ROWID;
+CREATE INDEX likes_target ON likes (target);
+CREATE INDEX likes_author_ts ON likes (author, ts);
+
+CREATE TABLE reposts (
+    id      BLOB PRIMARY KEY,
+    author  BLOB NOT NULL,
+    target  BLOB NOT NULL,
+    seq     INTEGER NOT NULL,
+    sort_ts INTEGER NOT NULL,
+    active  INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX reposts_target ON reposts (target);
+CREATE INDEX reposts_author_ts ON reposts (author, sort_ts);
+
+CREATE TABLE follows (
+    author BLOB NOT NULL,
+    feed   BLOB NOT NULL,
+    seq    INTEGER NOT NULL,
+    state  INTEGER NOT NULL,
+    PRIMARY KEY (author, feed)
+) WITHOUT ROWID;
+CREATE INDEX follows_feed ON follows (feed, state);
+
+CREATE TABLE blocks (
+    author BLOB NOT NULL,
+    feed   BLOB NOT NULL,
+    seq    INTEGER NOT NULL,
+    state  INTEGER NOT NULL,
+    PRIMARY KEY (author, feed)
+) WITHOUT ROWID;
+
+CREATE TABLE profiles (
+    feed         BLOB PRIMARY KEY,
+    seq          INTEGER NOT NULL,
+    display_name TEXT,
+    bio          TEXT,
+    is_pub       INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE dms (
+    id      BLOB PRIMARY KEY,
+    author  BLOB NOT NULL,
+    peer    BLOB NOT NULL,
+    from_me INTEGER NOT NULL,
+    text    TEXT NOT NULL,
+    ts      INTEGER NOT NULL,
+    sort_ts INTEGER NOT NULL,
+    read    INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX dms_peer_ts ON dms (peer, sort_ts);
+
+CREATE TABLE notifications (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind    INTEGER NOT NULL,
+    actor   BLOB NOT NULL,
+    post    BLOB NOT NULL,
+    ts      INTEGER NOT NULL,
+    read    INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (kind, actor, post)
+);
+CREATE INDEX notifications_ts ON notifications (ts);
+
+CREATE TABLE invites (
+    nonce   BLOB PRIMARY KEY,
+    created INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE pubs (
+    feed  BLOB PRIMARY KEY,
+    addr  BLOB,
+    added INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE pending_accepts (
+    inviter BLOB NOT NULL,
+    nonce   BLOB NOT NULL,
+    added   INTEGER NOT NULL,
+    PRIMARY KEY (inviter, nonce)
+) WITHOUT ROWID;
+
+CREATE TABLE correspondents (
+    feed  BLOB PRIMARY KEY,
+    added INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE addrs (
+    feed    BLOB PRIMARY KEY,
+    addr    BLOB NOT NULL,
+    updated INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE meta (
+    key   TEXT PRIMARY KEY,
+    value BLOB NOT NULL
+) WITHOUT ROWID;
+"#,
+)];

@@ -1,0 +1,357 @@
+//! `hop`: command-line client for local testing, plus an in-process
+//! multi-node simulator (`hop sim`).
+
+mod sim;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use hop_core::{HopNode, NetConfig, NodeConfig, NodeOptions, PostView, ProfileView, RelayChoice};
+
+#[derive(Parser)]
+#[command(name = "hop", version, about = "Hop: a social network with no servers")]
+struct Cli {
+    /// Data directory (identity + database).
+    #[arg(long, env = "HOP_DIR", global = true)]
+    data_dir: Option<PathBuf>,
+    /// Pub invite codes to use as sync peers (repeatable).
+    #[arg(long = "pub", global = true)]
+    pubs: Vec<String>,
+    /// LAN only: no public relays and no DNS discovery (mDNS still on).
+    #[arg(long, global = true)]
+    lan: bool,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Create an identity (or show the existing one).
+    Init {
+        /// Restore from a 24-word mnemonic instead of creating a new identity.
+        #[arg(long)]
+        restore: Option<String>,
+    },
+    /// Show my feed id, handle and name.
+    Id {
+        /// Also print the 24-word backup.
+        #[arg(long)]
+        mnemonic: bool,
+    },
+    /// Publish a post.
+    Post {
+        text: String,
+        #[arg(long)]
+        quote: Option<String>,
+    },
+    /// Reply to a post.
+    Reply { id: String, text: String },
+    /// Like a post.
+    Like { id: String },
+    /// Follow a feed (`@...`).
+    Follow { feed: String },
+    /// Unfollow a feed.
+    Unfollow { feed: String },
+    /// Home timeline (hops 0..1), or the network timeline (hop 2).
+    Timeline {
+        #[arg(long)]
+        network: bool,
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+    },
+    /// Show a profile (mine by default).
+    Profile {
+        feed: Option<String>,
+        /// Set my display name.
+        #[arg(long)]
+        name: Option<String>,
+        /// Set my bio.
+        #[arg(long)]
+        bio: Option<String>,
+    },
+    /// Print an invite code (starts networking briefly to learn addresses).
+    Invite,
+    /// Accept an invite code.
+    Accept { code: String },
+    /// Send a direct message.
+    Dm { feed: String, text: String },
+    /// List conversations, or the messages with one feed.
+    Inbox { feed: Option<String> },
+    /// Run the node until Ctrl-C, syncing continuously.
+    Run {
+        /// Print status every N seconds.
+        #[arg(long, default_value_t = 10)]
+        every: u64,
+    },
+    /// In-process multi-node simulation and convergence eval.
+    Sim(sim::SimArgs),
+}
+
+fn data_dir(cli: &Cli) -> Result<PathBuf> {
+    if let Some(d) = &cli.data_dir {
+        return Ok(d.clone());
+    }
+    let home = std::env::var_os("HOME").context("no HOME; pass --data-dir")?;
+    Ok(PathBuf::from(home).join(".hop"))
+}
+
+fn options(cli: &Cli) -> NodeOptions {
+    let net = cli.lan.then(|| NetConfig {
+        relay: RelayChoice::Disabled,
+        n0_discovery: false,
+        mdns: true,
+        ..NetConfig::default()
+    });
+    NodeOptions {
+        net,
+        ..NodeOptions::default()
+    }
+}
+
+fn open(cli: &Cli) -> Result<Arc<HopNode>> {
+    let dir = data_dir(cli)?;
+    let config = NodeConfig {
+        pubs: cli.pubs.clone(),
+        relay_mode: true,
+    };
+    Ok(HopNode::open_with(
+        &dir.to_string_lossy(),
+        config,
+        options(cli),
+    )?)
+}
+
+fn name(p: &ProfileView) -> String {
+    match &p.display_name {
+        Some(d) => format!("{d} (@{})", p.handle),
+        None => format!("{} (@{})", p.generated_name, p.handle),
+    }
+}
+
+fn print_post(p: &PostView) {
+    if let Some(r) = &p.reposted_by {
+        println!("  ↻ reposted by {}", name(r));
+    }
+    let when = p.ts / 1000;
+    println!("{}  · {}", name(&p.author), when);
+    if let Some(h) = &p.reply_to_handle {
+        println!("  replying to @{h}");
+    }
+    println!("  {}", p.text.as_deref().unwrap_or("[deleted]"));
+    if let Some(q) = &p.quote {
+        println!(
+            "  ┃ {}: {}",
+            name(&q.author),
+            q.text.as_deref().unwrap_or("[deleted]")
+        );
+    }
+    println!(
+        "  ♥ {}  ↩ {}  ↻ {}   {}",
+        p.like_count, p.reply_count, p.repost_count, p.id
+    );
+    println!();
+}
+
+/// Starts networking and waits until we have a relay or a peer (or timeout).
+fn start_and_settle(node: &HopNode, wait: Duration) -> Result<()> {
+    node.start()?;
+    let t = Instant::now();
+    while t.elapsed() < wait {
+        let s = node.status()?;
+        if s.relay_url.is_some() || s.peers > 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    tracing_subscriber::fmt()
+        .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "warn".into()))
+        .with_writer(std::io::stderr)
+        .init();
+
+    if let Cmd::Sim(args) = &cli.cmd {
+        return sim::run(args);
+    }
+
+    match &cli.cmd {
+        Cmd::Init { restore } => {
+            let dir = data_dir(&cli)?;
+            let node = match restore {
+                Some(words) => HopNode::restore_with(
+                    &dir.to_string_lossy(),
+                    words,
+                    NodeConfig::default(),
+                    options(&cli),
+                )?,
+                None => open(&cli)?,
+            };
+            let me = node.me()?;
+            println!("feed:   {}", me.feed);
+            println!("handle: @{}", me.handle);
+            println!("name:   {}", me.generated_name);
+            println!("data:   {}", dir.display());
+            if restore.is_some() {
+                println!("restored: run `hop run` to fetch your feed from peers");
+            } else {
+                println!("back up your identity with `hop id --mnemonic`");
+            }
+        }
+        Cmd::Id { mnemonic } => {
+            let node = open(&cli)?;
+            let me = node.me()?;
+            println!("{}", me.feed);
+            println!("@{}  {}", me.handle, name(&me));
+            if *mnemonic {
+                println!("{}", node.export_mnemonic());
+            }
+        }
+        Cmd::Post { text, quote } => {
+            let node = open(&cli)?;
+            let p = node.post(text.clone(), None, quote.clone())?;
+            print_post(&p);
+        }
+        Cmd::Reply { id, text } => {
+            let node = open(&cli)?;
+            let p = node.post(text.clone(), Some(id.clone()), None)?;
+            print_post(&p);
+        }
+        Cmd::Like { id } => {
+            open(&cli)?.like(id.clone())?;
+            println!("liked {id}");
+        }
+        Cmd::Follow { feed } => {
+            open(&cli)?.follow(feed.clone())?;
+            println!("following {feed}");
+        }
+        Cmd::Unfollow { feed } => {
+            open(&cli)?.unfollow(feed.clone())?;
+            println!("unfollowed {feed}");
+        }
+        Cmd::Timeline { network, limit } => {
+            let node = open(&cli)?;
+            let posts = if *network {
+                node.network_timeline(*limit, None)?
+            } else {
+                node.home_timeline(*limit, None)?
+            };
+            if posts.is_empty() {
+                println!("(nothing yet: follow someone and `hop run` to sync)");
+            }
+            for p in &posts {
+                print_post(p);
+            }
+        }
+        Cmd::Profile { feed, name: n, bio } => {
+            let node = open(&cli)?;
+            if n.is_some() || bio.is_some() {
+                let me = node.me()?;
+                node.set_profile(n.clone().or(me.display_name), bio.clone().or(me.bio))?;
+            }
+            let p = match feed {
+                Some(f) => node.profile(f.clone())?,
+                None => node.me()?,
+            };
+            println!("{}", name(&p));
+            println!("{}", p.feed);
+            if let Some(b) = &p.bio {
+                println!("{b}");
+            }
+            println!(
+                "{} posts · {} following · {} followers · hop {}",
+                p.posts_count,
+                p.following_count,
+                p.followers_count,
+                p.hop.map(|h| h.to_string()).unwrap_or_else(|| "-".into())
+            );
+            if !p.is_me {
+                println!(
+                    "{}{}{}",
+                    if p.i_follow { "you follow · " } else { "" },
+                    if p.follows_me { "follows you · " } else { "" },
+                    if p.blocked { "blocked" } else { "" }
+                );
+            }
+        }
+        Cmd::Invite => {
+            let node = open(&cli)?;
+            start_and_settle(&node, Duration::from_secs(8))?;
+            println!("{}", node.create_invite()?);
+            eprintln!("(run `hop run` so the invitee can reach you)");
+            node.stop();
+        }
+        Cmd::Accept { code } => {
+            let node = open(&cli)?;
+            start_and_settle(&node, Duration::from_secs(8))?;
+            let p = node.accept_invite(code.clone())?;
+            println!("accepted invite from {}", name(&p));
+            node.stop();
+        }
+        Cmd::Dm { feed, text } => {
+            let node = open(&cli)?;
+            let m = node.send_message(feed.clone(), text.clone())?;
+            println!("sent {}", m.id);
+        }
+        Cmd::Inbox { feed } => {
+            let node = open(&cli)?;
+            match feed {
+                None => {
+                    let convs = node.conversations()?;
+                    if convs.is_empty() {
+                        println!("(no messages)");
+                    }
+                    for c in convs {
+                        println!(
+                            "{} {}  {}",
+                            if c.unread > 0 { "●" } else { " " },
+                            name(&c.peer),
+                            c.last_text
+                        );
+                        println!("    {}", c.peer.feed);
+                    }
+                }
+                Some(f) => {
+                    for m in node.messages(f.clone(), 100)? {
+                        println!("{} {}", if m.from_me { "me:  " } else { "them:" }, m.text);
+                    }
+                }
+            }
+        }
+        Cmd::Run { every } => {
+            let node = open(&cli)?;
+            node.start()?;
+            let stop = Arc::new(AtomicBool::new(false));
+            let s2 = stop.clone();
+            ctrlc::set_handler(move || s2.store(true, Ordering::SeqCst))
+                .context("installing Ctrl-C handler")?;
+            println!("running as {} (Ctrl-C to stop)", node.feed_id());
+            let mut last = Instant::now() - Duration::from_secs(*every);
+            while !stop.load(Ordering::SeqCst) {
+                if last.elapsed() >= Duration::from_secs(*every) {
+                    last = Instant::now();
+                    let s = node.status()?;
+                    println!(
+                        "online={} peers={} feeds={} messages={} relay={}",
+                        s.online,
+                        s.peers,
+                        s.feeds,
+                        s.messages,
+                        s.relay_url.as_deref().unwrap_or("-")
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            println!("stopping…");
+            node.stop();
+        }
+        Cmd::Sim(_) => bail!("unreachable"),
+    }
+    Ok(())
+}

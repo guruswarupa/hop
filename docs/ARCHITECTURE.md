@@ -63,7 +63,7 @@ Content =
   Repost { target: MsgId }
   Delete { target: MsgId }   // author may delete own posts: clients drop text, keep a tombstone
   Follow { feed }  Unfollow { feed }  Block { feed }  Unblock { feed }
-  Profile { display_name: Option<String>, bio: Option<String> }
+  Profile { display_name: Option<String>, bio: Option<String>, is_pub: bool }  // is_pub: see Pubs
   Dm     { envelope: Vec<u8> }   // see Private messages
   Invite { nonce: [u8;16] }      // records that an invite was issued
 ```
@@ -81,37 +81,74 @@ forked and stops replicating it past the fork point. Never panic on bad input.
   readers trial-decrypt `Dm` envelopes in feeds they replicate.
 - DMs are allowed to anyone within your replication set (hop ≤ 2). The UI offers
   "Message" on profiles of people within 2 hops.
+- The plaintext is `{from, to, text}`; readers require `from` == the containing
+  message's author. The header (version, ephemeral key, both key slots) is the AEAD
+  associated data. Exact layout: `PROTOCOL.md`.
+- Hop distance is not symmetric, so the recipient may not replicate the sender.
+  The sender therefore also hands the DM message directly to the recipient
+  (`DmNotify`, see Replication); the recipient verifies it and adds the sender to
+  its **DM correspondents**, which are part of its replication set.
 
 ## Replication
 
 - Hop distance computed from the latest Follow/Unfollow per (author, feed).
   hop 0 = me, hop 1 = I follow, hop 2 = they follow. Blocked feeds (by me) are
   never replicated, never shown.
-- Replication set = hops 0..=2 plus feeds of configured pubs.
+- Replication set = me ∪ hop 1 ∪ configured pubs ∪ DM correspondents ∪ hop 2,
+  minus blocked, in that priority order, capped at 20 000 feeds. Feeds that leave
+  the set are pruned from storage.
+- **Pubs and the hop graph.** A pub follows everyone who accepts its invite, so its
+  follow edges would make every member hop 2 of every other member. To prevent
+  that, a pub publishes `Profile { is_pub: true }`, and when computing hop 2 a node
+  **ignores the Follow edges of every feed whose latest Profile has `is_pub = true`**
+  (and the feeds of configured pubs). A pub's own feed is still replicated (via
+  "configured pubs"), and the pub replicates members' feeds normally; it simply
+  never contributes edges to clients' hop graphs. Clients accepting a pub invite
+  (invite `flags & 1`) add the inviter as a configured pub instead of following it,
+  so the pub is never hop 1 either.
 - Sync protocol (ALPN `hop/sync/1`, length-prefixed postcard frames over a bi-stream):
-  1. Both sides send `Hello { version, heads: Vec<(feed, seq)> }` for their replication set.
-  2. Each side sends messages the other lacks **for feeds in the other's set** (it
-     sends feeds it holds that the other listed, plus its own replication set so the
-     other can learn new follows), in seq order, batched.
-  3. After ingest, each side recomputes its replication set and repeats until no
-     new messages (fixpoint), max 8 rounds.
-  4. Connection stays open; new local messages are pushed live as `Push(msg)`.
+  1. Both sides send `Hello { version, heads: Vec<(feed, seq)>, flags }` for their
+     replication set (`flags & 1` = sender is a pub).
+  2. Each side sends messages the other lacks, **only for feeds the other listed**
+     in its Hello, in seq order, batched (`Messages`), then `Done { round }`. (The
+     contract's "plus its own set so the other can learn new follows" is unnecessary:
+     follows are learned from the hop-1 feeds the other already lists, and sending
+     unlisted feeds would leak data outside the receiver's set.)
+  3. After ingest, if the follow graph changed, each side recomputes its replication
+     set and sends a new Hello, until fixpoint; at most 8 such rounds per 10 s per
+     connection (the rest are coalesced into a periodic catch-up).
+  4. Connection stays open; new messages — local, or ingested from another
+     connection — are pushed live as `Push(msg)` to every peer whose Hello listed
+     that feed, so posts propagate across hops without flooding.
+  Extra frames: `AcceptInvite { nonce }` / `InviteAccepted { nonce }` (invite
+  handshake) and `DmNotify(msg)` (see Private messages). Full state machine,
+  limits and timeouts: `PROTOCOL.md`.
 - Peers to dial: every feed in hops 1..2 (its key is its NodeId; resolved through
-  iroh discovery), invite inviters, configured pubs. Keep ≤ 8 live connections,
-  rotate the rest. Back-off on failure.
-- Accepting an invite: dial inviter, both sides auto-follow each other.
+  iroh discovery), invite inviters, configured pubs, DM correspondents. Keep ≤ 8
+  live outbound connections (4 when `NodeConfig.relay_mode` is false; inbound limit
+  32 / 8), rotate the rest every 2 min. Exponential back-off with jitter on failure.
+- Accepting an invite: the acceptor follows the inviter (or adds it as a pub), dials
+  it and sends `AcceptInvite { nonce }`; the inviter checks the nonce against its own
+  `Invite` messages and follows the acceptor (whose key the connection
+  authenticates), then confirms with `InviteAccepted`. Pending acceptances are
+  retried on every later connection.
 
 ## Invites
 
 `hop1.<base32 payload>` where payload = postcard `{ inviter: PublicKey, addr:
-NodeAddr (relay url + direct addrs), nonce }`. Shown as text, QR code, and an
+NodeAddr (relay url + direct addrs), nonce, flags: u8 }` (`flags & 1` = inviter is a
+pub). Invites are multi-use. Shown as text, QR code, and an
 `https://hop.invalid/i#<payload>`-free plain string (no web dependency).
 
 ## HopNode API (uniffi, crate hop-core)
 
 All methods are blocking from Kotlin's point of view (call from Dispatchers.IO);
 internally the node owns a tokio runtime. Errors: `HopError { Invalid(msg), NotFound,
-Network(msg), Storage(msg), Crypto(msg) }`.
+Network(msg), Storage(msg), Crypto(msg) }` — uniffi needs named fields, so the
+payload field is called `msg` (Kotlin: `HopException.Invalid(msg: String)` etc.).
+`set_listener` takes a uniffi callback interface (Kotlin: `object : HopListener`).
+After `restore`, publishing (post, follow, …) fails with `Invalid` until the node has
+fetched its own feed from a peer (or 120 s online), to avoid forking the feed.
 
 ```
 constructor HopNode.open(data_dir: String, config: NodeConfig) -> HopNode   // creates identity if absent
@@ -151,7 +188,7 @@ fn status() -> NodeStatus
 Records:
 
 ```
-NodeConfig { pubs: Vec<String> /* invite-style addresses */, relay_mode: bool }
+NodeConfig { pubs: Vec<String> /* hop1. invite codes of pubs (as printed by hop-pub) */, relay_mode: bool /* true: full peer limits */ }
 ProfileView { feed, handle, generated_name, display_name: Option, bio: Option,
               avatar_seed: Vec<u8> (32), hop: Option<u8>, following_count: u32,
               followers_count: u32, posts_count: u32, is_me, i_follow, follows_me,
@@ -168,7 +205,7 @@ NotificationView { id, kind: NotificationKind { Like, Reply, Repost, Mention, Fo
                    actor: ProfileView, post: Option<PostView>, ts, read: bool }
 ConversationView { peer: ProfileView, last_text, last_ts, unread: u32 }
 ChatMessageView { id, from_me: bool, text, ts }
-NodeStatus { online: bool, peers: u32, feeds: u32, messages: u64, node_id: String, relay_url: Option<String> }
+NodeStatus { online: bool, peers: u32, feeds: u32, messages: u64, node_id: String /* = feed id */, relay_url: Option<String> }
 callback HopListener { fn on_event(event: HopEvent) }
 HopEvent = TimelineChanged | NotificationsChanged | MessagesChanged { with_feed } | StatusChanged
 ```

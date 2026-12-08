@@ -1,0 +1,353 @@
+//! Chain validation and indexing of a single message. Runs inside a transaction.
+
+use hop_proto::{Content, Hash, Identity, Message, MsgId, PublicKey, dm, names, now_ms};
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::{Ingested, NotifKind, Reject, Result, StoreError, col_hash, col_pk};
+
+pub(crate) fn head_tx(
+    conn: &Connection,
+    feed: &PublicKey,
+) -> Result<Option<(u64, Hash, Option<u64>)>> {
+    Ok(conn
+        .query_row(
+            "SELECT head_seq, head_id, forked_at FROM feeds WHERE feed = ?1",
+            [&feed.0[..]],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)? as u64,
+                    col_hash(r, 1)?,
+                    r.get::<_, Option<i64>>(2)?.map(|v| v as u64),
+                ))
+            },
+        )
+        .optional()?)
+}
+
+pub(crate) fn record_fork(conn: &Connection, msg: &Message) -> Result<()> {
+    let existing = existing_id_at(conn, &msg.author.0, msg.seq)?;
+    conn.execute(
+        "INSERT OR IGNORE INTO forks (author, seq, existing_id, conflicting, detected_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            &msg.author.0[..],
+            msg.seq as i64,
+            existing.unwrap_or_default(),
+            &msg.raw,
+            now_ms()
+        ],
+    )?;
+    conn.execute(
+        "UPDATE feeds SET forked_at = MIN(COALESCE(forked_at, ?2), ?2) WHERE feed = ?1",
+        params![&msg.author.0[..], msg.seq as i64],
+    )?;
+    tracing::warn!(author = ?msg.author, seq = msg.seq, "fork detected; feed frozen");
+    Ok(())
+}
+
+pub(crate) fn add_notif(
+    conn: &Connection,
+    kind: NotifKind,
+    actor: &PublicKey,
+    post: Option<&MsgId>,
+    ts: i64,
+) -> Result<bool> {
+    let post: &[u8] = post.map(|p| &p.0[..]).unwrap_or(&[]);
+    Ok(conn.execute(
+        "INSERT OR IGNORE INTO notifications (kind, actor, post, ts, read)
+         VALUES (?1, ?2, ?3, ?4, 0)",
+        params![kind as u8 as i64, &actor.0[..], post, ts],
+    )? > 0)
+}
+
+fn post_author(conn: &Connection, id: &MsgId) -> Result<Option<PublicKey>> {
+    Ok(conn
+        .query_row("SELECT author FROM posts WHERE id = ?1", [&id.0[..]], |r| {
+            col_pk(r, 0)
+        })
+        .optional()?)
+}
+
+fn existing_id_at(conn: &Connection, author: &[u8], seq: u64) -> Result<Option<Vec<u8>>> {
+    Ok(conn
+        .query_row(
+            "SELECT id FROM messages WHERE author = ?1 AND seq = ?2",
+            params![author, seq.min(i64::MAX as u64) as i64],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+fn opt_bytes(h: &Option<Hash>) -> Option<&[u8]> {
+    h.as_ref().map(|h| &h.0[..])
+}
+
+/// Validates the chain position of `msg` and applies it.
+pub(crate) fn apply(
+    tx: &Connection,
+    me: &Identity,
+    my_pk: PublicKey,
+    my_handle: &str,
+    msg: &Message,
+) -> Result<Ingested> {
+    let author = msg.author;
+    let a = &author.0[..];
+    let mut out = Ingested {
+        author,
+        seq: msg.seq,
+        id: msg.id,
+        kind: msg.content.kind(),
+        new: false,
+        graph_changed: false,
+        notified: false,
+        dm_with: None,
+    };
+    if msg.seq > i64::MAX as u64 {
+        return Err(StoreError::Invalid(hop_proto::ProtoError::Invalid(
+            "seq out of range".into(),
+        )));
+    }
+
+    let head = head_tx(tx, &author)?;
+    if let Some((_, _, Some(fork_seq))) = head {
+        // Exact duplicates are still recognised; everything else is refused.
+        if existing_id_at(tx, a, msg.seq)?.as_deref() == Some(&msg.id.0[..]) {
+            return Ok(out);
+        }
+        return Err(StoreError::Rejected(Reject::Forked(fork_seq)));
+    }
+    let (head_seq, head_id) = match head {
+        Some((s, h, _)) => (s, Some(h)),
+        None => (0, None),
+    };
+    if msg.seq <= head_seq {
+        return match existing_id_at(tx, a, msg.seq)? {
+            Some(e) if e == msg.id.0 => Ok(out),
+            Some(_) => Err(StoreError::Rejected(Reject::ForkDetected(msg.seq))),
+            None => Err(StoreError::Rejected(Reject::Gap {
+                have: head_seq,
+                got: msg.seq,
+            })),
+        };
+    }
+    if msg.seq != head_seq + 1 {
+        return Err(StoreError::Rejected(Reject::Gap {
+            have: head_seq,
+            got: msg.seq,
+        }));
+    }
+    if msg.prev != head_id {
+        return Err(StoreError::Rejected(Reject::PrevMismatch));
+    }
+
+    let now = now_ms();
+    // Future-dated messages cannot pin themselves to the top of timelines.
+    let sort_ts = msg.ts.min(now);
+    let seq = msg.seq as i64;
+    tx.execute(
+        "INSERT INTO messages (id, author, seq, ts, kind, raw, received_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            &msg.id.0[..],
+            a,
+            seq,
+            msg.ts,
+            msg.content.kind() as u8 as i64,
+            &msg.raw,
+            now
+        ],
+    )?;
+    if head.is_none() {
+        tx.execute(
+            "INSERT INTO feeds (feed, head_seq, head_id, forked_at, handle, gen_name)
+             VALUES (?1, ?2, ?3, NULL, ?4, ?5)",
+            params![
+                a,
+                seq,
+                &msg.id.0[..],
+                names::handle(&author),
+                names::generated_name(&author)
+            ],
+        )?;
+    } else {
+        tx.execute(
+            "UPDATE feeds SET head_seq = ?2, head_id = ?3 WHERE feed = ?1",
+            params![a, seq, &msg.id.0[..]],
+        )?;
+    }
+    out.new = true;
+    let from_other = author != my_pk;
+
+    match &msg.content {
+        Content::Post {
+            text,
+            reply_to,
+            root,
+            quote,
+        } => {
+            tx.execute(
+                "INSERT OR IGNORE INTO posts
+                    (id, author, seq, ts, sort_ts, text, reply_to, root, quote, deleted)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)",
+                params![
+                    &msg.id.0[..],
+                    a,
+                    seq,
+                    msg.ts,
+                    sort_ts,
+                    text,
+                    opt_bytes(reply_to),
+                    opt_bytes(root),
+                    opt_bytes(quote)
+                ],
+            )?;
+            if from_other {
+                let mut replied = false;
+                if let Some(r) = reply_to
+                    && post_author(tx, r)? == Some(my_pk)
+                {
+                    out.notified |=
+                        add_notif(tx, NotifKind::Reply, &author, Some(&msg.id), sort_ts)?;
+                    replied = true;
+                }
+                if let Some(q) = quote
+                    && post_author(tx, q)? == Some(my_pk)
+                {
+                    out.notified |=
+                        add_notif(tx, NotifKind::Quote, &author, Some(&msg.id), sort_ts)?;
+                }
+                if !replied && mentions(text, my_handle) {
+                    out.notified |=
+                        add_notif(tx, NotifKind::Mention, &author, Some(&msg.id), sort_ts)?;
+                }
+            }
+        }
+        Content::Like { target } | Content::Unlike { target } => {
+            let active = matches!(msg.content, Content::Like { .. });
+            tx.execute(
+                "INSERT INTO likes (author, target, seq, ts, active) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(author, target) DO UPDATE SET seq = excluded.seq, ts = excluded.ts,
+                    active = excluded.active WHERE excluded.seq > likes.seq",
+                params![a, &target.0[..], seq, sort_ts, active as i64],
+            )?;
+            if active && from_other && post_author(tx, target)? == Some(my_pk) {
+                out.notified |= add_notif(tx, NotifKind::Like, &author, Some(target), sort_ts)?;
+            }
+        }
+        Content::Repost { target } => {
+            tx.execute(
+                "INSERT OR IGNORE INTO reposts (id, author, target, seq, sort_ts, active)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 1)",
+                params![&msg.id.0[..], a, &target.0[..], seq, sort_ts],
+            )?;
+            if from_other && post_author(tx, target)? == Some(my_pk) {
+                out.notified |= add_notif(tx, NotifKind::Repost, &author, Some(target), sort_ts)?;
+            }
+        }
+        Content::Delete { target } => {
+            // Only the author may delete their own post or repost.
+            tx.execute(
+                "UPDATE posts SET deleted = 1, text = NULL WHERE id = ?1 AND author = ?2",
+                params![&target.0[..], a],
+            )?;
+            tx.execute(
+                "UPDATE reposts SET active = 0 WHERE id = ?1 AND author = ?2",
+                params![&target.0[..], a],
+            )?;
+        }
+        Content::Follow { feed } | Content::Unfollow { feed } => {
+            let state = matches!(msg.content, Content::Follow { .. });
+            tx.execute(
+                "INSERT INTO follows (author, feed, seq, state) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(author, feed) DO UPDATE SET seq = excluded.seq, state = excluded.state
+                 WHERE excluded.seq > follows.seq",
+                params![a, &feed.0[..], seq, state as i64],
+            )?;
+            out.graph_changed = true;
+            if state && from_other && *feed == my_pk {
+                out.notified |= add_notif(tx, NotifKind::Follow, &author, None, sort_ts)?;
+            }
+        }
+        Content::Block { feed } | Content::Unblock { feed } => {
+            let state = matches!(msg.content, Content::Block { .. });
+            tx.execute(
+                "INSERT INTO blocks (author, feed, seq, state) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(author, feed) DO UPDATE SET seq = excluded.seq, state = excluded.state
+                 WHERE excluded.seq > blocks.seq",
+                params![a, &feed.0[..], seq, state as i64],
+            )?;
+            out.graph_changed = !from_other;
+        }
+        Content::Profile {
+            display_name,
+            bio,
+            is_pub,
+        } => {
+            let prev_pub: Option<i64> = tx
+                .query_row("SELECT is_pub FROM profiles WHERE feed = ?1", [a], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            tx.execute(
+                "INSERT INTO profiles (feed, seq, display_name, bio, is_pub)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(feed) DO UPDATE SET seq = excluded.seq,
+                    display_name = excluded.display_name, bio = excluded.bio,
+                    is_pub = excluded.is_pub WHERE excluded.seq > profiles.seq",
+                params![a, seq, display_name, bio, *is_pub as i64],
+            )?;
+            out.graph_changed = prev_pub.unwrap_or(0) != *is_pub as i64;
+        }
+        Content::Dm { envelope } => {
+            if let Some(opened) = dm::open(me, &author, envelope) {
+                let from_me = !from_other;
+                let peer = if from_me { opened.to } else { opened.from };
+                tx.execute(
+                    "INSERT OR IGNORE INTO dms (id, author, peer, from_me, text, ts, sort_ts, read)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        &msg.id.0[..],
+                        a,
+                        &peer.0[..],
+                        from_me as i64,
+                        opened.text,
+                        msg.ts,
+                        sort_ts,
+                        from_me as i64
+                    ],
+                )?;
+                out.dm_with = Some(peer);
+                if from_other {
+                    out.graph_changed |= tx.execute(
+                        "INSERT OR IGNORE INTO correspondents (feed, added) VALUES (?1, ?2)",
+                        params![a, now],
+                    )? > 0;
+                }
+            }
+        }
+        Content::Invite { nonce } => {
+            if !from_other {
+                tx.execute(
+                    "INSERT OR IGNORE INTO invites (nonce, created) VALUES (?1, ?2)",
+                    params![&nonce[..], msg.ts],
+                )?;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// True if `text` mentions `@handle` as a whole token.
+pub(crate) fn mentions(text: &str, handle: &str) -> bool {
+    let needle = format!("@{handle}");
+    let mut start = 0;
+    while let Some(pos) = text[start..].find(&needle) {
+        let end = start + pos + needle.len();
+        let next = text[end..].chars().next();
+        if next.is_none_or(|c| !(c.is_alphanumeric() || c == '_')) {
+            return true;
+        }
+        start = end;
+    }
+    false
+}

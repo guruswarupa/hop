@@ -1,0 +1,117 @@
+//! Sync protocol frames (ALPN `hop/sync/1`): `u32 BE length ‖ postcard(Frame)`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::ProtoError;
+use crate::keys::PublicKey;
+
+pub const ALPN: &[u8] = b"hop/sync/1";
+pub const PROTOCOL_VERSION: u16 = 1;
+/// Max frame payload. A Hello with 20k feeds is ~800 KiB.
+pub const MAX_FRAME: usize = 1024 * 1024;
+/// Max feeds listed in one Hello.
+pub const MAX_HELLO_FEEDS: usize = 20_000;
+/// Max messages in one `Messages` frame.
+pub const MAX_BATCH: usize = 256;
+/// Soft cap on bytes of messages in one `Messages` frame.
+pub const MAX_BATCH_BYTES: usize = 512 * 1024;
+
+/// Hello flags.
+pub const HELLO_FLAG_PUB: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Frame {
+    /// "Here is my replication set and how far I have each feed."
+    Hello {
+        version: u16,
+        heads: Vec<(PublicKey, u64)>,
+        flags: u32,
+    },
+    /// Messages the other side lacks, in seq order per feed.
+    Messages(Vec<Vec<u8>>),
+    /// Sent after the batches that answer a `Hello`: the round is complete.
+    Done { round: u32 },
+    /// A single live message.
+    Push(Vec<u8>),
+    /// Acceptor of an invite proves it holds the nonce.
+    AcceptInvite { nonce: [u8; 16] },
+    /// Inviter confirms; both sides now follow each other (or the pub follows).
+    InviteAccepted { nonce: [u8; 16] },
+    /// A direct DM delivery hint: the sender's DM message, so a recipient who
+    /// does not yet replicate the sender can verify it and start doing so.
+    DmNotify(Vec<u8>),
+}
+
+impl Frame {
+    pub fn encode(&self) -> Result<Vec<u8>, ProtoError> {
+        let body = postcard::to_allocvec(self).map_err(|e| ProtoError::Encoding(e.to_string()))?;
+        if body.len() > MAX_FRAME {
+            return Err(ProtoError::TooLarge);
+        }
+        let mut out = Vec::with_capacity(4 + body.len());
+        out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        out.extend_from_slice(&body);
+        Ok(out)
+    }
+
+    /// Decodes a frame body (without the length prefix) and checks limits.
+    pub fn decode(body: &[u8]) -> Result<Frame, ProtoError> {
+        if body.len() > MAX_FRAME {
+            return Err(ProtoError::TooLarge);
+        }
+        let (f, rest): (Frame, &[u8]) =
+            postcard::take_from_bytes(body).map_err(|e| ProtoError::Encoding(e.to_string()))?;
+        if !rest.is_empty() {
+            return Err(ProtoError::Encoding("trailing bytes in frame".into()));
+        }
+        match &f {
+            Frame::Hello { heads, .. } if heads.len() > MAX_HELLO_FEEDS => {
+                return Err(ProtoError::Invalid("hello too large".into()));
+            }
+            Frame::Messages(m) if m.len() > MAX_BATCH => {
+                return Err(ProtoError::Invalid("batch too large".into()));
+            }
+            _ => {}
+        }
+        Ok(f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn roundtrip() {
+        let f = Frame::Hello {
+            version: 1,
+            heads: vec![(PublicKey([1; 32]), 5)],
+            flags: 0,
+        };
+        let enc = f.encode().unwrap();
+        let len = u32::from_be_bytes(enc[..4].try_into().unwrap()) as usize;
+        assert_eq!(len, enc.len() - 4);
+        assert_eq!(Frame::decode(&enc[4..]).unwrap(), f);
+        let m = Frame::Messages(vec![vec![1, 2], vec![3]]);
+        assert_eq!(Frame::decode(&m.encode().unwrap()[4..]).unwrap(), m);
+    }
+
+    #[test]
+    fn oversize_rejected() {
+        let f = Frame::Messages(vec![vec![0]; MAX_BATCH + 1]);
+        let enc = f.encode().unwrap();
+        assert!(Frame::decode(&enc[4..]).is_err());
+        // A claimed-huge vector length must not allocate or panic.
+        let evil = [1u8, 0xff, 0xff, 0xff, 0xff, 0x0f];
+        assert!(Frame::decode(&evil).is_err());
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(3000))]
+        #[test]
+        fn decode_never_panics(bytes in proptest::collection::vec(any::<u8>(), 0..1024)) {
+            let _ = Frame::decode(&bytes);
+        }
+    }
+}

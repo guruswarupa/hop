@@ -1,0 +1,585 @@
+//! State shared by all network tasks.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::time::Instant;
+
+use hop_proto::wire::Frame;
+use hop_proto::{Content, InviteAddr, Message, PublicKey, dm};
+use hop_store::{NotifKind, Store};
+use iroh::Endpoint;
+use iroh::address_lookup::MemoryLookup;
+use iroh::endpoint::Connection;
+use tokio::sync::{Notify, broadcast, mpsc};
+use tokio_util::sync::CancellationToken;
+
+use crate::{NetConfig, NetError, NetEvent, NetStatus, to_endpoint_addr};
+
+/// Counters for evaluation and status.
+#[derive(Default)]
+pub(crate) struct Stats {
+    pub msgs_sent: AtomicU64,
+    pub msgs_recv: AtomicU64,
+    pub msgs_new: AtomicU64,
+    pub msgs_dup: AtomicU64,
+    pub msgs_rejected: AtomicU64,
+    pub msgs_unwanted: AtomicU64,
+    pub bytes_sent: AtomicU64,
+    pub bytes_recv: AtomicU64,
+    pub frames_sent: AtomicU64,
+    pub frames_recv: AtomicU64,
+    pub dials_ok: AtomicU64,
+    pub dials_failed: AtomicU64,
+    pub conns_accepted: AtomicU64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StatsSnapshot {
+    pub msgs_sent: u64,
+    pub msgs_recv: u64,
+    pub msgs_new: u64,
+    pub msgs_dup: u64,
+    pub msgs_rejected: u64,
+    pub msgs_unwanted: u64,
+    pub bytes_sent: u64,
+    pub bytes_recv: u64,
+    pub frames_sent: u64,
+    pub frames_recv: u64,
+    pub dials_ok: u64,
+    pub dials_failed: u64,
+    pub conns_accepted: u64,
+}
+
+impl Stats {
+    pub fn snapshot(&self) -> StatsSnapshot {
+        let l = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        StatsSnapshot {
+            msgs_sent: l(&self.msgs_sent),
+            msgs_recv: l(&self.msgs_recv),
+            msgs_new: l(&self.msgs_new),
+            msgs_dup: l(&self.msgs_dup),
+            msgs_rejected: l(&self.msgs_rejected),
+            msgs_unwanted: l(&self.msgs_unwanted),
+            bytes_sent: l(&self.bytes_sent),
+            bytes_recv: l(&self.bytes_recv),
+            frames_sent: l(&self.frames_sent),
+            frames_recv: l(&self.frames_recv),
+            dials_ok: l(&self.dials_ok),
+            dials_failed: l(&self.dials_failed),
+            conns_accepted: l(&self.conns_accepted),
+        }
+    }
+}
+
+pub(crate) fn add(a: &AtomicU64, v: u64) {
+    a.fetch_add(v, Ordering::Relaxed);
+}
+
+/// One live sync connection.
+pub(crate) struct Peer {
+    pub id: u64,
+    pub remote: PublicKey,
+    pub outbound: bool,
+    pub conn: Connection,
+    pub since: Instant,
+    /// Feeds the peer asked for and the seq we believe it has.
+    pub wants: Mutex<HashMap<PublicKey, u64>>,
+    pub got_hello: AtomicBool,
+    pub is_pub: AtomicBool,
+    /// Feeds with new data for this peer.
+    pub dirty: mpsc::Sender<PublicKey>,
+    /// Our replication set changed: send a new Hello.
+    pub rehello: Notify,
+    /// The peer sent a Hello: answer it.
+    pub answer: Notify,
+    /// Extra frames to send (invite handshake, DM hints).
+    pub control: mpsc::Sender<Frame>,
+    pub cancel: CancellationToken,
+}
+
+impl Peer {
+    pub fn wants(&self) -> MutexGuard<'_, HashMap<PublicKey, u64>> {
+        self.wants.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Backoff {
+    pub failures: u32,
+    pub next: Instant,
+}
+
+pub(crate) struct Shared {
+    pub me: PublicKey,
+    pub cfg: NetConfig,
+    pub endpoint: Endpoint,
+    pub lookup: MemoryLookup,
+    store: Arc<Mutex<Store>>,
+    pub conns: Mutex<HashMap<PublicKey, Arc<Peer>>>,
+    /// Current replication set (ordered list + set).
+    pub repl: RwLock<(Vec<PublicKey>, HashSet<PublicKey>)>,
+    pub events: broadcast::Sender<NetEvent>,
+    pub stats: Stats,
+    pub backoff: Mutex<HashMap<PublicKey, Backoff>>,
+    pub dialing: Mutex<HashSet<PublicKey>>,
+    pub urgent: Mutex<Vec<PublicKey>>,
+    pub dial_notify: Notify,
+    pub cancel: CancellationToken,
+    pub next_conn_id: AtomicU64,
+}
+
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Shared {
+    pub fn new(
+        store: Arc<Mutex<Store>>,
+        me: PublicKey,
+        cfg: NetConfig,
+        endpoint: Endpoint,
+        lookup: MemoryLookup,
+    ) -> Result<Arc<Shared>, NetError> {
+        let (events, _) = broadcast::channel(1024);
+        let shared = Arc::new(Shared {
+            me,
+            cfg,
+            endpoint,
+            lookup,
+            store,
+            conns: Mutex::new(HashMap::new()),
+            repl: RwLock::new((Vec::new(), HashSet::new())),
+            events,
+            stats: Stats::default(),
+            backoff: Mutex::new(HashMap::new()),
+            dialing: Mutex::new(HashSet::new()),
+            urgent: Mutex::new(Vec::new()),
+            dial_notify: Notify::new(),
+            cancel: CancellationToken::new(),
+            next_conn_id: AtomicU64::new(1),
+        });
+        shared.compute_set().map_err(NetError::Store)?;
+        Ok(shared)
+    }
+
+    pub fn store(&self) -> MutexGuard<'_, Store> {
+        lock(&self.store)
+    }
+
+    pub fn emit(&self, e: NetEvent) {
+        let _ = self.events.send(e);
+    }
+
+    // ------------------------------------------------------------- replication set
+
+    /// Recomputes the replication set. Returns (added, removed).
+    fn compute_set(&self) -> Result<(Vec<PublicKey>, Vec<PublicKey>), String> {
+        let list = self
+            .store()
+            .replication_set(self.cfg.max_feeds)
+            .map_err(|e| e.to_string())?;
+        let set: HashSet<PublicKey> = list.iter().copied().collect();
+        let mut repl = self.repl.write().unwrap_or_else(|e| e.into_inner());
+        let added = set.difference(&repl.1).copied().collect();
+        let removed = repl.1.difference(&set).copied().collect();
+        *repl = (list, set);
+        Ok((added, removed))
+    }
+
+    pub fn wants_feed(&self, feed: &PublicKey) -> bool {
+        self.repl
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .1
+            .contains(feed)
+    }
+
+    pub fn repl_list(&self) -> Vec<PublicKey> {
+        self.repl
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .0
+            .clone()
+    }
+
+    /// Recompute the set; if it changed, re-Hello all peers and prune.
+    pub fn refresh_set(&self) {
+        let (added, removed) = match self.compute_set() {
+            Ok(x) => x,
+            Err(e) => {
+                tracing::warn!("replication set: {e}");
+                return;
+            }
+        };
+        if added.is_empty() && removed.is_empty() {
+            return;
+        }
+        tracing::debug!(
+            added = added.len(),
+            removed = removed.len(),
+            "replication set changed"
+        );
+        if self.cfg.prune && !removed.is_empty() {
+            let mut store = self.store();
+            for f in &removed {
+                if let Err(e) = store.prune_feed(f) {
+                    tracing::warn!("prune: {e}");
+                }
+            }
+        }
+        for p in self.peers() {
+            p.rehello.notify_one();
+        }
+        if !added.is_empty() {
+            self.dial_notify.notify_one();
+        }
+    }
+
+    // ------------------------------------------------------------- peers
+
+    pub fn peers(&self) -> Vec<Arc<Peer>> {
+        lock(&self.conns).values().cloned().collect()
+    }
+
+    pub fn is_connected(&self, pk: &PublicKey) -> bool {
+        lock(&self.conns).contains_key(pk)
+    }
+
+    pub fn connected_peers(&self) -> Vec<PublicKey> {
+        lock(&self.conns).keys().copied().collect()
+    }
+
+    pub fn outbound_count(&self) -> usize {
+        lock(&self.conns).values().filter(|p| p.outbound).count()
+    }
+
+    pub fn inbound_count(&self) -> usize {
+        lock(&self.conns).values().filter(|p| !p.outbound).count()
+    }
+
+    /// Registers a connection, resolving duplicates deterministically: the
+    /// connection initiated by the smaller key wins on both sides.
+    pub fn register(&self, peer: Arc<Peer>) -> bool {
+        let mut conns = lock(&self.conns);
+        if let Some(existing) = conns.get(&peer.remote) {
+            let preferred_initiator = std::cmp::min(self.me, peer.remote);
+            let initiator = |p: &Peer| if p.outbound { self.me } else { p.remote };
+            let new_ok = initiator(&peer) == preferred_initiator;
+            let old_ok = initiator(existing) == preferred_initiator;
+            if old_ok && !new_ok {
+                return false;
+            }
+            existing.cancel.cancel();
+            existing.conn.close(2u32.into(), b"duplicate");
+        }
+        conns.insert(peer.remote, peer);
+        drop(conns);
+        self.emit(NetEvent::PeersChanged);
+        true
+    }
+
+    pub fn unregister(&self, remote: &PublicKey, id: u64) {
+        let mut conns = lock(&self.conns);
+        if conns.get(remote).is_some_and(|p| p.id == id) {
+            conns.remove(remote);
+            drop(conns);
+            self.emit(NetEvent::PeersChanged);
+        }
+    }
+
+    pub fn close_all(&self) {
+        for p in self.peers() {
+            p.cancel.cancel();
+            p.conn.close(0u32.into(), b"shutdown");
+        }
+        lock(&self.conns).clear();
+    }
+
+    pub fn dial_soon(&self, pk: PublicKey) {
+        if pk == self.me {
+            return;
+        }
+        lock(&self.backoff).remove(&pk);
+        lock(&self.urgent).push(pk);
+        self.dial_notify.notify_one();
+    }
+
+    pub fn status(&self) -> NetStatus {
+        let peers = lock(&self.conns).len() as u32;
+        let relay_url = self
+            .endpoint
+            .addr()
+            .relay_urls()
+            .next()
+            .map(|u| u.to_string());
+        NetStatus {
+            online: peers > 0 || relay_url.is_some(),
+            peers,
+            relay_url,
+        }
+    }
+
+    // ------------------------------------------------------------- addresses
+
+    pub fn add_addr_hint(&self, peer: PublicKey, addr: &InviteAddr, persist: bool) {
+        if addr.direct.is_empty() && addr.relay_url.is_none() {
+            return;
+        }
+        if let Some(ea) = to_endpoint_addr(&peer, addr) {
+            self.lookup.add_endpoint_info(ea);
+        }
+        if persist && let Ok(bytes) = postcard_addr(addr) {
+            let _ = self.store().set_addr(&peer, &bytes);
+        }
+    }
+
+    pub fn load_addr_hints(&self) {
+        let hints = self.store().addrs().unwrap_or_default();
+        for (pk, bytes) in hints {
+            if let Some(addr) = decode_addr(&bytes) {
+                self.add_addr_hint(pk, &addr, false);
+            }
+        }
+    }
+
+    /// With a shared lookup (tests/sim), publish our own address into it.
+    pub fn publish_own_addr(&self) {
+        if self.cfg.shared_lookup.is_some() {
+            let addr = self.endpoint.addr();
+            if !addr.is_empty() {
+                self.lookup.add_endpoint_info(addr);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- data flow
+
+    /// A locally published message: push to peers that want my feed.
+    pub fn on_local_message(&self, msg: &Message, graph_changed: bool) {
+        self.mark_dirty(&msg.author, None);
+        if graph_changed {
+            self.refresh_set();
+        }
+    }
+
+    /// Queue `feed` for sending to every peer that wants it (except `except`).
+    pub fn mark_dirty(&self, feed: &PublicKey, except: Option<u64>) {
+        for p in self.peers() {
+            if Some(p.id) == except {
+                continue;
+            }
+            if p.wants().contains_key(feed) {
+                // Full queue: the periodic catch-up repairs it.
+                let _ = p.dirty.try_send(*feed);
+            }
+        }
+    }
+
+    /// Ingest a batch received from `from`; returns per-message results.
+    pub fn ingest_from(&self, from: &Arc<Peer>, raws: Vec<Vec<u8>>) -> bool {
+        let n = raws.len() as u64;
+        add(&self.stats.msgs_recv, n);
+        // Only feeds in our replication set are accepted.
+        let mut wanted = Vec::with_capacity(raws.len());
+        for raw in raws {
+            match feed_of(&raw) {
+                Some(author) if self.wants_feed(&author) => wanted.push(raw),
+                _ => add(&self.stats.msgs_unwanted, 1),
+            }
+        }
+        if wanted.is_empty() {
+            return false;
+        }
+        let results = self.store().ingest_batch(&wanted);
+        let mut new = Vec::new();
+        let mut gap = false;
+        let mut graph = false;
+        {
+            let mut wants = from.wants();
+            for r in results {
+                match r {
+                    Ok(i) if i.new => {
+                        if let Some(w) = wants.get_mut(&i.author) {
+                            *w = (*w).max(i.seq);
+                        }
+                        graph |= i.graph_changed;
+                        new.push(i);
+                    }
+                    Ok(i) => {
+                        add(&self.stats.msgs_dup, 1);
+                        if let Some(w) = wants.get_mut(&i.author) {
+                            *w = (*w).max(i.seq);
+                        }
+                    }
+                    Err(hop_store::StoreError::Rejected(hop_store::Reject::Gap { .. })) => {
+                        add(&self.stats.msgs_rejected, 1);
+                        gap = true;
+                    }
+                    Err(e) => {
+                        add(&self.stats.msgs_rejected, 1);
+                        tracing::debug!("rejected message from {:?}: {e}", from.remote);
+                    }
+                }
+            }
+        }
+        add(&self.stats.msgs_new, new.len() as u64);
+        if !new.is_empty() {
+            let feeds: HashSet<PublicKey> = new.iter().map(|i| i.author).collect();
+            for f in feeds {
+                self.mark_dirty(&f, Some(from.id));
+            }
+            self.emit(NetEvent::Ingested(new));
+        }
+        if graph {
+            self.refresh_set();
+        }
+        gap
+    }
+
+    /// Inviter side: `remote` proves it holds one of my invite nonces.
+    pub fn handle_accept_invite(&self, peer: &Arc<Peer>, nonce: [u8; 16]) {
+        let remote = peer.remote;
+        let published = {
+            let mut store = self.store();
+            match store.has_invite(&nonce) {
+                Ok(true) => {}
+                _ => {
+                    tracing::info!("unknown invite nonce from {remote:?}");
+                    return;
+                }
+            }
+            if store.is_blocked(&remote).unwrap_or(true) {
+                return;
+            }
+            let already = store.follows(&self.me, &remote).unwrap_or(false);
+            let msg = if already {
+                None
+            } else {
+                store.publish(Content::Follow { feed: remote }).ok()
+            };
+            let _ = store.add_notification(
+                NotifKind::InviteAccepted,
+                &remote,
+                None,
+                hop_proto::now_ms(),
+            );
+            msg
+        };
+        if let Some(m) = published {
+            self.on_local_message(&m, true);
+        }
+        let _ = peer.control.try_send(Frame::InviteAccepted { nonce });
+        self.emit(NetEvent::InviteAccepted { peer: remote });
+    }
+
+    pub fn handle_invite_accepted(&self, remote: PublicKey, nonce: [u8; 16]) {
+        let removed = self
+            .store()
+            .remove_pending_accept(&remote, &nonce)
+            .unwrap_or(false);
+        if removed {
+            self.emit(NetEvent::InviteConfirmed { inviter: remote });
+        }
+    }
+
+    /// A DM hint: if it is a valid DM to me from an unblocked author, start
+    /// replicating the author.
+    pub fn handle_dm_notify(&self, remote: PublicKey, raw: &[u8]) {
+        let Ok(msg) = Message::decode(raw) else {
+            return;
+        };
+        if msg.author != remote || self.wants_feed(&remote) {
+            return;
+        }
+        let Content::Dm { envelope } = &msg.content else {
+            return;
+        };
+        let added = {
+            let mut store = self.store();
+            if store.is_blocked(&remote).unwrap_or(true) {
+                return;
+            }
+            match dm::open(store.identity(), &remote, envelope) {
+                Some(o) if o.to == self.me => store.add_correspondent(&remote).unwrap_or(false),
+                _ => false,
+            }
+        };
+        if added {
+            tracing::debug!("new DM correspondent {remote:?}");
+            self.refresh_set();
+        }
+    }
+
+    pub fn accept_invite(&self, inviter: PublicKey, nonce: [u8; 16]) {
+        let peer = lock(&self.conns).get(&inviter).cloned();
+        match peer {
+            Some(p) => {
+                let _ = p.control.try_send(Frame::AcceptInvite { nonce });
+            }
+            None => self.dial_soon(inviter),
+        }
+    }
+
+    /// After sending a DM: if connected to the recipient and they do not
+    /// replicate us, hand them a hint so they start doing so.
+    pub fn dm_sent(&self, to: PublicKey, raw: Vec<u8>) {
+        let peer = lock(&self.conns).get(&to).cloned();
+        if let Some(p) = peer {
+            if p.got_hello.load(Ordering::Relaxed) && !p.wants().contains_key(&self.me) {
+                let _ = p.control.try_send(Frame::DmNotify(raw));
+            }
+        } else {
+            self.dial_soon(to);
+        }
+    }
+}
+
+/// Author of a raw message without full decoding (version byte, then 32 key bytes).
+fn feed_of(raw: &[u8]) -> Option<PublicKey> {
+    if raw.len() < 33 {
+        return None;
+    }
+    let mut pk = [0u8; 32];
+    pk.copy_from_slice(&raw[1..33]);
+    Some(PublicKey(pk))
+}
+
+pub(crate) fn postcard_addr(addr: &InviteAddr) -> Result<Vec<u8>, ()> {
+    // Reuse the invite encoding for compactness and validation.
+    let inv = hop_proto::Invite {
+        inviter: PublicKey([0; 32]),
+        addr: addr.clone(),
+        nonce: [0; 16],
+        flags: 0,
+    };
+    Ok(inv.encode().into_bytes())
+}
+
+pub(crate) fn decode_addr(bytes: &[u8]) -> Option<InviteAddr> {
+    let s = std::str::from_utf8(bytes).ok()?;
+    hop_proto::Invite::decode(s).ok().map(|i| i.addr)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn feed_of_matches_message_author() {
+        let id = hop_proto::Identity::generate();
+        let m = Message::create(&id, 1, None, 1, Content::Follow { feed: id.public() }).unwrap();
+        assert_eq!(feed_of(&m.raw), Some(id.public()));
+        assert_eq!(feed_of(&[1, 2]), None);
+    }
+
+    #[test]
+    fn addr_roundtrip() {
+        let a = InviteAddr {
+            relay_url: Some("https://r.example/".into()),
+            direct: vec!["127.0.0.1:5".parse().unwrap()],
+        };
+        assert_eq!(decode_addr(&postcard_addr(&a).unwrap()), Some(a));
+        assert_eq!(decode_addr(b"\xff"), None);
+    }
+}

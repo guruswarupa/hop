@@ -1,0 +1,17 @@
+[package]
+name = "hop-pub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hop-pub"
+path = "src/main.rs"
+
+[dependencies]
+hop-core.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+ctrlc = { version = "3", features = ["termination"] }
