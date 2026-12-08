@@ -480,7 +480,8 @@ impl Shared {
 
     pub(crate) fn decline_call(&self, id: &CallId) -> Result<(), String> {
         let call = self.call(id).ok_or("no such call")?;
-        match lock(&call.accept).take() {
+        let ringing = lock(&call.accept).take();
+        match ringing {
             Some(tx) => {
                 call.signal(Signal::Decline);
                 let _ = tx.send(None);
@@ -697,7 +698,7 @@ impl Shared {
         signal_rx: mpsc::UnboundedReceiver<Signal>,
         video: bool,
     ) {
-        let deadline = tokio::time::Instant::now() + RING_TIMEOUT;
+        let deadline = tokio::time::Instant::now() + self.cfg.ring_timeout;
         let setup = async {
             let id =
                 iroh::PublicKey::from_bytes(call.peer.as_bytes()).map_err(|e| e.to_string())?;
@@ -817,7 +818,7 @@ impl Shared {
         self.emit(NetEvent::Call(lock(&call.info).clone()));
 
         // Ring until the user answers, the caller gives up, or timeout.
-        let deadline = tokio::time::Instant::now() + RING_TIMEOUT + Duration::from_secs(2);
+        let deadline = tokio::time::Instant::now() + self.cfg.ring_timeout + Duration::from_secs(2);
         tokio::pin!(acc_rx);
         let accepted = loop {
             tokio::select! {

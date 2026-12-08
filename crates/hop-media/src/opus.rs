@@ -98,6 +98,10 @@ impl Encoder {
     }
 }
 
+fn rms(x: &[i16]) -> f32 {
+    (x.iter().map(|&s| (s as f32).powi(2)).sum::<f32>() / x.len().max(1) as f32).sqrt()
+}
+
 impl Drop for Encoder {
     fn drop(&mut self) {
         unsafe { ffi::opus_encoder_destroy(self.st) }
@@ -106,6 +110,9 @@ impl Drop for Encoder {
 
 pub struct Decoder {
     st: *mut ffi::OpusDecoder,
+    /// RMS of the last frame decoded from a real packet: concealment is
+    /// never allowed to be louder than what was actually heard.
+    last_rms: f32,
 }
 
 unsafe impl Send for Decoder {}
@@ -117,7 +124,7 @@ impl Decoder {
         if st.is_null() || err != ffi::OPUS_OK {
             return Err(OpusError(err));
         }
-        Ok(Decoder { st })
+        Ok(Decoder { st, last_rms: 0.0 })
     }
 
     fn reset(&mut self) {
@@ -127,33 +134,55 @@ impl Decoder {
     }
 
     fn run(&mut self, data: Option<&[u8]>, fec: bool) -> Vec<i16> {
-        let mut pcm = vec![0i16; FRAME];
         if let Some(d) = data
             && (d.is_empty() || d.len() > MAX_PACKET)
         {
-            return pcm;
+            return vec![0i16; FRAME];
         }
+        let mut pcm = vec![0f32; FRAME];
         let st = self.st;
         let res = catch_unwind(AssertUnwindSafe(|| unsafe {
             let (ptr, len) = match data {
                 Some(d) => (d.as_ptr(), d.len() as i32),
                 None => (std::ptr::null(), 0),
             };
-            ffi::opus_decode(st, ptr, len, pcm.as_mut_ptr(), FRAME as i32, fec as i32)
+            ffi::opus_decode_float(st, ptr, len, pcm.as_mut_ptr(), FRAME as i32, fec as i32)
         }));
-        match res {
-            Ok(n) if n == FRAME as i32 => pcm,
-            Ok(n) if n > 0 && (n as usize) < FRAME => {
-                pcm[n as usize..].fill(0);
-                pcm
-            }
-            Ok(_) => vec![0i16; FRAME],
+        let n = match res {
+            Ok(n) if n > 0 => (n as usize).min(FRAME),
+            Ok(_) => return vec![0i16; FRAME],
             Err(_) => {
                 tracing::warn!("opus decoder panicked on a packet; resetting");
                 self.reset();
-                vec![0i16; FRAME]
+                return vec![0i16; FRAME];
             }
+        };
+        pcm[n..].fill(0.0);
+        // The translated decoder's PLC can produce non-finite samples (e.g.
+        // concealing after digital silence); drop such frames and reset.
+        if pcm.iter().any(|x| !x.is_finite()) {
+            self.reset();
+            return vec![0i16; FRAME];
         }
+        let mut out: Vec<i16> = pcm
+            .iter()
+            .map(|&x| (x * 32768.0).round().clamp(-32768.0, 32767.0) as i16)
+            .collect();
+        let r = rms(&out);
+        if data.is_some() {
+            self.last_rms = r;
+        } else {
+            // Concealment: never louder than the last real audio, fading.
+            let cap = self.last_rms * 1.2 + 30.0;
+            if r > cap {
+                let g = cap / r;
+                for x in &mut out {
+                    *x = (*x as f32 * g) as i16;
+                }
+            }
+            self.last_rms *= 0.7;
+        }
+        out
     }
 
     /// Decodes one packet into a 20 ms frame (silence on a bad packet).
@@ -192,10 +221,6 @@ mod tests {
             .collect()
     }
 
-    fn rms(x: &[i16]) -> f32 {
-        (x.iter().map(|&s| (s as f32).powi(2)).sum::<f32>() / x.len() as f32).sqrt()
-    }
-
     #[test]
     fn sine_roundtrip_fec_and_plc() {
         let mut enc = Encoder::new(24_000).unwrap();
@@ -229,6 +254,34 @@ mod tests {
         enc.set_bitrate(1);
         enc.set_packet_loss(100);
         assert!(enc.encode(&[0; 10]).is_ok());
+    }
+
+    #[test]
+    fn concealment_never_exceeds_recent_energy() {
+        let mut enc = Encoder::new(24_000).unwrap();
+        let mut dec = Decoder::new().unwrap();
+        // Tone, then silence, then the stream stops.
+        for f in 0..25 {
+            dec.decode(&enc.encode(&sine(440.0, f * FRAME, 8000.0)).unwrap());
+        }
+        let mut last = Vec::new();
+        for _ in 0..25 {
+            last = dec.decode(&enc.encode(&[0i16; FRAME]).unwrap());
+        }
+        assert!(rms(&last) < 50.0, "silence rms {}", rms(&last));
+        for i in 0..10 {
+            let r = rms(&dec.conceal());
+            assert!(r < 500.0, "conceal {i} after silence: rms {r}");
+        }
+        // Concealing a tone stays below the tone's level and fades.
+        let mut dec = Decoder::new().unwrap();
+        for f in 0..25 {
+            dec.decode(&enc.encode(&sine(440.0, f * FRAME, 8000.0)).unwrap());
+        }
+        for i in 0..10 {
+            let r = rms(&dec.conceal());
+            assert!(r < 8000.0, "conceal {i} after tone: rms {r}");
+        }
     }
 
     proptest! {

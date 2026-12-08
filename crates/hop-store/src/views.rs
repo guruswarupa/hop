@@ -298,7 +298,7 @@ impl Store {
     pub fn reply_authors(&self, id: &MsgId, limit: u32) -> Result<Vec<(PublicKey, i64)>> {
         let mut st = self.conn.prepare_cached(
             "SELECT author, sort_ts FROM posts WHERE reply_to = ?1 AND deleted = 0
-             ORDER BY sort_ts DESC LIMIT ?2",
+             ORDER BY sort_ts DESC, ts DESC LIMIT ?2",
         )?;
         let rows = st.query_map(params![&id.0[..], lim(limit, 10_000)], |r| {
             Ok((col_pk(r, 0)?, r.get(1)?))

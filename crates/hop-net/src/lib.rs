@@ -80,6 +80,8 @@ pub struct NetConfig {
     pub prune: bool,
     /// Max feeds in the replication set.
     pub max_feeds: usize,
+    /// How long an unanswered call rings (45 s).
+    pub ring_timeout: Duration,
 }
 
 impl Default for NetConfig {
@@ -103,6 +105,7 @@ impl Default for NetConfig {
             is_pub: false,
             prune: true,
             max_feeds: hop_proto::wire::MAX_HELLO_FEEDS,
+            ring_timeout: crate::call::RING_TIMEOUT,
         }
     }
 }
