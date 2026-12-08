@@ -1002,7 +1002,7 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_call_end(`ptr`: Long,`callId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_hop_core_fn_method_hopnode_call_new_session(`ptr`: Long,uniffi_out_err: Pointer, 
+    external fun uniffi_hop_core_fn_method_hopnode_call_new_session(`ptr`: Long,`groupId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_call_request_keyframe(`ptr`: Long,`callId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
@@ -1296,7 +1296,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hop_core_checksum_method_hopnode_call_end() and 0xFFFF) != 64513) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_new_session() and 0xFFFF) != 36086) {
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_new_session() and 0xFFFF) != 20212) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_call_request_keyframe() and 0xFFFF) != 23096) {
@@ -1317,7 +1317,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hop_core_checksum_method_hopnode_call_start() and 0xFFFF) != 61396) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_start_session() and 0xFFFF) != 41365) {
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_start_session() and 0xFFFF) != 35143) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_call_stats() and 0xFFFF) != 61046) {
@@ -2073,9 +2073,11 @@ public interface HopNodeInterface {
     fun `callEnd`(`callId`: kotlin.String)
     
     /**
-     * A fresh random id for a new group call.
+     * A fresh session for a new call in group `group_id` (which I must be a member of): the
+     * start of the group's id, so members can find the group, plus random bytes, so every call
+     * has its own session.
      */
-    fun `callNewSession`(): kotlin.String
+    fun `callNewSession`(`groupId`: kotlin.String): kotlin.String
     
     /**
      * Asks the peer for a keyframe (e.g. my decoder lost sync).
@@ -2104,7 +2106,8 @@ public interface HopNodeInterface {
     /**
      * Starts one leg of a group call. Every leg of the same group call uses the same
      * `session` (24 lowercase hex characters, see [`HopNode::call_new_session`]); a phone can
-     * be in several calls at once only within one session.
+     * be in several calls at once only within one session, and only with other members of
+     * the group the session names.
      */
     fun `callStartSession`(`feed`: kotlin.String, `video`: kotlin.Boolean, `session`: kotlin.String): kotlin.String
     
@@ -2508,14 +2511,18 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
 
     
     /**
-     * A fresh random id for a new group call.
-     */override fun `callNewSession`(): kotlin.String {
+     * A fresh session for a new call in group `group_id` (which I must be a member of): the
+     * start of the group's id, so members can find the group, plus random bytes, so every call
+     * has its own session.
+     */
+    @Throws(HopException::class)override fun `callNewSession`(`groupId`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
-    uniffiRustCall() { _status ->
+    uniffiRustCallWithError(HopException) { _status ->
     UniffiLib.uniffi_hop_core_fn_method_hopnode_call_new_session(
         it,
-        _status)
+        
+        FfiConverterString.lower(`groupId`),_status)
 }
     }
     )
@@ -2630,7 +2637,8 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
     /**
      * Starts one leg of a group call. Every leg of the same group call uses the same
      * `session` (24 lowercase hex characters, see [`HopNode::call_new_session`]); a phone can
-     * be in several calls at once only within one session.
+     * be in several calls at once only within one session, and only with other members of
+     * the group the session names.
      */
     @Throws(HopException::class)override fun `callStartSession`(`feed`: kotlin.String, `video`: kotlin.Boolean, `session`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(

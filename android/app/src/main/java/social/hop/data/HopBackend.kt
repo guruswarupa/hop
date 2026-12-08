@@ -152,8 +152,6 @@ interface HopBackend {
      */
     suspend fun callStart(feed: FeedId, video: Boolean, session: String? = null): String
 
-    /** A fresh id for a new group call (24 lowercase hex characters). */
-    fun callNewSession(): String = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     suspend fun callAccept(callId: String, video: Boolean)
     suspend fun callDecline(callId: String)
     suspend fun callEnd(callId: String)

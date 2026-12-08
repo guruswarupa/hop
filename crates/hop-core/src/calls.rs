@@ -104,7 +104,8 @@ impl HopNode {
 
     /// Starts one leg of a group call. Every leg of the same group call uses the same
     /// `session` (24 lowercase hex characters, see [`HopNode::call_new_session`]); a phone can
-    /// be in several calls at once only within one session.
+    /// be in several calls at once only within one session, and only with other members of
+    /// the group the session names.
     pub fn call_start_session(
         &self,
         feed: String,
@@ -122,11 +123,17 @@ impl HopNode {
         self.call_net(|n| n.call_start_in_session(peer, video, &session))
     }
 
-    /// A fresh random id for a new group call.
-    pub fn call_new_session(&self) -> String {
-        let mut b = [0u8; 12];
-        hop_proto::keys::random_bytes(&mut b);
-        b.iter().map(|x| format!("{x:02x}")).collect()
+    /// A fresh session for a new call in group `group_id` (which I must be a member of): the
+    /// start of the group's id, so members can find the group, plus random bytes, so every call
+    /// has its own session.
+    pub fn call_new_session(&self, group_id: String) -> Result<String, HopError> {
+        let (gid, s) = self.my_group(&group_id)?;
+        if !s.members.contains(&self.inner.me) {
+            return Err(HopError::invalid("you are not in this group"));
+        }
+        let mut nonce = [0u8; 4];
+        hop_proto::keys::random_bytes(&mut nonce);
+        Ok(hop_proto::call::group_session(&gid, nonce))
     }
 
     /// Answers an incoming call (`video`: whether I send video).

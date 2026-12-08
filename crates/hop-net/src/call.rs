@@ -25,8 +25,8 @@ use bytes::Bytes;
 use hop_media::{Decoder, Encoder, JitterBuffer, Playout, RateController};
 use hop_proto::PublicKey;
 use hop_proto::call::{
-    ALPN, AudioPacket, CallId, EndReason, MAX_SIGNAL, MAX_VIDEO_FRAME, Signal, VIDEO_HEADER_LEN,
-    VideoHeader, session_codec, session_of, valid_session,
+    ALPN, AudioPacket, CallId, EndReason, MAX_SIGNAL, MAX_VIDEO_FRAME, SESSION_GROUP_BYTES, Signal,
+    VIDEO_HEADER_LEN, VideoHeader, session_codec, session_group_prefix, session_of, valid_session,
 };
 use iroh::EndpointAddr;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
@@ -51,6 +51,8 @@ const KEYFRAME_REQUEST_GAP: Duration = Duration::from_millis(500);
 /// Calls (any phase) held at once. A group call of up to four is three legs, and a leg can ring
 /// from two directions while the mesh forms.
 const MAX_CALLS_INBOUND_PENDING: usize = 8;
+/// Most people in one group call, counting yourself (the app's limit too).
+const MAX_GROUP_CALL: usize = 4;
 
 /// Where call media goes (implemented by the app layer).
 pub trait MediaSink: Send + Sync {
@@ -218,6 +220,7 @@ pub(crate) struct Calls {
 }
 
 impl Call {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         id: CallId,
         peer: PublicKey,
@@ -417,6 +420,32 @@ impl Shared {
             .any(|c| !c.is_ended() && (session.is_none() || c.session.as_deref() != session))
     }
 
+    /// A group-call leg is only allowed with someone who is, like me, a current member of the
+    /// group the session names, and only for groups small enough for a group call. An unknown
+    /// group allows nothing: a session is easy to learn or guess, membership is not.
+    fn session_allows(&self, session: &str, peer: &PublicKey) -> bool {
+        let Some(prefix) = session_group_prefix(session) else {
+            return false;
+        };
+        let store = self.store();
+        let Ok(ids) = store.group_ids() else {
+            return false;
+        };
+        let mut found = ids
+            .iter()
+            .filter(|g| g[..SESSION_GROUP_BYTES] == prefix)
+            .filter_map(|g| store.group_state(g).ok().flatten());
+        // A prefix shared by two groups is ambiguous: refuse rather than guess.
+        match (found.next(), found.next()) {
+            (Some(g), None) => {
+                g.members.len() <= MAX_GROUP_CALL
+                    && g.members.contains(&self.me)
+                    && g.members.contains(peer)
+            }
+            _ => false,
+        }
+    }
+
     /// Calls are only allowed with feeds in my replication set that I have not blocked.
     pub(crate) fn may_call(&self, peer: &PublicKey) -> bool {
         *peer != self.me && self.wants_feed(peer) && !self.store().is_blocked(peer).unwrap_or(true)
@@ -490,6 +519,11 @@ impl Shared {
             return Err(
                 "you can only call people within your network who you have not blocked".into(),
             );
+        }
+        if let Some(s) = &session
+            && !self.session_allows(s, &peer)
+        {
+            return Err("only members of the group can join its call".into());
         }
         if self.busy_for(session.as_deref()) {
             return Err("already in a call".into());
@@ -848,6 +882,15 @@ impl Shared {
                 return;
             }
         };
+        if let Some(s) = &session
+            && !self.session_allows(s, &remote)
+        {
+            // Not a member of the group (or a group we don't know): never ring, never let it
+            // past the busy check that lets legs of one group call in together.
+            tracing::info!(peer = ?remote, "group call offer from outside the group refused");
+            conn.close(3u32.into(), b"refused");
+            return;
+        }
         if self.busy_for(session.as_deref()) || self.call(&id).is_some() {
             if let Ok(b) = Signal::Busy.encode() {
                 let _ = send.write_all(&b).await;

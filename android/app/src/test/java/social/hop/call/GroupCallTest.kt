@@ -76,7 +76,9 @@ class GroupCallTest {
         assertTrue(r.m.placeGroup(r.group, video = false).isSuccess)
         runCurrent()
         assertEquals(2, r.b.started.size)
-        assertEquals(setOf(r.session), r.b.started.map { it.third }.toSet())
+        val session = r.b.started.map { it.third }.toSet().single()!!
+        assertEquals("one session for the whole call, naming the group", r.group.id.take(16), session.take(16))
+        assertEquals(24, session.length)
         assertEquals(r.others.toSet(), r.b.started.map { it.first }.toSet())
         val s = r.m.state.value!!
         assertTrue(s.isGroup)
@@ -91,18 +93,19 @@ class GroupCallTest {
         r.m.placeGroup(r.group, false)
         runCurrent()
         val legs = r.m.state.value!!.legs
-        r.b.update(legs[0].callId, legs[0].peer.feed, CallState.Ringing, r.session)
-        r.b.update(legs[1].callId, legs[1].peer.feed, CallState.Ended("declined"), r.session)
+        val session = r.b.started.first().third!!
+        r.b.update(legs[0].callId, legs[0].peer.feed, CallState.Ringing, session)
+        r.b.update(legs[1].callId, legs[1].peer.feed, CallState.Ended("declined"), session)
         runCurrent()
         assertEquals(CallState.Ringing, r.m.state.value!!.state)
-        r.b.update(legs[0].callId, legs[0].peer.feed, CallState.Active, r.session)
+        r.b.update(legs[0].callId, legs[0].peer.feed, CallState.Active, session)
         runCurrent()
         val active = r.m.state.value!!
         assertEquals(CallState.Active, active.state)
         assertNotNull(active.activeSince)
         assertEquals("the one who declined is gone, the other stays", 1, active.liveLegs.size)
         // The last person leaves: the call is over.
-        r.b.update(legs[0].callId, legs[0].peer.feed, CallState.Ended("hangup"), r.session)
+        r.b.update(legs[0].callId, legs[0].peer.feed, CallState.Ended("hangup"), session)
         runCurrent()
         assertTrue(r.m.state.value!!.ended)
     }
@@ -156,10 +159,11 @@ class GroupCallTest {
         r.m.placeGroup(r.group, false)
         runCurrent()
         val legs = r.m.state.value!!.legs
-        r.b.update(legs[0].callId, legs[0].peer.feed, CallState.Active, r.session)
+        val session = r.b.started.first().third!!
+        r.b.update(legs[0].callId, legs[0].peer.feed, CallState.Active, session)
         runCurrent()
         // The two others also connect to each other; one of them dials us (a new leg) while we are in.
-        r.b.update("extra", legs[1].peer.feed, CallState.Incoming, r.session)
+        r.b.update("extra", legs[1].peer.feed, CallState.Incoming, session)
         runCurrent()
         assertTrue("picked up without ringing", "extra" in r.b.accepted)
         assertFalse(r.m.state.value!!.ringing)
@@ -213,5 +217,60 @@ class GroupCallTest {
         val big = r.group.copy(members = r.group.members + r.group.members.map { it.copy(feed = it.feed + "x") } + r.group.members.map { it.copy(feed = it.feed + "y") })
         assertTrue(r.m.placeGroup(big, false).isFailure)
         assertTrue(r.b.started.isEmpty())
+    }
+
+    private val outsider = "0f".repeat(32)
+
+    @Test
+    fun aLegFromSomeoneOutsideTheGroupIsRefusedWhileInTheCall() = runTest(dispatcher) {
+        val r = rig()
+        r.m.placeGroup(r.group, false)
+        runCurrent()
+        val s = r.m.state.value!!
+        val legs = s.legs
+        r.b.update(legs[0].callId, legs[0].peer.feed, CallState.Active, s.session)
+        runCurrent()
+        r.b.update("intruder", outsider, CallState.Incoming, s.session)
+        runCurrent()
+        assertTrue("intruder" in r.b.declined)
+        assertFalse("never picked up", "intruder" in r.b.accepted)
+        assertTrue(r.m.state.value!!.legs.none { it.callId == "intruder" })
+    }
+
+    @Test
+    fun anInvitationFromSomeoneOutsideTheGroupDoesNotRing() = runTest(dispatcher) {
+        val r = rig()
+        r.b.update("x", outsider, CallState.Incoming, r.session)
+        runCurrent()
+        assertEquals(listOf("x"), r.b.declined)
+        assertTrue(r.m.state.value == null)
+    }
+
+    @Test
+    fun anInvitationForAGroupWeDoNotKnowDoesNotRing() = runTest(dispatcher) {
+        val r = rig()
+        r.b.group = null
+        r.b.update("x", r.others[0], CallState.Incoming, r.session)
+        runCurrent()
+        assertEquals(listOf("x"), r.b.declined)
+        assertTrue(r.m.state.value == null)
+    }
+
+    @Test
+    fun decliningOneCallDoesNotBlockTheNextCallFromTheSameGroup() = runTest(dispatcher) {
+        val r = rig()
+        val first = CallManager.newSession(r.group.id)
+        r.b.update("in1", r.others[0], CallState.Incoming, first)
+        runCurrent()
+        r.m.decline()
+        runCurrent()
+        advanceTimeBy(CallManager.ENDED_LINGER_MS + 1)
+        runCurrent()
+        val second = CallManager.newSession(r.group.id)
+        assertTrue(first != second)
+        r.b.update("in2", r.others[0], CallState.Incoming, second)
+        runCurrent()
+        assertEquals(listOf("in1"), r.b.declined)
+        assertTrue("the next call rings", r.m.state.value!!.ringing)
     }
 }

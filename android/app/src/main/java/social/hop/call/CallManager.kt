@@ -489,8 +489,8 @@ class CallManager(
         val others = group.members.filter { it.feed != me.feed }
         if (others.isEmpty()) error("There is nobody else in this group")
         if (others.size + 1 > MAX_GROUP_CALL) error("Group calls are for up to $MAX_GROUP_CALL people")
-        val session = group.id.take(SESSION_LEN)
-        rejectedSessions.remove(session)
+        // A session of its own for every call: declining this one must not decline the next.
+        val session = newSession(group.id)
         clearJob?.cancel()
         minimized.value = false
         val legs = ArrayList<Leg>()
@@ -519,8 +519,37 @@ class CallManager(
         }
     }
 
+    /** The group a session belongs to, if this phone knows exactly one. */
+    private suspend fun groupOf(session: String): social.hop.data.model.Group? {
+        val prefix = session.take(SESSION_GROUP_HEX)
+        return runCatching { backend.groups() }.getOrNull()?.filter { it.id.startsWith(prefix) }?.singleOrNull()
+    }
+
+    /**
+     * Whether [feed] may ring us for, or join, the group call [session]: both of us must be current
+     * members of a group small enough for a call. A session is easy to learn or guess; membership is
+     * not, so an unknown group allows nothing.
+     */
+    private suspend fun mayJoin(session: String, feed: String): Pair<Boolean, social.hop.data.model.Group?> {
+        val group = groupOf(session) ?: return false to null
+        val me = runCatching { backend.me().feed }.getOrNull() ?: return false to group
+        val members = group.members.map { it.feed }
+        return (members.size <= MAX_GROUP_CALL && me in members && feed in members && feed != me) to group
+    }
+
     private suspend fun onGroupUpdate(u: CallUpdate) {
         val session = u.session ?: return
+        val cur0 = _state.value
+        var group: social.hop.data.model.Group? = null
+        if (u.state == CallState.Incoming && cur0?.legs?.none { it.callId == u.callId } != false) {
+            // A new leg rings us (or would be picked up at once): only from a member of the group.
+            val (ok, g) = mayJoin(session, u.peer)
+            if (!ok) {
+                runCatching { backend.callDecline(u.callId) }
+                return
+            }
+            group = g
+        }
         val cur = _state.value
         if (cur == null || cur.ended) {
             // Only a new invitation starts anything; echoes of calls we closed are ignored.
@@ -530,7 +559,6 @@ class CallManager(
                 return
             }
             val peer = runCatching { profileOf(u.peer) }.getOrNull() ?: return
-            val group = runCatching { backend.groups() }.getOrNull()?.firstOrNull { it.id.startsWith(session) }
             clearJob?.cancel()
             minimized.value = false
             val ui = CallUi(
@@ -587,8 +615,13 @@ class CallManager(
                 connectMesh()
             }
             legState == CallState.Active && known?.state != CallState.Active -> {
-                // A newcomer needs a picture to start from.
+                // A newcomer needs a picture to start from, and to know if we are muted or have
+                // the camera off (set before their connection existed).
                 encoder?.requestKeyframe()
+                if (next.muted || (next.video && !next.cameraOn)) scope.launch {
+                    if (next.muted) runCatching { backend.callSetMuted(u.callId, true) }
+                    if (next.video && !next.cameraOn) runCatching { backend.callSetCamera(u.callId, false) }
+                }
                 startStats()
             }
         }
@@ -605,7 +638,8 @@ class CallManager(
             val session = s.session ?: return@launch
             if (s.ended || s.state == CallState.Incoming) return@launch
             val me = runCatching { backend.me() }.getOrNull() ?: return@launch
-            val group = runCatching { backend.groups() }.getOrNull()?.firstOrNull { it.id.startsWith(session) } ?: return@launch
+            val group = groupOf(session) ?: return@launch
+            if (group.members.size > MAX_GROUP_CALL || group.members.none { it.feed == me.feed }) return@launch
             for (m in group.members) {
                 if (m.feed <= me.feed) continue
                 val cur = _state.value ?: return@launch
@@ -658,7 +692,15 @@ class CallManager(
     companion object {
         /** Most people in one group call, counting yourself. */
         const val MAX_GROUP_CALL = 4
-        private const val SESSION_LEN = 24
+        /** Hex characters of the group id a session starts with (the rest is random, per call). */
+        private const val SESSION_GROUP_HEX = 16
+        private val random = java.security.SecureRandom()
+
+        /** A session for a new call in group [groupId]: 16 hex of the group id, 8 random hex (24 in all). */
+        internal fun newSession(groupId: String): String {
+            val nonce = ByteArray(4).also { random.nextBytes(it) }
+            return groupId.take(SESSION_GROUP_HEX) + nonce.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        }
 
         /** How long "Call ended" stays on screen. */
         const val ENDED_LINGER_MS = 1_600L

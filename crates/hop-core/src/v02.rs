@@ -156,7 +156,7 @@ impl HopNode {
         Ok(msg)
     }
 
-    fn my_group(&self, group_id: &str) -> Result<(GroupId, GroupState), HopError> {
+    pub(crate) fn my_group(&self, group_id: &str) -> Result<(GroupId, GroupState), HopError> {
         let gid = parse_group(group_id)?;
         let s = self.store().group_state(&gid)?.ok_or(HopError::NotFound)?;
         Ok((gid, s))

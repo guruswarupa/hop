@@ -337,7 +337,8 @@ impl Net {
         video: bool,
         session: &str,
     ) -> Result<String, String> {
-        self.shared.start_call(peer, video, Some(session.to_string()))
+        self.shared
+            .start_call(peer, video, Some(session.to_string()))
     }
 
     pub fn call_accept(&self, id: &str, video: bool) -> Result<(), String> {
