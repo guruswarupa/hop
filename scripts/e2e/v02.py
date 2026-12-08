@@ -158,6 +158,10 @@ def double_tap(dev, x, y):
     dev.shell(f"input tap {x} {y} & sleep 0.12; input tap {x} {y}; wait")
 
 
+def wake(dev):
+    dev.shell("svc power stayon true; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard", check=False)
+
+
 def net_speed(dev, preset):
     """Emulator link speed (gsm, gprs, edge, umts, hsdpa, lte, full)."""
     dev.adb("emu", "network", "speed", preset, check=False)
@@ -478,8 +482,8 @@ class V02:
     @step("5 notifications: reply/mention cards, grouped likes from CLI nodes")
     def notifications(self):
         # C and D join A's network through invites, then like, reply and mention.
-        self.c = self.c or self.cli("C", "Cli Cora")
-        self.d = self.d or self.cli("D", "Cli Dino")
+        self.c = self.c or self.cli("C", "Cora Cli")
+        self.d = self.d or self.cli("D", "Dino Cli")
         for node in (self.c, self.d):
             tab(self.a, "home")
             self.a.tap(desc="Invite a friend")
@@ -499,7 +503,7 @@ class V02:
         refresh = lambda: (tab(self.a, "home"), tab(self.a, "notifications"))
         wait_text(self.a, "Cora replying from the CLI", timeout=120, refresh=refresh)
         wait_text(self.a, "look at this", timeout=120, refresh=refresh)
-        wait_text(self.a, "Cli Dino", timeout=120, refresh=refresh)
+        wait_text(self.a, "Dino Cli", timeout=120, refresh=refresh)
         dt = time.time() - t0
         root = self.a.dump()
         tags = sorted({n.get("resource-id", "").split("/")[-1] for n in root.iter("node") if "notification-" in n.get("resource-id", "") or "section-" in n.get("resource-id", "")})
@@ -560,13 +564,13 @@ class V02:
 
     @step("6 group chat: A creates with B and CLI C; messages all ways; rename; remove C")
     def groups(self):
-        self.c = self.c or self.cli("C", "Cli Cora")
+        self.c = self.c or self.cli("C", "Cora Cli")
         gname = f"Trio {self.marker}"
         tab(self.a, "messages")
         self.a.tap(tag="new-group")
         self.a.wait(tag="new-group-screen")
         self.a.tap(contains=self.name_b, timeout=60)
-        self.a.tap(contains="Cli Cora", timeout=60)
+        self.a.tap(contains="Cora Cli", timeout=60)
         self.a.tap(tag="group-next")
         self.a.type_into("group-name", gname)
         self.a.tap(tag="group-create")
@@ -607,14 +611,18 @@ class V02:
         t_rename = time.time() - t1
         # Remove C.
         carol = [n for n in self.a.find_all() if n.get("resource-id", "").split("/")[-1].startswith("member-")
-                 and any("Cli Cora" in (c.get("text") or "") for c in n.iter("node"))]
+                 and any("Cora Cli" in (c.get("text") or "") for c in n.iter("node"))]
         assert carol, "C not in the member list"
         handle = carol[0].get("resource-id").split("/")[-1][len("member-"):]
         self.a.tap(tag=f"remove-{handle}")
-        confirm = self.a.find(text="Remove")
-        if confirm is not None and self.a.find(tag=f"remove-{handle}") is None:
-            self.a.tap_xy(*self.a.center(confirm))
-        time.sleep(2)
+        time.sleep(1.5)
+        # A confirmation dialog, if any, has a plain "Remove" button (row buttons carry remove-<handle> tags).
+        if self.a.find(tag=f"member-{handle}") is not None:
+            confirm = [n for n in self.a.find_all(text="Remove") if not n.get("resource-id")]
+            if confirm:
+                self.a.tap_xy(*self.a.center(confirm[0]))
+        self.a.wait(tag=f"member-{handle}", gone=True, timeout=20)
+        assert any(n.get("resource-id", "").split("/")[-1].startswith("member-") for n in self.a.find_all()), "no members left"
         shot(self.a, "15-a-group-info-after-remove")
         self.a.back()
         m4 = f"After Cora left the room {self.marker}"
@@ -685,6 +693,7 @@ class V02:
         shot(self.b, "17-b-incoming-voice-call")
         self.b.tap(tag="call-accept")
         t0 = time.time()
+        wake(self.b)
         self.wait_status_active(self.a, 30)
         self.wait_status_active(self.b, 30)
         t_active = time.time() - t0
@@ -828,7 +837,7 @@ class V02:
         self.dismiss_call(self.b)
         self.a.back()
         # Busy: B is in a call with C; A calls B.
-        self.c = self.c or self.cli("C", "Cli Cora")
+        self.c = self.c or self.cli("C", "Cora Cli")
         feed_b = self.feed_of(self.b)
         line = self.c.cmd(f"call {feed_b}", "call ", timeout=30)
         cid = line.split()[1]
@@ -1031,6 +1040,7 @@ def run_phase(s, name):
 def dump_failure(devs, tagname):
     out = os.environ["HOP_E2E_SHOTS"]
     for d in devs:
+        wake(d)
         try:
             d.screenshot(f"fail-{tagname}-{d.name}", out)
             with open(os.path.join(out, f"logcat-{tagname}-{d.name}.txt"), "w") as f:
@@ -1060,6 +1070,7 @@ def main():
     a, b = Device(args.a, "A"), Device(args.b, "B")
     for d in (a, b):
         d.wait_boot()
+        wake(d)
     if args.only.split(",")[0] == "onboarding":
         subprocess.run(["rm", "-f", os.path.join(args.workdir, "state.json")])
     s = V02(a, b, args.apk, args.workdir)
