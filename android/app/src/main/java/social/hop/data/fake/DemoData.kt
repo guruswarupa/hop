@@ -139,4 +139,47 @@ internal object DemoData {
             false to "I'll send you the rain recording. It's small, it'll hop over tonight.",
         ),
     )
+
+    /** Photos on seed posts: scene, width, height. */
+    val postImages: Map<String, List<Triple<FakeImages.Scene, Int, Int>>> = mapOf(
+        "k1" to listOf(Triple(FakeImages.Scene.Fog, 1200, 800)),
+        "f1" to listOf(Triple(FakeImages.Scene.Rain, 960, 1200), Triple(FakeImages.Scene.Fog, 960, 1200)),
+        "i1" to listOf(Triple(FakeImages.Scene.Kiln, 1200, 900), Triple(FakeImages.Scene.Bowls, 900, 900), Triple(FakeImages.Scene.Kiln, 900, 1200)),
+        "t2" to listOf(Triple(FakeImages.Scene.Bread, 1200, 900)),
+        "n1" to listOf(Triple(FakeImages.Scene.Sky, 1200, 800)),
+        "j2" to listOf(
+            Triple(FakeImages.Scene.Path, 1200, 900),
+            Triple(FakeImages.Scene.Harbour, 1200, 900),
+            Triple(FakeImages.Scene.Bread, 1200, 900),
+            Triple(FakeImages.Scene.Sky, 1200, 900),
+        ),
+    )
+
+    class SeedGroup(
+        val key: String,
+        val name: String,
+        val admin: String,
+        val members: List<String>,
+        /** (author slug or "me", text, minutes ago). */
+        val lines: List<Triple<String, String, Int>>,
+    )
+
+    val groups = listOf(
+        SeedGroup(
+            "ride", "Sunday ride", "jonas", listOf("jonas", "theo", "maya"),
+            listOf(
+                Triple("jonas", "Bakery at 8, then the river road.", 180),
+                Triple("theo", "I'll bring the spare tube this time.", 170),
+                Triple("maya", "Can we stop at the new tram depot? I want a photo.", 95),
+                Triple("jonas", "Only if there's coffee there.", 90),
+            ),
+        ),
+        SeedGroup(
+            "kiln", "Kiln Fridays", "ines", listOf("ines", "priya", "sofia"),
+            listOf(
+                Triple("ines", "Kiln opens at 6. Bring a bowl if you want one glazed.", 600),
+                Triple("priya", "Bringing two. One is a door handle prototype, don't ask.", 560),
+            ),
+        ),
+    )
 }

@@ -191,7 +191,7 @@ private fun ChatHeader(peer: Profile?, onBack: () -> Unit, onProfile: () -> Unit
                     Modifier.weight(1f).clickable(remember { MutableInteractionSource() }, null, onClick = onProfile),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Avatar(peer.avatarSeed, 32.dp)
+                    Avatar(peer, 32.dp)
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text(peer.name, style = HopTheme.type.headline, color = c.text, maxLines = 1)
@@ -212,7 +212,7 @@ private fun ChatHeader(peer: Profile?, onBack: () -> Unit, onProfile: () -> Unit
 private fun ChatIntro(peer: Profile) {
     val c = HopTheme.colors
     Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Avatar(peer.avatarSeed, 64.dp)
+        Avatar(peer, 64.dp)
         Spacer(Modifier.size(10.dp))
         Text(peer.name, style = HopTheme.type.title, color = c.text)
         Text("@${peer.handle}" + (Format.hops(peer.hop)?.let { " · $it" } ?: ""), style = HopTheme.type.callout, color = c.secondary)

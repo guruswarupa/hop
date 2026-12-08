@@ -1,6 +1,16 @@
 package social.hop.ui.avatar
 
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import social.hop.data.model.Profile
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -21,6 +31,65 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import social.hop.ui.theme.HopTheme
+
+/**
+ * A person's avatar: their profile photo when they set one, otherwise the
+ * generated picture. A new photo arriving from a friend cross-fades in.
+ */
+@Composable
+fun Avatar(
+    profile: Profile,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    assemble: Float = 1f,
+    contentDescription: String? = null,
+) {
+    val photo = profile.avatarImage
+    val key = photo?.contentHashCode()
+    if (HopTheme.reducedMotion) {
+        AvatarContent(profile.avatarSeed, photo, size, modifier, assemble, contentDescription)
+    } else {
+        Crossfade(targetState = key, label = "avatar", modifier = modifier) { k ->
+            AvatarContent(profile.avatarSeed, if (k == key) photo else null, size, Modifier, assemble, contentDescription)
+        }
+    }
+}
+
+@Composable
+private fun AvatarContent(seed: ByteArray, photo: ByteArray?, size: Dp, modifier: Modifier, assemble: Float, contentDescription: String?) {
+    val bitmap = photo?.let { rememberAvatarBitmap(it) }
+    if (bitmap == null) {
+        Avatar(seed, size, modifier, assemble, contentDescription)
+        return
+    }
+    val semantics = if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier
+    Image(
+        bitmap,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        filterQuality = FilterQuality.High,
+        modifier = modifier
+            .size(size)
+            .then(semantics)
+            .clip(AvatarOutline)
+            .border(if (size < 32.dp) 0.5.dp else 1.dp, HopTheme.colors.avatarRim, AvatarOutline)
+            .testTag("avatar-photo"),
+    )
+}
+
+/** Decoded profile photos, shared across the app: they are tiny (96 px) and shown everywhere. */
+private object AvatarBitmaps {
+    val cache = object : LruCache<Int, ImageBitmap>(256) {}
+}
+
+@Composable
+private fun rememberAvatarBitmap(bytes: ByteArray): ImageBitmap? {
+    val key = bytes.contentHashCode()
+    return remember(key) {
+        AvatarBitmaps.cache.get(key) ?: runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }
+            .getOrNull()?.also { AvatarBitmaps.cache.put(key, it) }
+    }
+}
 
 /** Avatars are softened squares: distinct from the circles every other network uses. */
 val AvatarOutline = RoundedCornerShape(percent = 30)

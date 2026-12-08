@@ -1,0 +1,110 @@
+package social.hop.media
+
+import android.graphics.Bitmap
+import android.os.Build
+import android.util.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import social.hop.data.HopBackend
+import social.hop.data.model.HopEvent
+import social.hop.data.model.PostImage
+
+/** A set of images to show full screen, starting at [index]. */
+data class ViewerRequest(val images: List<PostImage>, val index: Int)
+
+/**
+ * Decoded post images for the whole app: blurred previews (instant) and full
+ * images (from the core's blob store), with an in-memory LRU over both.
+ */
+class ImageStore(private val backend: HopBackend, private val scope: CoroutineScope) {
+
+    private val full = object : LruCache<String, ImageBitmap>(FULL_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+    }
+    private val previews = LruCache<String, ImageBitmap>(400)
+
+    private val _ready = MutableSharedFlow<String>(extraBufferCapacity = 64)
+    /** Hashes whose full image just arrived on this phone. */
+    val ready: SharedFlow<String> = _ready.asSharedFlow()
+
+    private val _fetching = MutableStateFlow<Set<String>>(emptySet())
+    val fetching: StateFlow<Set<String>> = _fetching.asStateFlow()
+
+    /** Images the user has fetched this session (the post rows may still say unavailable until they reload). */
+    private val _arrived = MutableStateFlow<Set<String>>(emptySet())
+    val arrived: StateFlow<Set<String>> = _arrived.asStateFlow()
+
+    /** The full-screen viewer, shown over everything by the root. */
+    val viewer = MutableStateFlow<ViewerRequest?>(null)
+
+    fun start() {
+        scope.launch {
+            backend.events.filterIsInstance<HopEvent.ImageReady>().collect { e ->
+                _fetching.update { it - e.hash }
+                _arrived.update { it + e.hash }
+                _ready.emit(e.hash)
+            }
+        }
+    }
+
+    /**
+     * The preview, decoded and ready to draw blurred. On API 31+ the caller blurs
+     * with a RenderEffect; below that the pixels are stack-blurred here.
+     */
+    fun preview(image: PostImage): ImageBitmap? {
+        previews.get(image.hash)?.let { return it }
+        val decoded = runCatching { ImageCodec.decodeBytes(image.preview, 64) }.getOrNull() ?: return null
+        val bmp = if (Build.VERSION.SDK_INT >= 31) decoded else softened(decoded)
+        return bmp.asImageBitmap().also { previews.put(image.hash, it) }
+    }
+
+    private fun softened(src: Bitmap): Bitmap {
+        // Upscale a little first so the blur has room, then blur the pixels.
+        val w = (src.width * 2).coerceAtMost(96)
+        val h = (src.height * w / src.width.coerceAtLeast(1)).coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(src, w, h, true).copy(Bitmap.Config.ARGB_8888, true)
+        val px = IntArray(w * h)
+        scaled.getPixels(px, 0, w, 0, 0, w, h)
+        StackBlur.blur(px, w, h, radius = 6)
+        scaled.setPixels(px, 0, w, 0, 0, w, h)
+        return scaled
+    }
+
+    fun cachedFull(hash: String): ImageBitmap? = full.get(hash)
+
+    /** The full image if it's on this phone, decoded to at most [maxEdge] px. */
+    suspend fun full(hash: String, maxEdge: Int = 1280): ImageBitmap? {
+        full.get(hash)?.let { if (maxOf(it.width, it.height) >= maxEdge || maxEdge > 1280) return it }
+        val bytes = runCatching { backend.image(hash) }.getOrNull() ?: return null
+        val bmp = withContext(Dispatchers.Default) { runCatching { ImageCodec.decodeBytes(bytes, maxEdge) }.getOrNull() } ?: return null
+        return bmp.asImageBitmap().also { full.put(hash, it) }
+    }
+
+    /** Asks friends' phones for a hop-2 image. Progress shows until [HopEvent.ImageReady]. */
+    fun fetch(hash: String, onError: (Throwable) -> Unit = {}) {
+        if (hash in _fetching.value) return
+        _fetching.update { it + hash }
+        scope.launch {
+            runCatching { backend.fetchImage(hash) }.onFailure { e ->
+                _fetching.update { it - hash }
+                onError(e)
+            }
+        }
+    }
+
+    private companion object {
+        const val FULL_CACHE_BYTES = 48 * 1024 * 1024
+    }
+}

@@ -376,7 +376,7 @@ private fun BottomBar(route: String?, state: RootState, nav: Navigator) {
                                     Modifier.padding(3.5.dp)
                                 },
                             ),
-                    ) { Avatar(me.avatarSeed, 23.dp) }
+                    ) { Avatar(me, 23.dp) }
                 }
             }
         }

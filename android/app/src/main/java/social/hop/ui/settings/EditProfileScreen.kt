@@ -97,7 +97,7 @@ fun EditProfileScreen() {
         val me = state.me ?: return@Column
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Column(Modifier.fillMaxWidth().padding(vertical = Space.xl), horizontalAlignment = Alignment.CenterHorizontally) {
-                Avatar(me.avatarSeed, 96.dp)
+                Avatar(me, 96.dp)
                 Spacer(Modifier.height(Space.m))
                 Text(
                     "Your avatar is drawn from your key, so it's the same on every phone and can't be faked.",

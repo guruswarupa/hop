@@ -24,10 +24,19 @@ abstract class HasUniffiBindings : ValueSource<Boolean, HasUniffiBindings.Params
     }
 }
 
+/** True when the bindings already carry the 0.2 API (images, groups, calls). */
+abstract class HasV02Bindings : ValueSource<Boolean, HasUniffiBindings.Params> {
+    override fun obtain(): Boolean = parameters.dirs.files.any { dir ->
+        dir.walkTopDown().any { it.extension == "kt" && it.readText().contains("fun `postWithImages`") }
+    }
+}
+
 val uniffiDirs = listOf("src/uniffi/kotlin", "src/main/java/uniffi")
 val hopCorePresent: Boolean =
     providers.of(HasUniffiBindings::class) { parameters.dirs.from(uniffiDirs.map { file(it) }) }.get() ||
         providers.gradleProperty("hop.core").orNull == "true"
+val hopCoreV02: Boolean =
+    providers.of(HasV02Bindings::class) { parameters.dirs.from(uniffiDirs.map { file(it) }) }.get()
 
 // Release signing: a keystore.properties file OUTSIDE the repo (storeFile,
 // storePassword, keyAlias, keyPassword). Its path comes from the env var or
@@ -56,6 +65,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         buildConfigField("boolean", "HOP_CORE", hopCorePresent.toString())
+        buildConfigField("boolean", "HOP_CORE_V02", hopCoreV02.toString())
     }
 
     signingConfigs {
@@ -107,7 +117,12 @@ android {
 
 androidComponents {
     onVariants { variant ->
-        val dirs = if (hopCorePresent) listOf("src/rust/kotlin", "src/uniffi/kotlin") else listOf("src/rustStub/kotlin")
+        val dirs = if (hopCorePresent) {
+            // The 0.2 mappings only compile against 0.2 bindings; older bindings get a stub that reports it.
+            listOf("src/rust/kotlin", "src/uniffi/kotlin", if (hopCoreV02) "src/rust02/kotlin" else "src/rust01/kotlin")
+        } else {
+            listOf("src/rustStub/kotlin")
+        }
         dirs.forEach { variant.sources.kotlin?.addStaticSourceDirectory(it) }
         // Instrumented tests over two real nodes need the core too.
         if (hopCorePresent) variant.androidTest?.sources?.kotlin?.addStaticSourceDirectory("src/androidTestRust/kotlin")

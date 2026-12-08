@@ -271,7 +271,7 @@ private fun ProfileHeader(
     Column(Modifier.fillMaxWidth()) {
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.page).padding(top = 8.dp, bottom = Space.l)) {
         Row(verticalAlignment = Alignment.Top) {
-            Avatar(p.avatarSeed, 80.dp, Modifier.shared(sharedKey), contentDescription = p.name)
+            Avatar(p, 80.dp, Modifier.shared(sharedKey), contentDescription = p.name)
             Spacer(Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s), modifier = Modifier.padding(top = 8.dp)) {
                 when {

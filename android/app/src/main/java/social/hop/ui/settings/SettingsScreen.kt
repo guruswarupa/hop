@@ -194,7 +194,7 @@ fun SettingsScreen() {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             state.me?.let { me ->
                 Row(Modifier.padding(Space.page), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(me.avatarSeed, 56.dp)
+                    Avatar(me, 56.dp)
                     Spacer(Modifier.width(Space.m))
                     Column {
                         Text(me.name, style = HopTheme.type.title, color = c.text)

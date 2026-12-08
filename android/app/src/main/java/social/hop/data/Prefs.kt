@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -36,7 +37,17 @@ data class AppSettings(
     val pubs: List<String> = emptyList(),
     val onboardingDone: Boolean = false,
     val demoMode: Boolean = false,
-)
+    /** Byte limit for other people's images (own images are pinned). 50 MB to 2 GB. */
+    val imageCacheBytes: Long = DEFAULT_IMAGE_CACHE,
+    /** Fetch friends-of-friends' images automatically on unmetered networks. */
+    val autoDownloadNetwork: Boolean = false,
+) {
+    companion object {
+        const val DEFAULT_IMAGE_CACHE = 200L * 1024 * 1024
+        const val MIN_IMAGE_CACHE = 50L * 1024 * 1024
+        const val MAX_IMAGE_CACHE = 2048L * 1024 * 1024
+    }
+}
 
 /** App settings. An interface so tests and previews can keep them in memory. */
 interface Prefs {
@@ -46,6 +57,8 @@ interface Prefs {
     suspend fun setPubs(pubs: List<String>)
     suspend fun setOnboardingDone(done: Boolean)
     suspend fun setDemoMode(on: Boolean)
+    suspend fun setImageCacheBytes(bytes: Long)
+    suspend fun setAutoDownloadNetwork(on: Boolean)
 }
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "hop_settings")
@@ -56,6 +69,8 @@ class DataStorePrefs(private val context: Context, private val demoDefault: Bool
         val pubs = stringSetPreferencesKey("pubs")
         val onboardingDone = booleanPreferencesKey("onboarding_done")
         val demoMode = booleanPreferencesKey("demo_mode")
+        val imageCache = longPreferencesKey("image_cache_bytes")
+        val autoNet = booleanPreferencesKey("auto_download_network")
     }
 
     override val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -64,6 +79,8 @@ class DataStorePrefs(private val context: Context, private val demoDefault: Bool
             pubs = p[Keys.pubs]?.sorted() ?: emptyList(),
             onboardingDone = p[Keys.onboardingDone] ?: false,
             demoMode = p[Keys.demoMode] ?: demoDefault,
+            imageCacheBytes = p[Keys.imageCache] ?: AppSettings.DEFAULT_IMAGE_CACHE,
+            autoDownloadNetwork = p[Keys.autoNet] ?: false,
         )
     }
 
@@ -82,6 +99,14 @@ class DataStorePrefs(private val context: Context, private val demoDefault: Bool
     override suspend fun setDemoMode(on: Boolean) {
         context.dataStore.edit { it[Keys.demoMode] = on }
     }
+
+    override suspend fun setImageCacheBytes(bytes: Long) {
+        context.dataStore.edit { it[Keys.imageCache] = bytes }
+    }
+
+    override suspend fun setAutoDownloadNetwork(on: Boolean) {
+        context.dataStore.edit { it[Keys.autoNet] = on }
+    }
 }
 
 class MemoryPrefs(initial: AppSettings = AppSettings()) : Prefs {
@@ -91,4 +116,6 @@ class MemoryPrefs(initial: AppSettings = AppSettings()) : Prefs {
     override suspend fun setPubs(pubs: List<String>) = state.update { it.copy(pubs = pubs) }
     override suspend fun setOnboardingDone(done: Boolean) = state.update { it.copy(onboardingDone = done) }
     override suspend fun setDemoMode(on: Boolean) = state.update { it.copy(demoMode = on) }
+    override suspend fun setImageCacheBytes(bytes: Long) = state.update { it.copy(imageCacheBytes = bytes) }
+    override suspend fun setAutoDownloadNetwork(on: Boolean) = state.update { it.copy(autoDownloadNetwork = on) }
 }

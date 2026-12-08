@@ -1,0 +1,233 @@
+package social.hop.ui.components
+
+import android.os.Build
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.filter
+import social.hop.data.model.PostImage
+import social.hop.media.ViewerRequest
+import social.hop.ui.common.LocalAppContainer
+import social.hop.ui.common.friendly
+import social.hop.ui.theme.HopTheme
+
+val ImageShape = RoundedCornerShape(14.dp)
+private val Gap = 2.dp
+
+/**
+ * One to four images in Hop's layouts: one keeps its shape (within limits), two
+ * sit side by side, three put one tall image beside two, four make a grid.
+ */
+@Composable
+fun PostImages(images: List<PostImage>, modifier: Modifier = Modifier, postId: String = "") {
+    if (images.isEmpty()) return
+    val container = LocalAppContainer.current
+    val open: (Int) -> Unit = { i -> container.images.viewer.value = ViewerRequest(images, i) }
+    val c = HopTheme.colors
+    BoxWithConstraints(
+        modifier
+            .fillMaxWidth()
+            .clip(ImageShape)
+            .border(1.dp, c.hairline, ImageShape)
+            .testTag("images-$postId"),
+    ) {
+        val w = maxWidth
+        when (images.size) {
+            1 -> {
+                val img = images[0]
+                val aspect = (img.width.toFloat() / img.height.coerceAtLeast(1)).coerceIn(0.8f, 1.9f)
+                ImageTile(img, Modifier.fillMaxWidth().height(minOf(w / aspect, 420.dp)), 0, open)
+            }
+            2 -> Row(Modifier.height(w * 0.6f), horizontalArrangement = Arrangement.spacedBy(Gap)) {
+                ImageTile(images[0], Modifier.weight(1f).fillMaxHeight(), 0, open)
+                ImageTile(images[1], Modifier.weight(1f).fillMaxHeight(), 1, open)
+            }
+            3 -> Row(Modifier.height(w * 0.62f), horizontalArrangement = Arrangement.spacedBy(Gap)) {
+                ImageTile(images[0], Modifier.weight(1f).fillMaxHeight(), 0, open)
+                Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(Gap)) {
+                    ImageTile(images[1], Modifier.weight(1f).fillMaxWidth(), 1, open)
+                    ImageTile(images[2], Modifier.weight(1f).fillMaxWidth(), 2, open)
+                }
+            }
+            else -> Column(Modifier.height(w * 0.66f), verticalArrangement = Arrangement.spacedBy(Gap)) {
+                for (r in 0 until 2) {
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Gap)) {
+                        ImageTile(images[r * 2], Modifier.weight(1f).fillMaxHeight(), r * 2, open)
+                        ImageTile(images[r * 2 + 1], Modifier.weight(1f).fillMaxHeight(), r * 2 + 1, open)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One image: the blurred preview draws at once, then the full image cross-fades
+ * in when it's on the phone. A hop-2 image that isn't here yet shows a quiet
+ * "Tap to load"; tapping fetches it from friends' phones.
+ */
+@Composable
+fun ImageTile(image: PostImage, modifier: Modifier, index: Int, onOpen: (Int) -> Unit) {
+    val container = LocalAppContainer.current
+    val store = container.images
+    val c = HopTheme.colors
+    val fetching by store.fetching.collectAsStateWithLifecycle()
+    val arrived by store.arrived.collectAsStateWithLifecycle()
+    val available = image.available || image.hash in arrived
+    val preview = remember(image.hash) { store.preview(image) }
+    var full by remember(image.hash) { mutableStateOf(store.cachedFull(image.hash)) }
+    val reduced = HopTheme.reducedMotion
+    val alpha = remember(image.hash) { Animatable(if (full != null) 1f else 0f) }
+    val density = LocalDensity.current
+
+    LaunchedEffect(image.hash, available) {
+        if (full == null && available) {
+            full = store.full(image.hash, 1280)
+        }
+    }
+    LaunchedEffect(image.hash) {
+        store.ready.filter { it == image.hash }.collect { full = store.full(image.hash, 1280) }
+    }
+    LaunchedEffect(full) {
+        if (full != null && alpha.value < 1f) {
+            if (reduced) alpha.snapTo(1f) else alpha.animateTo(1f, tween(320))
+        }
+    }
+
+    val loading = image.hash in fetching
+    Box(
+        modifier
+            .background(c.raised)
+            .clickable(remember { MutableInteractionSource() }, ripple(color = Color.White)) {
+                if (available || full != null) onOpen(index)
+                else store.fetch(image.hash) { e -> container.toast(e.friendly()) }
+            }
+            .semantics { contentDescription = if (available) "Image ${index + 1}" else "Image ${index + 1}, not downloaded. Tap to load." }
+            .testTag("image-${image.hash}"),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (preview != null && alpha.value < 1f) {
+            val blur = with(density) { 18.dp.toPx() }
+            Image(
+                preview,
+                null,
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.Low,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            Modifier.graphicsLayer {
+                                renderEffect = BlurEffect(blur, blur, TileMode.Clamp)
+                                // Slight overscale hides the blur's soft edge.
+                                scaleX = 1.08f
+                                scaleY = 1.08f
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+        }
+        full?.let { bmp ->
+            Image(
+                bmp,
+                null,
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.Medium,
+                modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value }.testTag("image-full-${image.hash}"),
+            )
+        }
+        if (!available && full == null) {
+            LoadPill(loading)
+        }
+    }
+}
+
+@Composable
+private fun LoadPill(loading: Boolean) {
+    Row(
+        Modifier
+            .background(Color(0x99111214), CircleShape)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .testTag(if (loading) "image-loading" else "image-tap-to-load"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (loading) {
+            ThinSpinner(14.dp, Color.White)
+            Spacer(Modifier.width(8.dp))
+            Text("Loading", style = HopTheme.type.caption, color = Color.White)
+        } else {
+            Icon(HopIcons.Download, null, Modifier.size(14.dp), tint = Color.White)
+            Spacer(Modifier.width(6.dp))
+            Text("Tap to load", style = HopTheme.type.caption, color = Color.White)
+        }
+    }
+}
+
+/** A thin, slow spinner: progress without urgency. */
+@Composable
+fun ThinSpinner(size: Dp, color: Color) {
+    val reduced = HopTheme.reducedMotion
+    val angle = remember { Animatable(0f) }
+    LaunchedEffect(reduced) {
+        if (!reduced) {
+            while (true) {
+                angle.animateTo(angle.value + 360f, tween(1100, easing = androidx.compose.animation.core.LinearEasing))
+            }
+        }
+    }
+    Canvas(Modifier.size(size)) {
+        val stroke = 1.5.dp.toPx()
+        drawCircle(color.copy(alpha = 0.25f), radius = this.size.minDimension / 2 - stroke / 2, style = Stroke(stroke))
+        drawArc(color, angle.value, if (reduced) 360f else 90f, false, style = Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+            topLeft = androidx.compose.ui.geometry.Offset(stroke / 2, stroke / 2),
+            size = androidx.compose.ui.geometry.Size(this.size.width - stroke, this.size.height - stroke))
+    }
+}

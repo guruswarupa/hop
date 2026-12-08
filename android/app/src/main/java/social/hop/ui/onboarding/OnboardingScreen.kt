@@ -327,7 +327,7 @@ private fun Reveal(me: Profile, restored: Boolean, onContinue: () -> Unit) {
     Page(
         content = {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Avatar(me.avatarSeed, 128.dp, assemble = assemble.value, modifier = Modifier.testTag("reveal-avatar"))
+                Avatar(me, 128.dp, assemble = assemble.value, modifier = Modifier.testTag("reveal-avatar"))
                 Spacer(Modifier.height(Space.xl))
                 Text(
                     me.generatedName.take(typed) + if (typed < me.generatedName.length) " |" else "",

@@ -24,6 +24,36 @@ data class HopColors(
     val avatarRim: Color,
     val scrim: Color,
     val isDark: Boolean,
+    /** Notification type colours: muted, distinct, ≥ 4.5:1 on the background. Icons only, never fills. */
+    val kind: KindColors,
+)
+
+@Immutable
+data class KindColors(
+    val reply: Color,
+    val mention: Color,
+    val quote: Color,
+    val like: Color,
+    val repost: Color,
+    val follow: Color,
+)
+
+val LightKindColors = KindColors(
+    reply = Color(0xFF3F6A9C),
+    mention = Color(0xFF6E58A8),
+    quote = Color(0xFF2F7A72),
+    like = Color(0xFFB2465E),
+    repost = Color(0xFF3D7F4A),
+    follow = Color(0xFF8A6416),
+)
+
+val DarkKindColors = KindColors(
+    reply = Color(0xFF8EAEDB),
+    mention = Color(0xFFB5A3E0),
+    quote = Color(0xFF7FC2B8),
+    like = Color(0xFFE38FA2),
+    repost = Color(0xFF8CC79A),
+    follow = Color(0xFFD9B36A),
 )
 
 val LightColors = HopColors(
@@ -42,6 +72,7 @@ val LightColors = HopColors(
     avatarRim = Color(0x14111214),
     scrim = Color(0x66111214),
     isDark = false,
+    kind = LightKindColors,
 )
 
 val DarkColors = HopColors(
@@ -60,4 +91,5 @@ val DarkColors = HopColors(
     avatarRim = Color(0x1FFFFFFF),
     scrim = Color(0x99000000),
     isDark = true,
+    kind = DarkKindColors,
 )

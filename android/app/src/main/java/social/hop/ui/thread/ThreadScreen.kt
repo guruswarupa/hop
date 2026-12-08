@@ -170,8 +170,7 @@ private fun FocalPost(post: Post, actions: PostActions, sharedKey: String?, conn
         Row(Modifier.padding(start = Space.page, end = Space.s, top = if (connectAbove) 0.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(Space.gutter + 8.dp)) {
                 if (connectAbove) Box(Modifier.width(2.dp).height(12.dp).background(c.hairline))
-                Avatar(
-                    post.author.avatarSeed,
+                Avatar(post.author,
                     48.dp,
                     Modifier
                         .shared(sharedKey)

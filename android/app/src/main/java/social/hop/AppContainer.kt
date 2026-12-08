@@ -10,6 +10,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import social.hop.data.HopBackend
 import social.hop.data.Prefs
+import social.hop.data.SeenStore
+import social.hop.data.MemorySeenStore
+import social.hop.data.DataStoreSeenStore
+import social.hop.media.ImageStore
 import social.hop.data.model.NodeConfig
 import social.hop.data.model.Profile
 import social.hop.service.HopNotifier
@@ -27,8 +31,15 @@ class AppContainer(
     val isDemo: Boolean,
     /** Wall clock for relative timestamps; tests pin it. */
     val clock: () -> Long = System::currentTimeMillis,
+    seenStore: SeenStore? = null,
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Replies already seen in the feed (they load folded). */
+    val seen: SeenStore = seenStore ?: context?.let { DataStoreSeenStore(it, scope) } ?: MemorySeenStore()
+
+    /** Decoded post images and the full-screen viewer. */
+    val images = ImageStore(backend, scope).also { it.start() }
     val session = Session(backend, prefs)
     val sync: SyncController? = context?.let { SyncController(it, this) }
     val notifier: HopNotifier? = context?.let { HopNotifier(it, this) }

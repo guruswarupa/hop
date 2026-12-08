@@ -173,7 +173,7 @@ fun ComposeScreen(replyTo: String?, quote: String?) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             state.replyTo?.let { ReplyContext(it) }
             Row(Modifier.padding(horizontal = Space.page).padding(top = if (state.replyTo == null) 8.dp else 0.dp)) {
-                state.me?.let { Avatar(it.avatarSeed, 40.dp) } ?: Spacer(Modifier.size(40.dp))
+                state.me?.let { Avatar(it, 40.dp) } ?: Spacer(Modifier.size(40.dp))
                 Spacer(Modifier.width(Space.m))
                 Column(Modifier.weight(1f)) {
                     if (state.replyTo != null) {
@@ -247,7 +247,7 @@ private fun ReplyContext(post: Post) {
     val c = HopTheme.colors
     Row(Modifier.padding(horizontal = Space.page).padding(top = 8.dp).height(IntrinsicSize.Min)) {
         Column(Modifier.width(40.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Avatar(post.author.avatarSeed, 40.dp)
+            Avatar(post.author, 40.dp)
             Spacer(Modifier.height(4.dp))
             Box(Modifier.width(2.dp).weight(1f).background(c.hairline))
             Spacer(Modifier.height(4.dp))

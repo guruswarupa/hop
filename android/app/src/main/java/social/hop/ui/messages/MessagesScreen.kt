@@ -147,7 +147,7 @@ private fun ConversationRow(convo: Conversation, onClick: () -> Unit) {
     val unread = convo.unread > 0
     Column(Modifier.fillMaxWidth().clickable(remember { MutableInteractionSource() }, ripple(), onClick = onClick).testTag("conversation-${convo.peer.handle}")) {
         Row(Modifier.padding(horizontal = Space.page, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(convo.peer.avatarSeed, 48.dp)
+            Avatar(convo.peer, 48.dp)
             Spacer(Modifier.width(Space.m))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
