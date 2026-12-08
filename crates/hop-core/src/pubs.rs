@@ -42,6 +42,7 @@ const MAX_PROBES: usize = 8;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One entry of `pubs.json`, validated.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct DefaultPub {
     pub name: String,
@@ -51,6 +52,7 @@ pub struct DefaultPub {
 }
 
 /// A pub this node uses.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct PubInfo {
     pub feed: String,

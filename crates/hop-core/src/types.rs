@@ -55,12 +55,14 @@ impl From<std::io::Error> for HopError {
 
 /// `pubs`: invite codes of pub servers to use as sync peers/caches.
 /// `relay_mode`: "full relay" (charging + Wi-Fi): more connections, serves more.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
 pub struct NodeConfig {
     pub pubs: Vec<String>,
     pub relay_mode: bool,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ProfileView {
     pub feed: String,
@@ -68,6 +70,7 @@ pub struct ProfileView {
     pub generated_name: String,
     pub display_name: Option<String>,
     pub bio: Option<String>,
+    #[cfg_attr(feature = "serde", serde(serialize_with = "b64::bytes"))]
     pub avatar_seed: Vec<u8>,
     pub hop: Option<u8>,
     pub following_count: u32,
@@ -79,9 +82,11 @@ pub struct ProfileView {
     pub blocked: bool,
     /// Latest profile photo (WebP/JPEG/PNG, ≤ 4 KiB); `None` = use the
     /// generated avatar.
+    #[cfg_attr(feature = "serde", serde(serialize_with = "b64::opt_bytes"))]
     pub avatar_image: Option<Vec<u8>>,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct QuotedPost {
     pub id: String,
@@ -90,6 +95,7 @@ pub struct QuotedPost {
     pub ts: i64,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PostView {
     pub id: String,
@@ -124,11 +130,13 @@ pub struct PostView {
 
 /// An image attached to a post. `hash` is the lowercase hex blake3 of the
 /// full image; `available` means `image(hash)` returns it right now.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ImageView {
     pub hash: String,
     pub width: u16,
     pub height: u16,
+    #[cfg_attr(feature = "serde", serde(serialize_with = "b64::bytes"))]
     pub preview: Vec<u8>,
     pub available: bool,
 }
@@ -136,15 +144,19 @@ pub struct ImageView {
 /// An image to attach to a new post. `data`: WebP (or JPEG/PNG), long edge
 /// ≤ 1280 px, ≤ 200 KiB. `preview`: ≤ 32 px long edge, ≤ 1200 bytes.
 /// `mime`: "image/webp", "image/jpeg" or "image/png".
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ImageInput {
+    #[cfg_attr(feature = "serde", serde(serialize_with = "b64::bytes"))]
     pub data: Vec<u8>,
+    #[cfg_attr(feature = "serde", serde(serialize_with = "b64::bytes"))]
     pub preview: Vec<u8>,
     pub width: u16,
     pub height: u16,
     pub mime: String,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct StorageUsage {
     /// The feed database on disk.
@@ -157,6 +169,7 @@ pub struct StorageUsage {
     pub limit_bytes: u64,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ReplySummary {
     /// Direct replies held locally (not deleted, not blocked).
@@ -167,6 +180,7 @@ pub struct ReplySummary {
     pub last_ts: i64,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ThreadView {
     pub ancestors: Vec<PostView>,
@@ -174,12 +188,14 @@ pub struct ThreadView {
     pub replies: Vec<PostView>,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SearchResults {
     pub people: Vec<ProfileView>,
     pub posts: Vec<PostView>,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum NotificationKind {
     Like,
@@ -193,6 +209,7 @@ pub enum NotificationKind {
     GroupMessage,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum NotificationPriority {
     /// Reply, mention, quote.
@@ -233,6 +250,7 @@ impl From<hop_store::NotifKind> for NotificationKind {
     }
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct NotificationView {
     pub id: String,
@@ -247,6 +265,7 @@ pub struct NotificationView {
 /// Like/Repost/Follow notifications on the same target within 24 h, folded
 /// into one row ("Maya and 4 others liked your post"). High-priority kinds
 /// are never grouped (one group per notification).
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct NotificationGroup {
     /// Stable id: the id of the group's newest notification.
@@ -264,6 +283,7 @@ pub struct NotificationGroup {
     pub read: bool,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct GroupView {
     /// 32 lowercase hex chars.
@@ -279,6 +299,7 @@ pub struct GroupView {
     pub i_am_member: bool,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct GroupMessageView {
     pub id: String,
@@ -291,6 +312,7 @@ pub struct GroupMessageView {
     pub ts: i64,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum CallState {
     Outgoing,
@@ -305,6 +327,7 @@ pub enum CallState {
     },
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct CallStats {
     pub rtt_ms: u32,
@@ -318,6 +341,7 @@ pub struct CallStats {
     pub direct: bool,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ConversationView {
     pub peer: ProfileView,
@@ -326,6 +350,7 @@ pub struct ConversationView {
     pub unread: u32,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ChatMessageView {
     pub id: String,
@@ -334,6 +359,7 @@ pub struct ChatMessageView {
     pub ts: i64,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct NodeStatus {
     pub online: bool,
@@ -344,6 +370,7 @@ pub struct NodeStatus {
     pub relay_url: Option<String>,
 }
 
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum HopEvent {
     TimelineChanged,
@@ -392,4 +419,47 @@ pub trait CallMediaListener: Send + Sync {
     /// Produce a keyframe as soon as possible (peer lost sync, or frames
     /// were dropped under congestion).
     fn on_keyframe_request(&self, call_id: String);
+}
+
+/// Byte fields (avatars, image previews) serialize as base64 text, not as arrays of numbers,
+/// so the desktop app can use them directly in `data:` URLs.
+#[cfg(feature = "serde")]
+pub(crate) mod b64 {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    pub fn encode(b: &[u8]) -> String {
+        let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+        for c in b.chunks(3) {
+            let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+            out.push(T[(n >> 18) as usize & 63] as char);
+            out.push(T[(n >> 12) as usize & 63] as char);
+            out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+            out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+        }
+        out
+    }
+
+    pub fn bytes<S: serde::Serializer>(b: &Vec<u8>, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&encode(b))
+    }
+
+    pub fn opt_bytes<S: serde::Serializer>(b: &Option<Vec<u8>>, s: S) -> Result<S::Ok, S::Error> {
+        match b {
+            Some(b) => s.serialize_str(&encode(b)),
+            None => s.serialize_none(),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn matches_the_standard_alphabet_and_padding() {
+            assert_eq!(super::encode(b""), "");
+            assert_eq!(super::encode(b"f"), "Zg==");
+            assert_eq!(super::encode(b"fo"), "Zm8=");
+            assert_eq!(super::encode(b"foo"), "Zm9v");
+            assert_eq!(super::encode(b"foob"), "Zm9vYg==");
+            assert_eq!(super::encode(&[0xff, 0xfe, 0xfd]), "//79");
+        }
+    }
 }

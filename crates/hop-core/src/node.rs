@@ -156,6 +156,7 @@ pub fn has_identity(data_dir: String) -> bool {
 }
 
 /// What an invite code says about its inviter, checked without a node.
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct InviteInfo {
     /// Feed id (`@…`) of the inviter.
