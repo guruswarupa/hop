@@ -112,6 +112,99 @@ pub fn baked_default_pubs() -> Vec<DefaultPub> {
     parse_pubs_json(BAKED_PUBS_JSON.to_string()).unwrap_or_default()
 }
 
+/// The default pubs for the CLI and `hop-pub`: `pubs.json` from GitHub,
+/// cached in `dir` and refreshed at most once a day (ETag, 10 s timeout,
+/// strict validation); on any problem the cached or baked list is used.
+#[cfg(not(target_os = "android"))]
+pub fn default_pubs_cached(dir: &std::path::Path) -> Vec<DefaultPub> {
+    let cache = dir.join("pubs.json");
+    let etag_file = dir.join("pubs.json.etag");
+    let cached = std::fs::read_to_string(&cache)
+        .ok()
+        .and_then(|t| parse_pubs_json(t).ok())
+        .filter(|l| !l.is_empty());
+    let checked = dir.join("pubs.json.checked");
+    let fresh = std::fs::metadata(&checked)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < Duration::from_secs(24 * 60 * 60));
+    if fresh {
+        return cached.unwrap_or_else(baked_default_pubs);
+    }
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(&checked, b"");
+    let etag = std::fs::read_to_string(&etag_file).ok().filter(|_| cached.is_some());
+    // HOP_PUBS_URL overrides the source (testing, mirrors).
+    let url = std::env::var("HOP_PUBS_URL").unwrap_or_else(|_| PUBS_JSON_URL.to_string());
+    match fetch_pubs_json(&url, etag.as_deref()) {
+        Some(FetchResult::Fresh(body, tag)) => {
+            if let Ok(list) = parse_pubs_json(body.clone())
+                && !list.is_empty()
+            {
+                let _ = std::fs::create_dir_all(dir);
+                let _ = std::fs::write(&cache, &body);
+                match tag {
+                    Some(t) => {
+                        let _ = std::fs::write(&etag_file, t);
+                    }
+                    None => {
+                        let _ = std::fs::remove_file(&etag_file);
+                    }
+                }
+                return list;
+            }
+        }
+        Some(FetchResult::NotModified) | None => {}
+    }
+    cached.unwrap_or_else(baked_default_pubs)
+}
+
+#[cfg(not(target_os = "android"))]
+enum FetchResult {
+    Fresh(String, Option<String>),
+    NotModified,
+}
+
+#[cfg(not(target_os = "android"))]
+fn fetch_pubs_json(url: &str, etag: Option<&str>) -> Option<FetchResult> {
+    #[allow(deprecated)] // the same provider iroh uses
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    rt.block_on(async {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(10))
+            .user_agent(concat!("hop/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .ok()?;
+        let mut req = client.get(url);
+        if let Some(e) = etag {
+            req = req.header("If-None-Match", e.trim());
+        }
+        let resp = req.send().await.ok()?;
+        if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
+            return Some(FetchResult::NotModified);
+        }
+        if !resp.status().is_success() {
+            return None;
+        }
+        let tag = resp
+            .headers()
+            .get("etag")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let bytes = resp.bytes().await.ok()?;
+        if bytes.len() > 64 * 1024 {
+            return None;
+        }
+        Some(FetchResult::Fresh(String::from_utf8(bytes.to_vec()).ok()?, tag))
+    })
+}
+
 fn keys_from(v: Option<Vec<u8>>) -> Vec<PublicKey> {
     v.unwrap_or_default()
         .chunks_exact(32)

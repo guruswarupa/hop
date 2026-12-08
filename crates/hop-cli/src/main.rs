@@ -123,7 +123,8 @@ fn options(cli: &Cli) -> NodeOptions {
 fn pub_codes(cli: &Cli) -> Vec<String> {
     let mut pubs = cli.pubs.clone();
     if !cli.no_default_pubs {
-        pubs.extend(hop_core::baked_default_pubs().into_iter().map(|p| p.invite));
+        let dir = data_dir(cli).unwrap_or_else(|_| PathBuf::from("."));
+        pubs.extend(hop_core::default_pubs_cached(&dir).into_iter().map(|p| p.invite));
     }
     pubs.dedup();
     pubs

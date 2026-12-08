@@ -234,6 +234,35 @@ class RustBackend(
         node?.let { n -> runCatching { RustV02.setCallMediaListener(n) { mediaListener } } }
     }
 
+    // ---- pubs ------------------------------------------------------------
+
+    override suspend fun bakedDefaultPubs(): List<social.hop.data.model.DefaultPub> = withContext(io) {
+        guard { uniffi.hop.bakedDefaultPubs().map { social.hop.data.model.DefaultPub(it.name, it.invite, it.feed) } }
+    }
+
+    override suspend fun parsePubsJson(text: String): List<social.hop.data.model.DefaultPub> = withContext(io) {
+        guard { uniffi.hop.parsePubsJson(text).map { social.hop.data.model.DefaultPub(it.name, it.invite, it.feed) } }
+    }
+
+    override suspend fun inviteFeed(code: String): FeedId? = withContext(io) {
+        try {
+            uniffi.hop.parseInvite(InviteCodes.normalize(code)).inviter
+        } catch (e: CoreException) {
+            null
+        } catch (e: UnsatisfiedLinkError) {
+            null
+        }
+    }
+
+    override suspend fun pubs(): List<social.hop.data.model.PubInfo> = call {
+        pubsInfo().map { social.hop.data.model.PubInfo(it.feed, it.name, it.auto, it.connected) }
+    }
+
+    override suspend fun joinPub(feed: FeedId) = call { joinPub(feed) }
+    override suspend fun removePub(feed: FeedId) = call { removePub(feed) }
+    override suspend fun setAutoPubs(on: Boolean) = call { setAutoPubs(on) }
+    override suspend fun autoPubsEnabled(): Boolean = call { autoPubsEnabled() }
+
     // ---- plumbing --------------------------------------------------------
 
     private suspend fun <T> call(block: HopNode.() -> T): T = withContext(io) {

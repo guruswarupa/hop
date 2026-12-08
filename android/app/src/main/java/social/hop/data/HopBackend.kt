@@ -161,6 +161,31 @@ interface HopBackend {
     fun callSendVideo(callId: String, frame: ByteArray, keyframe: Boolean, tsUs: Long)
     fun callRequestKeyframe(callId: String)
     fun setCallMediaListener(listener: CallMediaListener?)
+
+    // ---- Pubs (0.2) ---------------------------------------------------------
+
+    /** Default pubs baked into this build (the repository's pubs.json). */
+    suspend fun bakedDefaultPubs(): List<social.hop.data.model.DefaultPub> = emptyList()
+
+    /** Strictly validates a downloaded pubs.json; throws on anything wrong. */
+    suspend fun parsePubsJson(text: String): List<social.hop.data.model.DefaultPub> =
+        throw social.hop.data.model.HopException.Invalid("pubs.json isn't supported here")
+
+    /** Feed id of an invite's inviter, or null if the code is not valid. */
+    suspend fun inviteFeed(code: String): FeedId? = null
+
+    /** Pubs in use (configured and automatic). */
+    suspend fun pubs(): List<social.hop.data.model.PubInfo> = emptyList()
+
+    /** Joins an open pub by its node id. */
+    suspend fun joinPub(feed: FeedId) {}
+
+    /** Stops using a pub; it is never chosen automatically again. */
+    suspend fun removePub(feed: FeedId) {}
+
+    /** "Use community pubs automatically" (default on). */
+    suspend fun setAutoPubs(on: Boolean) {}
+    suspend fun autoPubsEnabled(): Boolean = true
 }
 
 /** Number of user-perceived characters, as counted against the 500 limit. */

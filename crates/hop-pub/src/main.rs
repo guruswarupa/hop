@@ -95,7 +95,8 @@ fn main() -> Result<()> {
     // phones find it), plus any given with --pub.
     let mut pubs = args.pubs.clone();
     if !args.no_default_pubs {
-        pubs.extend(hop_core::baked_default_pubs().into_iter().map(|p| p.invite));
+        std::fs::create_dir_all(&args.data_dir).context("creating data dir")?;
+        pubs.extend(hop_core::default_pubs_cached(&args.data_dir).into_iter().map(|p| p.invite));
     }
     for code in &pubs {
         hop_core::parse_invite(code.clone()).context("bad --pub invite code")?;
