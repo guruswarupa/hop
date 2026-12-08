@@ -49,6 +49,7 @@ clap = { version = "4", features = ["derive", "env"] }
 proptest = "1"
 tempfile = "3"
 n0-future = "0.3"
+tokio-util = "0.7"
 getrandom = "0.4"
 
 [profile.release]

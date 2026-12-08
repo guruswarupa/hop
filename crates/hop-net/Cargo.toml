@@ -10,7 +10,12 @@ hop-store.workspace = true
 iroh.workspace = true
 iroh-mdns-address-lookup.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 rand.workspace = true
 n0-future.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tracing-subscriber.workspace = true

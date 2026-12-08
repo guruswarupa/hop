@@ -1,1 +1,309 @@
-pub fn _x() {}
+//! Hop networking: an iroh endpoint whose key is the identity key, the
+//! `hop/sync/1` replication protocol, and peer management (dialing,
+//! connection limits, rotation, back-off).
+//!
+//! ```text
+//!  Net ──► Shared ──┬── accept loop ──► conn::run (reader task + writer task)
+//!                   ├── dialer loop  ──► conn::run
+//!                   └── conns: remote ─► Peer { wants, dirty queue, notifies }
+//! ```
+
+mod conn;
+mod dialer;
+mod shared;
+
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use hop_proto::{Identity, InviteAddr, Message, PublicKey};
+use hop_store::{Ingested, Store};
+use iroh::address_lookup::MemoryLookup;
+use iroh::endpoint::presets;
+use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey, TransportAddr};
+use tokio::sync::broadcast;
+use tokio::task::JoinHandle;
+
+pub use iroh;
+pub use shared::StatsSnapshot;
+
+use shared::Shared;
+
+/// Which relay servers to use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RelayChoice {
+    /// No relays: direct connections only (tests, LAN).
+    Disabled,
+    /// n0's public relays.
+    Default,
+    /// Custom relay URLs.
+    Custom(Vec<String>),
+}
+
+#[derive(Clone, Debug)]
+pub struct NetConfig {
+    pub relay: RelayChoice,
+    /// n0 DNS/pkarr address publishing and resolution.
+    pub n0_discovery: bool,
+    /// Local-network discovery (mDNS-like swarm discovery).
+    pub mdns: bool,
+    /// Bind address. `None` = all interfaces, random port.
+    pub bind_addr: Option<SocketAddr>,
+    /// A shared in-memory address book (tests and the simulator use one to
+    /// stand in for DNS discovery while staying offline).
+    pub shared_lookup: Option<MemoryLookup>,
+    /// Outbound connections to keep.
+    pub max_outbound: usize,
+    /// Inbound connections accepted at once.
+    pub max_inbound: usize,
+    /// Peer manager tick.
+    pub tick: Duration,
+    /// How often to rotate one outbound connection when at capacity.
+    pub rotate_every: Duration,
+    pub dial_timeout: Duration,
+    /// Time allowed for a peer to open the sync stream.
+    pub hello_timeout: Duration,
+    /// Per-frame write timeout; a peer that stops reading is dropped.
+    pub write_timeout: Duration,
+    /// Re-send diffs to peers periodically (repairs lost pushes).
+    pub catchup_every: Duration,
+    /// Back-off bounds after failed dials.
+    pub backoff_min: Duration,
+    pub backoff_max: Duration,
+    /// Announce this node as a pub in `Hello`.
+    pub is_pub: bool,
+    /// Delete feeds that leave the replication set.
+    pub prune: bool,
+    /// Max feeds in the replication set.
+    pub max_feeds: usize,
+}
+
+impl Default for NetConfig {
+    fn default() -> Self {
+        NetConfig {
+            relay: RelayChoice::Default,
+            n0_discovery: true,
+            mdns: true,
+            bind_addr: None,
+            shared_lookup: None,
+            max_outbound: 8,
+            max_inbound: 32,
+            tick: Duration::from_secs(2),
+            rotate_every: Duration::from_secs(120),
+            dial_timeout: Duration::from_secs(15),
+            hello_timeout: Duration::from_secs(20),
+            write_timeout: Duration::from_secs(30),
+            catchup_every: Duration::from_secs(30),
+            backoff_min: Duration::from_secs(2),
+            backoff_max: Duration::from_secs(600),
+            is_pub: false,
+            prune: true,
+            max_feeds: hop_proto::wire::MAX_HELLO_FEEDS,
+        }
+    }
+}
+
+impl NetConfig {
+    /// Fully offline, localhost-only configuration for tests and simulation.
+    pub fn local_test(lookup: MemoryLookup) -> Self {
+        NetConfig {
+            relay: RelayChoice::Disabled,
+            n0_discovery: false,
+            mdns: false,
+            bind_addr: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
+            shared_lookup: Some(lookup),
+            tick: Duration::from_millis(250),
+            rotate_every: Duration::from_secs(5),
+            dial_timeout: Duration::from_secs(5),
+            hello_timeout: Duration::from_secs(5),
+            write_timeout: Duration::from_secs(10),
+            catchup_every: Duration::from_secs(3),
+            backoff_min: Duration::from_millis(300),
+            backoff_max: Duration::from_secs(5),
+            ..NetConfig::default()
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum NetError {
+    #[error("bind failed: {0}")]
+    Bind(String),
+    #[error("storage: {0}")]
+    Store(String),
+}
+
+/// Events for the application layer.
+#[derive(Clone, Debug)]
+pub enum NetEvent {
+    /// New messages were ingested from the network.
+    Ingested(Vec<Ingested>),
+    /// The set of live connections changed.
+    PeersChanged,
+    /// A peer finished answering our Hello. `has_my_feed` is true if the
+    /// peer replicates my feed (used to finish a restore).
+    SyncDone { peer: PublicKey, has_my_feed: bool },
+    /// We are the inviter and `peer` accepted our invite.
+    InviteAccepted { peer: PublicKey },
+    /// We accepted `inviter`'s invite and they confirmed.
+    InviteConfirmed { inviter: PublicKey },
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct NetStatus {
+    pub online: bool,
+    pub peers: u32,
+    pub relay_url: Option<String>,
+}
+
+/// Running network node. Dropping it without `shutdown` aborts its tasks.
+pub struct Net {
+    shared: Arc<Shared>,
+    tasks: Vec<JoinHandle<()>>,
+}
+
+impl Net {
+    pub async fn start(
+        store: Arc<Mutex<Store>>,
+        identity: &Identity,
+        cfg: NetConfig,
+    ) -> Result<Net, NetError> {
+        let secret = SecretKey::from_bytes(&identity.seed());
+        let lookup = cfg.shared_lookup.clone().unwrap_or_default();
+        let mut builder = if cfg.n0_discovery {
+            Endpoint::builder(presets::N0)
+        } else {
+            Endpoint::builder(presets::Minimal)
+        };
+        builder = builder
+            .secret_key(secret)
+            .alpns(vec![hop_proto::wire::ALPN.to_vec()])
+            .address_lookup(lookup.clone());
+        builder = match &cfg.relay {
+            RelayChoice::Disabled => builder.relay_mode(RelayMode::Disabled),
+            RelayChoice::Default => builder.relay_mode(RelayMode::Default),
+            RelayChoice::Custom(urls) => {
+                let parsed: Vec<iroh::RelayUrl> =
+                    urls.iter().filter_map(|u| u.parse().ok()).collect();
+                if parsed.is_empty() {
+                    builder.relay_mode(RelayMode::Default)
+                } else {
+                    builder.relay_mode(RelayMode::custom(parsed))
+                }
+            }
+        };
+        if cfg.mdns {
+            builder =
+                builder.address_lookup(iroh_mdns_address_lookup::MdnsAddressLookup::builder());
+        }
+        if let Some(addr) = cfg.bind_addr {
+            builder = builder
+                .clear_ip_transports()
+                .bind_addr(addr)
+                .map_err(|e| NetError::Bind(e.to_string()))?;
+        }
+        let endpoint = builder
+            .bind()
+            .await
+            .map_err(|e| NetError::Bind(e.to_string()))?;
+
+        let shared = Shared::new(store, identity.public(), cfg, endpoint, lookup)?;
+        shared.load_addr_hints();
+        shared.publish_own_addr();
+
+        let tasks = vec![
+            tokio::spawn(shared.clone().accept_loop()),
+            tokio::spawn(shared.clone().dialer_loop()),
+        ];
+        Ok(Net { shared, tasks })
+    }
+
+    pub fn me(&self) -> PublicKey {
+        self.shared.me
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<NetEvent> {
+        self.shared.events.subscribe()
+    }
+
+    /// Call after publishing a local message.
+    pub fn announce(&self, msg: &Message, graph_changed: bool) {
+        self.shared.on_local_message(msg, graph_changed);
+    }
+
+    /// Recompute the replication set (after local changes such as adding a pub).
+    pub fn refresh(&self) {
+        self.shared.refresh_set();
+    }
+
+    /// Remember how to reach `peer` (from an invite or config).
+    pub fn add_peer_addr(&self, peer: PublicKey, addr: &InviteAddr) {
+        self.shared.add_addr_hint(peer, addr, true);
+    }
+
+    /// Ask the peer manager to dial `peer` as soon as possible.
+    pub fn dial_now(&self, peer: PublicKey) {
+        self.shared.dial_soon(peer);
+    }
+
+    /// Deliver a DM hint directly if connected to `to`.
+    pub fn dm_sent(&self, to: PublicKey, raw: Vec<u8>) {
+        self.shared.dm_sent(to, raw);
+    }
+
+    /// My current addresses, for invites.
+    pub fn my_addr(&self) -> InviteAddr {
+        to_invite_addr(&self.shared.endpoint.addr())
+    }
+
+    pub fn is_connected(&self, peer: &PublicKey) -> bool {
+        self.shared.is_connected(peer)
+    }
+
+    pub fn connected_peers(&self) -> Vec<PublicKey> {
+        self.shared.connected_peers()
+    }
+
+    pub fn status(&self) -> NetStatus {
+        self.shared.status()
+    }
+
+    pub fn stats(&self) -> StatsSnapshot {
+        self.shared.stats.snapshot()
+    }
+
+    /// Graceful shutdown: stop tasks, close connections, close the endpoint.
+    pub async fn shutdown(mut self) {
+        self.shared.cancel.cancel();
+        self.shared.close_all();
+        for t in self.tasks.drain(..) {
+            let _ = tokio::time::timeout(Duration::from_secs(2), t).await;
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(3), self.shared.endpoint.close()).await;
+    }
+}
+
+impl Drop for Net {
+    fn drop(&mut self) {
+        self.shared.cancel.cancel();
+        for t in &self.tasks {
+            t.abort();
+        }
+    }
+}
+
+pub fn to_invite_addr(addr: &EndpointAddr) -> InviteAddr {
+    InviteAddr {
+        relay_url: addr.relay_urls().next().map(|u| u.to_string()),
+        direct: addr.ip_addrs().copied().take(16).collect(),
+    }
+}
+
+pub fn to_endpoint_addr(peer: &PublicKey, addr: &InviteAddr) -> Option<EndpointAddr> {
+    let id = iroh::PublicKey::from_bytes(peer.as_bytes()).ok()?;
+    let mut addrs: Vec<TransportAddr> = addr.direct.iter().map(|a| TransportAddr::Ip(*a)).collect();
+    if let Some(u) = addr.relay_url.as_ref().and_then(|u| u.parse().ok()) {
+        addrs.push(TransportAddr::Relay(u));
+    }
+    Some(EndpointAddr::from_parts(id, addrs))
+}
