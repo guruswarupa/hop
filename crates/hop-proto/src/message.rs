@@ -138,15 +138,15 @@ impl Content {
             Content::Profile {
                 display_name, bio, ..
             } => {
-                if let Some(n) = display_name {
-                    if chars(n) > MAX_DISPLAY_NAME_CHARS || n.contains('\n') || bad_chars(n) {
-                        return Err(ProtoError::Invalid("bad display name".into()));
-                    }
+                if let Some(n) = display_name
+                    && (chars(n) > MAX_DISPLAY_NAME_CHARS || n.contains('\n') || bad_chars(n))
+                {
+                    return Err(ProtoError::Invalid("bad display name".into()));
                 }
-                if let Some(b) = bio {
-                    if chars(b) > MAX_BIO_CHARS || bad_chars(b) {
-                        return Err(ProtoError::Invalid("bad bio".into()));
-                    }
+                if let Some(b) = bio
+                    && (chars(b) > MAX_BIO_CHARS || bad_chars(b))
+                {
+                    return Err(ProtoError::Invalid("bad bio".into()));
                 }
                 Ok(())
             }

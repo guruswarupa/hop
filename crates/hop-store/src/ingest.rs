@@ -203,18 +203,18 @@ pub(crate) fn apply(
             )?;
             if from_other {
                 let mut replied = false;
-                if let Some(r) = reply_to {
-                    if post_author(tx, r)? == Some(my_pk) {
-                        out.notified |=
-                            add_notif(tx, NotifKind::Reply, &author, Some(&msg.id), sort_ts)?;
-                        replied = true;
-                    }
+                if let Some(r) = reply_to
+                    && post_author(tx, r)? == Some(my_pk)
+                {
+                    out.notified |=
+                        add_notif(tx, NotifKind::Reply, &author, Some(&msg.id), sort_ts)?;
+                    replied = true;
                 }
-                if let Some(q) = quote {
-                    if post_author(tx, q)? == Some(my_pk) {
-                        out.notified |=
-                            add_notif(tx, NotifKind::Quote, &author, Some(&msg.id), sort_ts)?;
-                    }
+                if let Some(q) = quote
+                    && post_author(tx, q)? == Some(my_pk)
+                {
+                    out.notified |=
+                        add_notif(tx, NotifKind::Quote, &author, Some(&msg.id), sort_ts)?;
                 }
                 if !replied && mentions(text, my_handle) {
                     out.notified |=
