@@ -326,7 +326,18 @@ impl Net {
 
     /// Starts a call; returns its id (hex).
     pub fn call_start(&self, peer: PublicKey, video: bool) -> Result<String, String> {
-        self.shared.start_call(peer, video)
+        self.shared.start_call(peer, video, None)
+    }
+
+    /// Starts one leg of a group call. All legs of one group call share `session`
+    /// (24 lowercase hex characters); a phone may be in several calls only within one session.
+    pub fn call_start_in_session(
+        &self,
+        peer: PublicKey,
+        video: bool,
+        session: &str,
+    ) -> Result<String, String> {
+        self.shared.start_call(peer, video, Some(session.to_string()))
     }
 
     pub fn call_accept(&self, id: &str, video: bool) -> Result<(), String> {

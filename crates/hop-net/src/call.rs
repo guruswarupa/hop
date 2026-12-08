@@ -26,7 +26,7 @@ use hop_media::{Decoder, Encoder, JitterBuffer, Playout, RateController};
 use hop_proto::PublicKey;
 use hop_proto::call::{
     ALPN, AudioPacket, CallId, EndReason, MAX_SIGNAL, MAX_VIDEO_FRAME, Signal, VIDEO_HEADER_LEN,
-    VideoHeader,
+    VideoHeader, session_codec, session_of, valid_session,
 };
 use iroh::EndpointAddr;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
@@ -48,7 +48,9 @@ const MAX_VIDEO_INFLIGHT: usize = 6;
 /// How long to wait for a missing video frame before skipping it.
 const VIDEO_REORDER_WAIT: Duration = Duration::from_millis(150);
 const KEYFRAME_REQUEST_GAP: Duration = Duration::from_millis(500);
-const MAX_CALLS_INBOUND_PENDING: usize = 4;
+/// Calls (any phase) held at once. A group call of up to four is three legs, and a leg can ring
+/// from two directions while the mesh forms.
+const MAX_CALLS_INBOUND_PENDING: usize = 8;
 
 /// Where call media goes (implemented by the app layer).
 pub trait MediaSink: Send + Sync {
@@ -82,6 +84,8 @@ pub struct CallInfo {
     pub remote_muted: bool,
     pub remote_camera_on: bool,
     pub outgoing: bool,
+    /// The group-call session this call is a leg of, if any.
+    pub session: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -182,6 +186,7 @@ pub(crate) struct Call {
     id_str: String,
     peer: PublicKey,
     outgoing: bool,
+    session: Option<String>,
     info: Mutex<CallInfo>,
     conn: Mutex<Option<Connection>>,
     signal_tx: mpsc::UnboundedSender<Signal>,
@@ -218,6 +223,7 @@ impl Call {
         peer: PublicKey,
         outgoing: bool,
         video: bool,
+        session: Option<String>,
         signal_tx: mpsc::UnboundedSender<Signal>,
         sink: Option<Arc<dyn MediaSink>>,
         calls: &Arc<Shared>,
@@ -228,6 +234,7 @@ impl Call {
             id_str: id_str.clone(),
             peer,
             outgoing,
+            session: session.clone(),
             info: Mutex::new(CallInfo {
                 call_id: id_str,
                 peer,
@@ -240,6 +247,7 @@ impl Call {
                 remote_muted: false,
                 remote_camera_on: video,
                 outgoing,
+                session,
             }),
             conn: Mutex::new(None),
             signal_tx,
@@ -399,8 +407,12 @@ impl Shared {
         lock(&self.calls.map).get(id).cloned()
     }
 
-    fn live_call_exists(&self) -> bool {
-        lock(&self.calls.map).values().any(|c| !c.is_ended())
+    /// Whether a new call (or offer) in `session` has to be refused as busy. A phone can be
+    /// in several calls at once only if they are all legs of the same group call.
+    fn busy_for(&self, session: Option<&str>) -> bool {
+        lock(&self.calls.map)
+            .values()
+            .any(|c| !c.is_ended() && (session.is_none() || c.session.as_deref() != session))
     }
 
     /// Calls are only allowed with feeds in my replication set that I have not blocked.
@@ -463,19 +475,33 @@ impl Shared {
         self: &Arc<Self>,
         peer: PublicKey,
         video: bool,
+        session: Option<String>,
     ) -> Result<String, String> {
+        if let Some(s) = &session
+            && !valid_session(s)
+        {
+            return Err("not a group call session id".into());
+        }
         if !self.may_call(&peer) {
             return Err(
                 "you can only call people within your network who you have not blocked".into(),
             );
         }
-        if self.live_call_exists() {
+        if self.busy_for(session.as_deref()) {
             return Err("already in a call".into());
+        }
+        // One leg per person per group call.
+        if let Some(s) = &session
+            && lock(&self.calls.map)
+                .values()
+                .any(|c| !c.is_ended() && c.peer == peer && c.session.as_deref() == Some(s))
+        {
+            return Err("already in this call with that person".into());
         }
         let mut id = [0u8; 16];
         hop_proto::keys::random_bytes(&mut id);
         let (tx, rx) = mpsc::unbounded_channel();
-        let call = Call::new(id, peer, true, video, tx, self.sink(), self);
+        let call = Call::new(id, peer, true, video, session, tx, self.sink(), self);
         lock(&self.calls.map).insert(id, call.clone());
         self.emit(NetEvent::Call(lock(&call.info).clone()));
         self.rt
@@ -740,10 +766,12 @@ impl Shared {
         *lock(&call.conn) = Some(conn.clone());
         self.rt
             .spawn(signal_writer(send, signal_rx, call.cancel.clone()));
+        let mut codecs: Vec<String> = vec!["opus".into(), "h264".into()];
+        codecs.extend(call.session.as_deref().and_then(session_codec));
         call.signal(Signal::Offer {
             call_id: call.id,
             video,
-            codecs: vec!["opus".into(), "h264".into()],
+            codecs,
         });
         // Wait for the answer.
         loop {
@@ -805,14 +833,18 @@ impl Shared {
             return;
         };
         let offer = tokio::time::timeout(Duration::from_secs(10), read_signal(&mut recv)).await;
-        let (id, video) = match offer {
-            Ok(Ok(Some(Signal::Offer { call_id, video, .. }))) => (call_id, video),
+        let (id, video, session) = match offer {
+            Ok(Ok(Some(Signal::Offer {
+                call_id,
+                video,
+                codecs,
+            }))) => (call_id, video, session_of(&codecs)),
             _ => {
                 conn.close(1u32.into(), b"bad offer");
                 return;
             }
         };
-        if self.live_call_exists() || self.call(&id).is_some() {
+        if self.busy_for(session.as_deref()) || self.call(&id).is_some() {
             if let Ok(b) = Signal::Busy.encode() {
                 let _ = send.write_all(&b).await;
             }
@@ -822,7 +854,7 @@ impl Shared {
             return;
         }
         let (tx, rx) = mpsc::unbounded_channel();
-        let call = Call::new(id, remote, false, video, tx, self.sink(), &self);
+        let call = Call::new(id, remote, false, video, session, tx, self.sink(), &self);
         *lock(&call.conn) = Some(conn.clone());
         let (acc_tx, acc_rx) = oneshot::channel();
         *lock(&call.accept) = Some(acc_tx);

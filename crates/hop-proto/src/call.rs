@@ -26,6 +26,29 @@ pub const FRAME_SAMPLES: usize = 960;
 
 pub type CallId = [u8; 16];
 
+/// Calls that belong to one group call carry the same session id. It rides in the Offer's
+/// codec list as `s:<24 hex>`, which older builds ignore, so the wire format is unchanged.
+const SESSION_PREFIX: &str = "s:";
+const SESSION_LEN: usize = 24;
+
+/// The codec-list entry that tags an offer with `session`, or `None` if it is not a valid id.
+pub fn session_codec(session: &str) -> Option<String> {
+    valid_session(session).then(|| format!("{SESSION_PREFIX}{session}"))
+}
+
+/// The group-call session an offer belongs to, if it carries a valid tag.
+pub fn session_of(codecs: &[String]) -> Option<String> {
+    codecs
+        .iter()
+        .find_map(|c| c.strip_prefix(SESSION_PREFIX))
+        .filter(|s| valid_session(s))
+        .map(str::to_string)
+}
+
+pub fn valid_session(s: &str) -> bool {
+    s.len() == SESSION_LEN && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
 /// Why a call ended (in `Signal::End`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EndReason {
@@ -179,6 +202,33 @@ impl VideoHeader {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn session_tag_roundtrips_through_the_codec_list() {
+        let sid = "0123456789abcdef01234567";
+        let tag = session_codec(sid).unwrap();
+        assert!(tag.len() <= MAX_CODEC_NAME);
+        let offer = Signal::Offer {
+            call_id: [7; 16],
+            video: true,
+            codecs: vec!["opus".into(), "h264".into(), tag],
+        };
+        let wire = offer.encode().unwrap();
+        let Signal::Offer { codecs, .. } = Signal::decode(&wire[4..]).unwrap() else {
+            panic!("not an offer")
+        };
+        assert_eq!(session_of(&codecs).as_deref(), Some(sid));
+        // A plain 1:1 offer has no session.
+        assert_eq!(session_of(&["opus".into(), "h264".into()]), None);
+    }
+
+    #[test]
+    fn bad_session_ids_are_refused() {
+        assert!(session_codec("short").is_none());
+        assert!(session_codec("0123456789ABCDEF01234567").is_none());
+        assert!(session_codec("0123456789abcdef0123456z").is_none());
+        assert_eq!(session_of(&["s:nothex".into()]), None);
+    }
+
     use super::*;
     use proptest::prelude::*;
 
