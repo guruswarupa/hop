@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
@@ -282,6 +283,34 @@ class V02FlowTest {
         waitTag("call-end")
         backend.simulateRemoteHangup()
         gone("call-screen")
+    }
+
+    /** Is a node with this text laid out inside the visible part of the screen? */
+    private fun onScreen(text: String): Boolean {
+        val nodes = rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes()
+        return nodes.any { n -> n.boundsInRoot.height > 0f && n.boundsInRoot.bottom > 0f && n.layoutInfo.isPlaced && n.boundsInWindow.top >= 0f }
+    }
+
+    @Test
+    fun someoneElsesNewPostShowsAtTheTopOrBehindANewPostsPill() {
+        start()
+        waitTag("home-following")
+        rule.waitForIdle()
+        // Reading at the top: a live post from someone else appears in view (it used to land just
+        // above the viewport, because LazyColumn keeps the first visible item anchored).
+        backend.simulateIncomingPost("maya", "Fresh at the top 1")
+        rule.waitUntil(10_000) { onScreen("Fresh at the top 1") }
+        assertEquals(0, rule.onAllNodesWithTag("new-posts-pill").fetchSemanticsNodes().size)
+
+        // Scrolled down: the post must not yank the list; a "New posts" pill appears instead.
+        rule.onNodeWithTag("home-following").performScrollToIndex(6)
+        rule.waitForIdle()
+        backend.simulateIncomingPost("theo", "Fresh while scrolled 2")
+        waitTag("new-posts-pill")
+        assertTrue(!onScreen("Fresh while scrolled 2"))
+        rule.onNodeWithTag("new-posts-pill").performClick()
+        rule.waitUntil(10_000) { onScreen("Fresh while scrolled 2") }
+        gone("new-posts-pill")
     }
 }
 

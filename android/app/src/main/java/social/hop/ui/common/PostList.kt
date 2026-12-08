@@ -18,6 +18,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -72,7 +73,18 @@ fun PostList(
         derivedStateOf { listState.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key } }
     }
     InfiniteScroll(listState, onLoadMore = onLoadMore)
-    HopRefreshBox(refreshing = state.refreshing, onRefresh = onRefresh, modifier = modifier.fillMaxSize()) {
+    val keys: List<Any> = remember(feed, state.items) { feed?.map { it.key } ?: state.items.map { it.rowKey } }
+    val authors = remember(feed, state.items) {
+        feed?.associate { item ->
+            item.key to when (item) {
+                is FeedItem.Single -> item.post.author
+                is FeedItem.Thread -> item.replies.lastOrNull()?.author ?: item.parentPost?.author
+            }
+        } ?: state.items.associate { it.rowKey to it.author }
+    }
+    val newPosts = rememberNewPosts(listState, keys) { authors[it] }
+    Box(modifier.fillMaxSize()) {
+    HopRefreshBox(refreshing = state.refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().testTag(testTag), state = listState, contentPadding = contentPadding) {
             header()
             when {
@@ -116,6 +128,8 @@ fun PostList(
                 }
             }
         }
+    }
+    NewPostsPill(newPosts, Modifier.align(Alignment.TopCenter))
     }
 }
 

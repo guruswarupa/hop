@@ -753,6 +753,17 @@ class FakeBackend(
         return webp || jpeg || png
     }
 
+    /** Test hook: a post by someone else arrives (live, as a peer's feed syncs). */
+    fun simulateIncomingPost(slug: String, text: String): MsgId {
+        val id = synchronized(lock) {
+            val rec = PostRec(nextId("p"), feed(slug), text, clock(), null, null)
+            addPost(rec)
+            rec.id
+        }
+        _events.tryEmit(HopEvent.TimelineChanged)
+        return id
+    }
+
     /** Test hook: someone else changes their profile (name and/or photo). */
     fun simulateProfileChange(slug: String, displayName: String? = null, avatar: ByteArray? = null) {
         val f = feed(slug)
