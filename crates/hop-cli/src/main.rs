@@ -248,7 +248,8 @@ fn control_command(node: &HopNode, line: &str) -> Result<bool> {
              block FEED | unblock FEED | name TEXT | invite | accept CODE | dm FEED TEXT | \
              inbox FEED | timeline | network | hops | status | groups | \
              gcreate NAME FEED[,FEED…] | gsend GROUP TEXT | gmsgs GROUP | gadd GROUP FEED | \
-             gremove GROUP FEED | grename GROUP NAME | gleave GROUP | pubs | quit"
+             gremove GROUP FEED | grename GROUP NAME | gleave GROUP | pubs | \
+             call FEED [video] | answer CALL | hangup CALL | quit"
         ),
         "post" => println!("posted {}", node.post(rest.to_string(), None, None)?.id),
         "reply" => {
@@ -376,6 +377,22 @@ fn control_command(node: &HopNode, line: &str) -> Result<bool> {
                 println!("pub {p} connected={}", node.connected_peers().iter().any(|c| c.to_feed_id() == p));
             }
             println!("end pubs");
+        }
+        "call" => {
+            // call FEED [video]
+            let (feed, video) = match rest.split_once(' ') {
+                Some((f, v)) => (f.to_string(), v.trim() == "video"),
+                None => (rest.to_string(), false),
+            };
+            println!("call {}", node.call_start(feed, video)?);
+        }
+        "answer" => {
+            node.call_accept(rest.to_string(), false)?;
+            println!("ok answer");
+        }
+        "hangup" => {
+            node.call_end(rest.to_string())?;
+            println!("ok hangup");
         }
         "quit" | "exit" => return Ok(false),
         other => bail!("unknown command {other:?} (try help)"),
@@ -553,6 +570,20 @@ fn main() -> Result<()> {
                 .context("installing Ctrl-C handler")?;
             println!("running as {} (Ctrl-C to stop)", node.feed_id());
             if *control {
+                // Call state changes, one line each: `callstate ID PEER STATE`.
+                struct CallPrinter;
+                impl hop_core::HopListener for CallPrinter {
+                    fn on_event(&self, event: hop_core::HopEvent) {
+                        if let hop_core::HopEvent::CallState { call_id, peer, state, .. } = event {
+                            let st = match state {
+                                hop_core::CallState::Ended { reason } => format!("ended:{reason}"),
+                                other => format!("{other:?}").to_lowercase(),
+                            };
+                            println!("callstate {call_id} {peer} {st}");
+                        }
+                    }
+                }
+                node.set_listener(Box::new(CallPrinter));
                 let node = node.clone();
                 let stop = stop.clone();
                 std::thread::spawn(move || {
