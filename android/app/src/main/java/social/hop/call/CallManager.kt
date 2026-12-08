@@ -112,6 +112,8 @@ class CallManager(
 
     private suspend fun onUpdate(u: CallUpdate) {
         val current = _state.value
+        // A call we already closed locally (hang up, decline) may still echo its end.
+        if (current != null && current.callId == u.callId && current.ended) return
         if (current != null && current.callId != u.callId && !current.ended) {
             // One call at a time: a second caller gets a busy decline.
             if (u.state == CallState.Incoming) runCatching { backend.callDecline(u.callId) }
@@ -356,7 +358,7 @@ class CallManager(
         clearJob?.cancel()
         clearJob = scope.launch {
             delay(ENDED_LINGER_MS)
-            if (_state.value === ended) {
+            if (_state.value?.callId == ended.callId && _state.value?.ended == true) {
                 _state.value = null
                 minimized.value = false
             }

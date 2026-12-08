@@ -1243,9 +1243,9 @@ class FakeBackend(
     /** Test hook: the demo slug's feed id. */
     fun feedOf(slug: String): FeedId = slugs.getValue(slug)
 
-    private companion object {
-        const val MINUTE = 60_000L
-        const val DAY = 24 * 60 * MINUTE
+    companion object {
+        private const val MINUTE = 60_000L
+        private const val DAY = 24 * 60 * MINUTE
         const val FETCH_MS = 1_200L
         const val CALL_RING_MS = 900L
         const val CALL_ANSWER_MS = 2_400L
