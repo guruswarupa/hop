@@ -257,7 +257,22 @@ class CallManager(
         pendingPreview = provider
     }
 
+    /** A preview view is going away; clears only if it is still the active one (it may have been replaced when the pictures swapped). */
+    fun clearLocalPreview(provider: androidx.camera.core.Preview.SurfaceProvider) {
+        if (pendingPreview === provider) setLocalPreview(null)
+    }
+
     private var pendingPreview: androidx.camera.core.Preview.SurfaceProvider? = null
+
+    /** The remote video view's surface is gone; ignored if a newer view has already taken over. */
+    fun clearRemoteSurface(surface: Surface) {
+        synchronized(lock) {
+            if (remoteSurface !== surface) return
+            decoder?.release()
+            decoder = null
+            remoteSurface = null
+        }
+    }
 
     /** The remote video view's surface is ready (or gone, with null). */
     fun setRemoteSurface(surface: Surface?) {
@@ -283,6 +298,10 @@ class CallManager(
         if (audio == null) {
             audio = AudioEngine(ctx) { pcm -> backend.callSendAudio(s.callId, pcm) }.also {
                 it.muted = s.muted
+                it.onRoutesChanged = { route, routes ->
+                    _state.update { cur -> cur?.copy(route = route, routes = routes) }
+                    updateProximity()
+                }
                 runCatching { it.start(video = s.video && s.cameraOn) }
                 _state.update { cur -> cur?.copy(route = it.route, routes = it.availableRoutes()) }
             }

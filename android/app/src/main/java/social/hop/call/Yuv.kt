@@ -7,7 +7,8 @@ class PlaneIn(val buffer: ByteBuffer, val rowStride: Int, val pixelStride: Int)
 
 /**
  * Turns a camera frame into an upright I420 frame of a fixed size: rotate by the
- * sensor's [rotation], centre-crop to the target aspect, scale (nearest). Pure, unit-tested.
+ * sensor's [rotation], centre-crop to the target aspect, scale (nearest). With [mirror] the
+ * picture is flipped left to right, like a mirror. Pure, unit-tested.
  */
 object Yuv {
     fun toUprightI420(
@@ -15,6 +16,7 @@ object Yuv {
         srcW: Int, srcH: Int, rotation: Int,
         dstW: Int, dstH: Int,
         outY: ByteArray, outU: ByteArray, outV: ByteArray,
+        mirror: Boolean = false,
     ) {
         val swap = rotation == 90 || rotation == 270
         val rw = if (swap) srcH else srcW
@@ -40,7 +42,7 @@ object Yuv {
             val ry = oy + dy * cropH / dstH
             val row = dy * dstW
             for (dx in 0 until dstW) {
-                val rx = ox + dx * cropW / dstW
+                val rx = ox + (if (mirror) dstW - 1 - dx else dx) * cropW / dstW
                 src(rx, ry, p)
                 outY[row + dx] = y.buffer.get(p[1] * y.rowStride + p[0] * y.pixelStride)
             }
@@ -51,7 +53,7 @@ object Yuv {
             val ry = oy + (dy * 2) * cropH / dstH
             val row = dy * cw
             for (dx in 0 until cw) {
-                val rx = ox + (dx * 2) * cropW / dstW
+                val rx = ox + ((if (mirror) cw - 1 - dx else dx) * 2) * cropW / dstW
                 src(rx, ry, p)
                 val sx = p[0] / 2
                 val sy = p[1] / 2

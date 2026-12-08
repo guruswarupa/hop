@@ -11,8 +11,6 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.AutomaticGainControl
-import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Process
 import java.util.concurrent.ArrayBlockingQueue
@@ -24,7 +22,7 @@ enum class AudioRoute(val label: String) { Earpiece("Phone"), Speaker("Speaker")
 
 /**
  * Two-way call audio: 48 kHz mono, 20 ms frames. The microphone runs with the
- * platform's echo cancellation, noise suppression and gain control; incoming
+ * platform's echo cancellation; incoming
  * frames go through a small jitter queue to a voice-communication AudioTrack.
  */
 class AudioEngine(private val context: Context, private val send: (ShortArray) -> Unit) {
@@ -51,6 +49,52 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
 
     @Volatile private var running = false
     @Volatile var muted = false
+    private val limiter = PeakLimiter()
+
+    /** Called (on the main thread) when a headset is plugged in or removed and the route changed with it. */
+    var onRoutesChanged: ((route: AudioRoute, routes: List<AudioRoute>) -> Unit)? = null
+    private var video = false
+
+    private val deviceCallback = object : android.media.AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+            if (!running) return
+            // Something was plugged in: use it, as every phone app does.
+            val routes = availableRoutes()
+            val next = when {
+                AudioRoute.Bluetooth in routes && added.any { it.isBluetooth() } -> AudioRoute.Bluetooth
+                AudioRoute.Wired in routes && added.any { it.isWired() } -> AudioRoute.Wired
+                else -> route.takeIf { it in routes }
+            }
+            changed(next ?: defaultRoute(video), routes)
+        }
+
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+            if (!running) return
+            val routes = availableRoutes()
+            // Unplugged while in use: fall back to the phone (or the speaker for a video call).
+            changed(if (route in routes) route else defaultRoute(video), routes)
+        }
+    }
+
+    private fun AudioDeviceInfo.isWired() = type == AudioDeviceInfo.TYPE_WIRED_HEADSET || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || type == AudioDeviceInfo.TYPE_USB_HEADSET
+    private fun AudioDeviceInfo.isBluetooth() = type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || (Build.VERSION.SDK_INT >= 31 && type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+
+    private fun changed(next: AudioRoute, routes: List<AudioRoute>) {
+        if (next != route) setRoute(next) else routeMicTo(next)
+        onRoutesChanged?.invoke(route, routes)
+    }
+
+    /** Points the microphone at the headset's mic (or back to the phone's) so the other side hears the right one. */
+    private fun routeMicTo(r: AudioRoute) {
+        val rec = record ?: return
+        val inputs = am.getDevices(AudioManager.GET_DEVICES_INPUTS)
+        val device = when (r) {
+            AudioRoute.Wired -> inputs.firstOrNull { it.isWired() }
+            AudioRoute.Bluetooth -> inputs.firstOrNull { it.isBluetooth() }
+            else -> inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+        }
+        runCatching { rec.preferredDevice = device }
+    }
 
     var route: AudioRoute = AudioRoute.Earpiece
         private set
@@ -59,6 +103,7 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
     fun start(video: Boolean) {
         if (running) return
         running = true
+        this.video = video
         previousMode = am.mode
         am.mode = AudioManager.MODE_IN_COMMUNICATION
         val attrs = AudioAttributes.Builder()
@@ -77,8 +122,9 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
             val session = rec.audioSessionId
             effects = listOfNotNull(
                 if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(session) else null,
-                if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(session) else null,
-                if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(session) else null,
+                // No explicit NoiseSuppressor or AutomaticGainControl: the VOICE_COMMUNICATION source
+                // already runs the phone's own, and stacking a second one gates on quiet background
+                // noise (ticks when nobody speaks) and pumps and clips on budget phones.
             ).onEach { runCatching { it.enabled = true } }
         }
 
@@ -91,6 +137,9 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         }.getOrNull()
+
+        routeMicTo(route)
+        am.registerAudioDeviceCallback(deviceCallback, android.os.Handler(android.os.Looper.getMainLooper()))
 
         recordThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
@@ -107,7 +156,8 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
                 }
                 if (read < frame) continue
                 micFrames.incrementAndGet()
-                runCatching { send(if (muted) silence.copyOf() else buf.copyOf()) }
+                val out = if (muted) silence.copyOf() else buf.copyOf().also { limiter.process(it) }
+                runCatching { send(out) }
             }
         }, "hop-call-mic").apply { start() }
 
@@ -117,7 +167,7 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
             // Keep a cushion of audio queued inside the track. We only write when a frame
             // arrives, so without this the hardware buffer holds ~one frame and any
             // scheduling hiccup or GC pause underruns it, which is heard as a tick.
-            val silence = ShortArray(frame)
+            val silence = ShortArray(frame).also { keepAmpAwake(it) }
             var written = 0 // samples handed to the track; wraps like playbackHeadPosition
             repeat(cushionFrames) { t.write(silence, 0, frame); written += frame }
             t.play()
@@ -130,6 +180,7 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
                 val pcm = if (got != null) {
                     if (filling) fadeIn(got)
                     filling = false
+                    keepAmpAwake(got)
                     got
                 } else {
                     // Late, but the track still holds a frame or more: keep waiting. Padding now would
@@ -138,7 +189,7 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
                     // Nearly dry: ramp the last sample to zero instead of cutting to it.
                     underruns.incrementAndGet()
                     filling = true
-                    fadeOutFrom(lastTail, frame)
+                    fadeOutFrom(lastTail, frame).also { keepAmpAwake(it) }
                 }
                 lastTail = if (pcm.isNotEmpty()) pcm[pcm.size - 1].toInt() else 0
                 t.write(pcm, 0, pcm.size)
@@ -202,6 +253,7 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
     @Suppress("DEPRECATION")
     fun setRoute(r: AudioRoute) {
         route = r
+        routeMicTo(r)
         if (Build.VERSION.SDK_INT >= 31) {
             val wanted = when (r) {
                 AudioRoute.Earpiece -> listOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
@@ -225,6 +277,8 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
     fun stop() {
         if (!running) return
         running = false
+        runCatching { am.unregisterAudioDeviceCallback(deviceCallback) }
+        onRoutesChanged = null
         recordThread?.join(300)
         playThread?.join(300)
         recordThread = null
@@ -282,4 +336,64 @@ internal fun fadeOutFrom(from: Int, size: Int): ShortArray {
 internal fun fadeIn(pcm: ShortArray) {
     val n = minOf(pcm.size, FADE_SAMPLES)
     for (i in 0 until n) pcm[i] = (pcm[i] * i / n).toShort()
+}
+
+private var ditherState = 0x2F6E2B1
+
+/**
+ * Gives an all-zero frame a floor of ±1 LSB noise (about -90 dBFS, inaudible). Many phones
+ * power the speaker amplifier down on digital silence and click when it wakes for the next
+ * sound, which is heard as ticking while nobody is talking. Frames with any signal are untouched.
+ */
+internal fun keepAmpAwake(pcm: ShortArray) {
+    for (x in pcm) if (x.toInt() != 0) return
+    var s = ditherState
+    for (i in pcm.indices) {
+        s = s xor (s shl 13); s = s xor (s ushr 17); s = s xor (s shl 5)
+        pcm[i] = ((s and 3) - 1).coerceIn(-1, 1).toShort()
+    }
+    ditherState = s
+}
+
+/**
+ * Keeps loud speech from clipping on its way to the encoder. Without it a hot microphone (some
+ * budget phones run theirs near full scale) drives peaks into the converter's ceiling, and the
+ * distortion is heard as a buzz whenever the person speaks loudly. Quiet and normal speech
+ * is untouched: only blocks whose peak is above [threshold] are eased down, instantly, and the
+ * gain recovers slowly so it is not heard pumping.
+ */
+internal class PeakLimiter(private val threshold: Int = 12_000) {
+    private var gain = 1f
+
+    fun process(pcm: ShortArray) {
+        var start = 0
+        while (start < pcm.size) {
+            val end = minOf(start + BLOCK, pcm.size)
+            var peak = 0
+            for (i in start until end) {
+                val a = kotlin.math.abs(pcm[i].toInt())
+                if (a > peak) peak = a
+            }
+            val wanted = if (peak > threshold) threshold.toFloat() / peak else 1f
+            val from = gain
+            // Attack at once; release slowly (about a quarter of a second).
+            gain = minOf(wanted, gain + (1f - gain) * RELEASE + 0.0005f)
+            if (gain > 0.9995f) gain = 1f
+            val to = gain
+            if (from != 1f || to != 1f) {
+                val ramp = minOf(RAMP, end - start)
+                for (i in start until end) {
+                    val g = if (i - start < ramp) from + (to - from) * (i - start + 1) / ramp else to
+                    pcm[i] = (pcm[i] * g).toInt().coerceIn(-32768, 32767).toShort()
+                }
+            }
+            start = end
+        }
+    }
+
+    private companion object {
+        const val BLOCK = 240 // 5 ms
+        const val RAMP = 48 // 1 ms
+        const val RELEASE = 0.02f
+    }
 }

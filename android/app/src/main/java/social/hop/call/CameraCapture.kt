@@ -5,6 +5,7 @@ import android.util.Size
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -24,7 +25,10 @@ class CameraCapture(private val context: Context, private val onFrame: (y: ByteA
     override val lifecycle: Lifecycle get() = registry
     private val executor = Executors.newSingleThreadExecutor { Thread(it, "hop-camera") }
     private var provider: ProcessCameraProvider? = null
-    private val preview = Preview.Builder().build()
+    // 16:9 like the video we send (upright it is 9:16), so the corner picture matches what they see.
+    private val preview = Preview.Builder()
+        .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY).build())
+        .build()
     private val w = VideoSpec.WIDTH
     private val h = VideoSpec.HEIGHT
     private val yBuf = ByteArray(w * h)
@@ -53,7 +57,8 @@ class CameraCapture(private val context: Context, private val onFrame: (y: ByteA
             val analysis = ImageAnalysis.Builder()
                 .setResolutionSelector(
                     ResolutionSelector.Builder()
-                        .setResolutionStrategy(ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                        .setResolutionStrategy(ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
                         .build(),
                 )
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -71,6 +76,9 @@ class CameraCapture(private val context: Context, private val onFrame: (y: ByteA
                         PlaneIn(planes[2].buffer, planes[2].rowStride, planes[2].pixelStride),
                         it.width, it.height, it.imageInfo.rotationDegrees,
                         w, h, yBuf, uBuf, vBuf,
+                        // The front camera's own preview is mirrored; send it mirrored too, so
+                        // moving left looks the same on their screen as on yours.
+                        mirror = front,
                     )
                     onFrame(yBuf, uBuf, vBuf, tsUs)
                 }
