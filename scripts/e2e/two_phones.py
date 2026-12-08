@@ -24,6 +24,7 @@ from hopui import Device  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 RESULTS = []
+PROCS = []  # every CLI / pub process we start, killed on exit
 SHOTS = None
 
 
@@ -97,8 +98,7 @@ def onboard(dev, accept_code=None, invite_instead=False):
     dev.tap(tag="reveal-continue")
     dev.wait(tag="skip-invite", timeout=30)
     if accept_code:
-        dev.tap(tag="invite-input")
-        dev.type(accept_code)
+        dev.type_into("invite-input", accept_code)
         dev.key("KEYCODE_BACK")  # hide the keyboard
         dev.tap(tag="invite-connect")
         dev.wait(tag="compose-fab", timeout=60)
@@ -315,6 +315,7 @@ class CliNode:
             [hop, "--data-dir", data_dir, *extra, "run", "--control", "--every", "30"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
         )
+        PROCS.append(self.p)
         threading.Thread(target=self._read, daemon=True).start()
         self.feed = self.expect("running as ", 30).split("running as ")[1].split()[0]
 
@@ -370,6 +371,7 @@ class PubNode:
             [pub, "--data-dir", data_dir, "--listen", f"0.0.0.0:{port}", "--name", "E2E pub", "--status-every", "15"],
             stdout=subprocess.PIPE, stderr=self.log, text=True, bufsize=1,
         )
+        PROCS.append(self.p)
         self.invite = None
         end = time.time() + 60
         while time.time() < end:
@@ -378,7 +380,9 @@ class PubNode:
                 self.invite = line.strip()
                 break
         if not self.invite:
-            raise RuntimeError("hop-pub printed no invite")
+            self.log.flush()
+            tail = open(data_dir + ".log").read().strip().splitlines()[-3:]
+            raise RuntimeError(f"hop-pub printed no invite: {' | '.join(tail)}")
         threading.Thread(target=lambda: [None for _ in self.p.stdout], daemon=True).start()
 
     def stop(self):
@@ -404,8 +408,7 @@ class PeerScenario:
     def accept_on(self, dev, code):
         tab(dev, "home")
         dev.tap(desc="Invite a friend")
-        dev.tap(tag="invite-input")
-        dev.type(code)
+        dev.type_into("invite-input", code)
         dev.key("KEYCODE_BACK")
         dev.tap(tag="invite-connect")
         dev.wait(tag="follow-button", timeout=60)  # lands on the inviter's profile
@@ -470,7 +473,7 @@ class PeerScenario:
         self.c = CliNode("C", os.path.join(self.workdir, "c"))
         tab(self.a, "home")
         self.a.tap(contains="Network")
-        self.a.tap(contains="Cli Carol", timeout=30)
+        self.a.tap(desc="Cli Carol", timeout=30)  # the avatar opens the profile
         self.a.tap(desc="More")
         self.a.tap(contains="Block")
         confirm = self.a.find(text="Block")
@@ -536,6 +539,10 @@ def main():
             except Exception:
                 pass
         ok = False
+    finally:
+        for p in PROCS:
+            if p.poll() is None:
+                p.kill()
     print("\n==== summary ====")
     for name, res, dt, note in RESULTS:
         print(f"{res}  {dt:6.1f}s  {name}  {note}")

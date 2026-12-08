@@ -109,6 +109,21 @@ class Device:
             time.sleep(0.15)
         time.sleep(0.4)
 
+    def clear_field(self):
+        self.shell("input keycombination 113 29", check=False)  # Ctrl+A
+        self.key("KEYCODE_DEL")
+
+    def type_into(self, tag, text, attempts=3):
+        """Types into a field and verifies it, retrying when injected keys get dropped."""
+        for _ in range(attempts):
+            self.tap(tag=tag)
+            self.clear_field()
+            self.type(text)
+            node = self.find(tag=tag)
+            if node is not None and node.get("text") == text:
+                return
+        raise RuntimeError(f"{self.name}: could not type {len(text)} chars into {tag}")
+
     def key(self, code):
         self.shell(f"input keyevent {code}")
         time.sleep(0.3)
