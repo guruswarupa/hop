@@ -144,7 +144,8 @@ fun ChatScreen(feed: String) {
     }
 
     Column(Modifier.fillMaxSize().background(c.background).imePadding()) {
-        ChatHeader(state.peer, onBack = nav::back, onProfile = { state.peer?.let { nav.profile(it.feed) } })
+        val startCall = social.hop.ui.call.rememberCallStarter()
+        ChatHeader(state.peer, onBack = nav::back, onProfile = { state.peer?.let { nav.profile(it.feed) } }, onCall = { video -> state.peer?.let { startCall(it, video) } })
         Box(Modifier.weight(1f)) {
             when {
                 state.loading -> CenteredLoader()
@@ -181,7 +182,7 @@ fun ChatScreen(feed: String) {
 }
 
 @Composable
-private fun ChatHeader(peer: Profile?, onBack: () -> Unit, onProfile: () -> Unit) {
+private fun ChatHeader(peer: Profile?, onBack: () -> Unit, onProfile: () -> Unit, onCall: (Boolean) -> Unit) {
     val c = HopTheme.colors
     Column(Modifier.background(c.background).windowInsetsPadding(WindowInsets.statusBars)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -201,6 +202,10 @@ private fun ChatHeader(peer: Profile?, onBack: () -> Unit, onProfile: () -> Unit
                             Text("Private to you two", style = HopTheme.type.caption, color = c.secondary)
                         }
                     }
+                }
+                if (peer.reachable && !peer.blocked) {
+                    HopIconButton(HopIcons.Phone, "Voice call", { onCall(false) }, modifier = Modifier.testTag("chat-call"))
+                    HopIconButton(HopIcons.Video, "Video call", { onCall(true) }, modifier = Modifier.testTag("chat-video"))
                 }
             }
         }

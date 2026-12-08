@@ -62,6 +62,8 @@ class AppContainer(
         runCatching { backend.setAutoDownloadNetwork(s.autoDownloadNetwork) }
         network?.let { runCatching { backend.setNetworkMetered(it.metered.value) } }
     }
+    /** The one call at a time. */
+    val calls = social.hop.call.CallManager(context, backend, scope, clock).also { it.start() }
     val sync: SyncController? = context?.let { SyncController(it, this) }
     val notifier: HopNotifier? = context?.let { HopNotifier(it, this) }
 

@@ -202,8 +202,15 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
     NotificationPermissionOnce(route == Routes.HOME)
 
     // testTagsAsResourceId: UI automation (uiautomator, the adb e2e script) finds elements by test tag.
+    val call by container.calls.state.collectAsStateWithLifecycle()
+    val callMinimized by container.calls.minimized.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().background(c.background).semantics { testTagsAsResourceId = true }) {
         Column(Modifier.fillMaxSize()) {
+            AnimatedVisibility(call != null && callMinimized && call?.ended == false, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                val last = remember { mutableStateOf(call) }
+                if (call != null) last.value = call
+                last.value?.let { social.hop.ui.call.ReturnToCallBar(it) { container.calls.minimized.value = false } }
+            }
             SharedTransitionLayout(Modifier.weight(1f)) {
                 CompositionLocalProvider(LocalSharedScope provides this) {
                     NavHost(
@@ -235,6 +242,15 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
             val last = remember { mutableStateOf(viewer) }
             if (viewer != null) last.value = viewer
             last.value?.let { req -> social.hop.ui.components.ImageViewer(req, onDismiss = { container.images.viewer.value = null }) }
+        }
+        AnimatedVisibility(
+            visible = call != null && !callMinimized,
+            enter = fadeIn(tween(220)) + androidx.compose.animation.slideInVertically(tween(260)) { it / 12 },
+            exit = fadeOut(tween(220)),
+        ) {
+            val last = remember { mutableStateOf(call) }
+            if (call != null) last.value = call
+            last.value?.let { social.hop.ui.call.CallScreen(container.calls, it) }
         }
         SnackbarHost(
             snackbar,

@@ -6,6 +6,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -25,6 +29,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) deepLink = routeFrom(intent)
         val container = (application as HopApp).container
+        handleCall(intent)
+        // An incoming call shows over the lock screen and wakes the display.
+        lifecycleScope.launch {
+            container.calls.state.map { it != null && !it.ended }.distinctUntilChanged().collect { inCall ->
+                setShowWhenLocked(inCall)
+                setTurnScreenOn(inCall)
+            }
+        }
         setContent {
             HopRoot(container, deepLink, onDeepLinkHandled = { deepLink = null })
         }
@@ -33,11 +45,20 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleCall(intent)
         routeFrom(intent)?.let { deepLink = it }
+    }
+
+    private fun handleCall(intent: Intent?) {
+        val what = intent?.getStringExtra(EXTRA_CALL) ?: return
+        val calls = (application as HopApp).container.calls
+        calls.minimized.value = false
+        if (what == CALL_ANSWER) calls.answerRequested.value = true
     }
 
     private fun routeFrom(intent: Intent?): String? {
         if (intent == null) return null
+        if (intent.hasExtra(EXTRA_CALL)) return null
         intent.getStringExtra(EXTRA_ROUTE)?.let { return it }
         val container = (application as HopApp).container
         val invite = when {
@@ -58,5 +79,9 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** A navigation route to open once the app is ready (notifications; screenshot tooling in debug). */
         const val EXTRA_ROUTE = "route"
+        /** Opened from a call notification: show the call, or answer it. */
+        const val EXTRA_CALL = "call"
+        const val CALL_SHOW = "show"
+        const val CALL_ANSWER = "answer"
     }
 }

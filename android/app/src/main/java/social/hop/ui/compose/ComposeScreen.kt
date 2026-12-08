@@ -159,7 +159,7 @@ class ComposeViewModel(
             runCatching {
                 val inputs = s.images.mapNotNull { it.input }
                 if (inputs.isEmpty()) container.backend.post(s.text, replyToId, quoteId)
-                else container.backend.postWithImages(s.text.trim().ifEmpty { null }, replyToId, quoteId, inputs)
+                else container.backend.postWithImages(s.text.trim(), replyToId, quoteId, inputs)
             }
                 .onSuccess { post ->
                     container.justPosted.value = post.id

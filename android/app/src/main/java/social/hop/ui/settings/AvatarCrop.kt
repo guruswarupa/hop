@@ -3,6 +3,7 @@ package social.hop.ui.settings
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -120,7 +121,4 @@ fun AvatarCrop(
 }
 
 private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier =
-    this.then(Modifier.pointerInput(onClick) { detectTapGestures { onClick() } })
-
-private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detectTapGestures(onTap: (Offset) -> Unit) =
-    androidx.compose.foundation.gestures.detectTapGestures(onTap = onTap)
+    this.then(Modifier.clickable(onClick = onClick))

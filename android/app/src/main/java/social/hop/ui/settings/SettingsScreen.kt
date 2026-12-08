@@ -147,6 +147,12 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun toast(msg: String) = container.toast(msg)
 
+    fun simulateCall() = viewModelScope.launch {
+        container.toast("Maya will call in 5 seconds")
+        kotlinx.coroutines.delay(5_000)
+        (container.backend as? social.hop.data.fake.FakeBackend)?.simulateIncomingCall("maya", video = true)
+    }
+
     fun setDemo(on: Boolean, context: Context) = viewModelScope.launch {
         container.prefs.setDemoMode(on)
         container.prefs.setOnboardingDone(false)
@@ -173,9 +179,11 @@ fun SettingsScreen() {
     val c = HopTheme.colors
     var batteryOk by remember { mutableStateOf(SyncController.isIgnoringBatteryOptimizations(context)) }
     var notifOk by remember { mutableStateOf(notificationsAllowed(context)) }
+    var fullScreenOk by remember { mutableStateOf(fullScreenCallsAllowed(context)) }
     LifecycleResumeEffect(Unit) {
         batteryOk = SyncController.isIgnoringBatteryOptimizations(context)
         notifOk = notificationsAllowed(context)
+        fullScreenOk = fullScreenCallsAllowed(context)
         vm.refresh()
         onPauseOrDispose { }
     }
@@ -244,6 +252,17 @@ fun SettingsScreen() {
                 )
             }
 
+            if (Build.VERSION.SDK_INT >= 34) {
+                SettingRow(
+                    title = "Incoming calls",
+                    detail = if (fullScreenOk) "Calls ring full screen, even when your phone is locked."
+                    else "Let calls ring full screen when your phone is locked. Otherwise they show as a notification.",
+                    trailing = {
+                        if (fullScreenOk) StatusText("On") else PillButton("Allow", { openFullScreenIntentSettings(context) }, small = true, style = ButtonStyle.Outline, modifier = Modifier.testTag("allow-full-screen"))
+                    },
+                )
+            }
+
             Section("Pubs")
             Text(
                 "A pub is an always-on Hop peer anyone can run. It's optional: it helps your posts travel while your friends' phones sleep. Pubs see what your friends can see, nothing private.",
@@ -293,6 +312,13 @@ fun SettingsScreen() {
                         )
                     },
                 )
+                if (vm.isDemo) {
+                    SettingRow(
+                        title = "Incoming call",
+                        detail = "Have Maya call you in a few seconds. Lock the phone to see it ring.",
+                        trailing = { PillButton("Ring me", { vm.simulateCall() }, small = true, style = ButtonStyle.Outline, modifier = Modifier.testTag("demo-ring")) },
+                    )
+                }
             }
 
             Section("About")
@@ -437,6 +463,15 @@ private fun AddPubField(onAdd: (String) -> Unit) {
         Spacer(Modifier.width(Space.s))
         PillButton("Add", { onAdd(text); text = "" }, small = true, enabled = text.isNotBlank())
     }
+}
+
+private fun fullScreenCallsAllowed(context: Context): Boolean =
+    Build.VERSION.SDK_INT < 34 || context.getSystemService(android.app.NotificationManager::class.java)?.canUseFullScreenIntent() != false
+
+private fun openFullScreenIntentSettings(context: Context) {
+    if (Build.VERSION.SDK_INT < 34) return
+    runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}"))) }
+        .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) } }
 }
 
 private fun notificationsAllowed(context: Context): Boolean =

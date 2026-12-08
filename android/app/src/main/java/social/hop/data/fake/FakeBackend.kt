@@ -1146,6 +1146,10 @@ class FakeBackend(
         val c = requireCall(callId)
         c.cameraOn = on
         peerMedia?.localCamera(on)
+        if (on && !c.video) {
+            c.video = true
+            emitCall(c)
+        }
     }
 
     override suspend fun callStats(callId: String): CallStats {

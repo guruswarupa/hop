@@ -23,7 +23,7 @@ class HopApp : Application(), Configuration.Provider {
         val demo = BuildConfig.DEMO_AVAILABLE && settings.demoMode
         val backend: HopBackend = when {
             // The demo network lives in memory; after onboarding once it comes back joined.
-            demo -> FakeBackend(simulateActivity = true, startOnboarded = settings.onboardingDone)
+            demo -> FakeBackend(simulateActivity = true, startOnboarded = settings.onboardingDone, peerMedia = social.hop.call.SyntheticPeerMedia())
             else -> RustBackendFactory.create(this)
                 ?: UnavailableBackend("This build of Hop doesn't include the Hop core.")
         }
