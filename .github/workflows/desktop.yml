@@ -1,0 +1,108 @@
+﻿# Hop for Windows (desktop/): tests and builds the installer.
+#
+#   - On a pull request that touches the desktop app or the core: build and test, keep the
+#     installer as a workflow artifact. Nothing is published.
+#   - On a version tag (git tag v0.2.2 && git push origin v0.2.2): the same, then attach
+#     hop-<version>-windows-x64-setup.exe (and its checksum) to the GitHub release, creating the
+#     release if it does not exist yet. The installer's version is taken from the tag.
+#   - By hand (Actions -> Desktop -> Run workflow): build and keep the installer as an artifact.
+#
+# The installer is not code-signed, so Windows SmartScreen shows a warning the first time.
+name: Desktop
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "desktop/src-tauri -> target"
+
+      - name: Install the Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Version
+        id: v
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            TAG="$GITHUB_REF_NAME"
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::'$TAG' is not a version tag like v1.2.3"; exit 1; }
+            VERSION="${TAG#v}"
+          else
+            TAG=""
+            VERSION="$(grep -m1 '"version"' desktop/src-tauri/tauri.conf.json | sed -E 's/.*"version": *"([^"]+)".*/\1/')"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building Hop for Windows $VERSION"
+
+      - name: Test (interface and Rust)
+        run: |
+          node --test desktop/tests/avatar.test.mjs desktop/tests/dialogs.test.mjs
+          cargo test --manifest-path desktop/src-tauri/Cargo.toml
+
+      - name: Build the installer
+        working-directory: desktop/src-tauri
+        run: cargo tauri build --bundles nsis --config "{\"version\":\"${{ steps.v.outputs.version }}\"}"
+
+      - name: Name the installer
+        id: pkg
+        run: |
+          set -euo pipefail
+          SRC="$(ls desktop/src-tauri/target/release/bundle/nsis/*-setup.exe | head -n1)"
+          OUT="dist/hop-${{ steps.v.outputs.version }}-windows-x64-setup.exe"
+          mkdir -p dist
+          cp "$SRC" "$OUT"
+          (cd dist && sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256")
+          ls -l dist
+          echo "file=$OUT" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hop-windows-installer
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Attach to the GitHub release
+        if: ${{ github.ref_type == 'tag' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.v.outputs.tag }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            FLAGS=(--title "Hop $VERSION" --generate-notes --verify-tag)
+            [[ "$VERSION" == *-* ]] && FLAGS+=(--prerelease)
+            gh release create "$TAG" "${FLAGS[@]}" || gh release view "$TAG" > /dev/null  # the other release workflow may have just made it
+          fi
+          gh release upload "$TAG" dist/* --clobber
