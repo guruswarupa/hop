@@ -55,7 +55,7 @@ $TaskName  = 'Hop pub'
 $TaskPath  = '\Hop\'
 $RuleName  = 'HopPub-UDP-7777'
 $Platform  = 'windows-x86_64'
-if (-not $PSBoundParameters.ContainsKey('PubArgs') -and $null -ne $env:HOP_PUB_ARGS) { $PubArgs = $env:HOP_PUB_ARGS }
+if ($null -eq $PubArgs -and $null -ne $env:HOP_PUB_ARGS) { $PubArgs = $env:HOP_PUB_ARGS }
 if ($env:HOP_PUB_UNINSTALL -eq '1') { $Uninstall = $true }
 
 function Say([string]$m) { Write-Host $m }
