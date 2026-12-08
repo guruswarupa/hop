@@ -229,7 +229,7 @@ private fun ChatIntro(peer: Profile) {
 }
 
 @Composable
-private fun TimeDivider(ts: Long) {
+internal fun TimeDivider(ts: Long) {
     Text(
         Format.chat(ts, LocalNow.current),
         style = HopTheme.type.caption,
@@ -267,7 +267,7 @@ private fun Bubble(m: ChatMessage, startsGroup: Boolean, endsGroup: Boolean, pen
 }
 
 @Composable
-private fun Composer(draft: String, enabled: Boolean, canSend: Boolean, onDraft: (String) -> Unit, onSend: () -> Unit) {
+internal fun Composer(draft: String, enabled: Boolean, canSend: Boolean, onDraft: (String) -> Unit, onSend: () -> Unit) {
     val c = HopTheme.colors
     Column(Modifier.background(c.background).windowInsetsPadding(WindowInsets.navigationBars)) {
         Hairline()

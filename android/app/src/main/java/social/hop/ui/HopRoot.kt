@@ -292,6 +292,10 @@ private fun NavGraphBuilder.graph() {
     screen(Routes.NEW_MESSAGE) { NewMessageScreen() }
     screen(Routes.GUIDELINES) { GuidelinesScreen() }
     screen(Routes.STORAGE) { social.hop.ui.settings.StorageScreen() }
+    screen(Routes.NEW_GROUP) { social.hop.ui.messages.NewGroupScreen() }
+    screen(Routes.GROUP, listOf(navArgument("id") { type = NavType.StringType })) { social.hop.ui.messages.GroupChatScreen(it.arguments!!.getString("id")!!) }
+    screen(Routes.GROUP_INFO, listOf(navArgument("id") { type = NavType.StringType })) { social.hop.ui.messages.GroupInfoScreen(it.arguments!!.getString("id")!!) }
+    screen(Routes.GROUP_ADD, listOf(navArgument("id") { type = NavType.StringType })) { social.hop.ui.messages.GroupAddScreen(it.arguments!!.getString("id")!!) }
 }
 
 private fun NavGraphBuilder.screen(
