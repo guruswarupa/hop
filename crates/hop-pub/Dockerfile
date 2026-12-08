@@ -18,7 +18,7 @@
 ARG SOURCE=build
 
 # ---- from source ---------------------------------------------------------
-FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm AS build
+FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm AS bins-build
 ARG TARGETARCH
 ARG TARGETVARIANT
 # Pin zig with --build-arg ZIG_VERSION=0.15.1 (default: latest on PyPI).
@@ -41,11 +41,12 @@ RUN set -eu; \
     mkdir -p /out; cp "target/$t/release/hop-pub" "target/$t/release/hop" /out/
 
 # ---- from a release folder (--build-context release=DIR) -----------------
-FROM scratch AS release-files
-FROM alpine:3 AS release
+# Replaced by --build-context release=DIR.
+FROM scratch AS release
+FROM alpine:3 AS bins-release
 ARG TARGETARCH
 ARG TARGETVARIANT
-COPY --from=release-files . /release/
+COPY --from=release . /release/
 RUN set -eu; cd /release; \
     case "${TARGETARCH}${TARGETVARIANT}" in \
       amd64) p=linux-x86_64 ;; arm64) p=linux-arm64 ;; armv7|arm) p=linux-armv7 ;; \
@@ -56,7 +57,7 @@ RUN set -eu; cd /release; \
     mkdir -p /out /x; tar -xzf "$f" -C /x; \
     cp /x/*/hop-pub /x/*/hop /out/
 
-FROM ${SOURCE} AS bins
+FROM bins-${SOURCE} AS bins
 
 # ---- runtime -------------------------------------------------------------
 FROM alpine:3
