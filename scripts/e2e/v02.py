@@ -167,6 +167,57 @@ def net_speed(dev, preset):
     dev.adb("emu", "network", "speed", preset, check=False)
 
 
+def png_region_hash(path, box):
+    """sha256 of the RGB(A) pixels inside box=(x1, y1, x2, y2) of a PNG screenshot (pure Python)."""
+    import struct
+    import zlib
+    data = open(path, "rb").read()
+    i, idat, w, h, ct = 8, b"", 0, 0, 6
+    while i < len(data):
+        n = struct.unpack(">I", data[i:i + 4])[0]
+        t, c = data[i + 4:i + 8], data[i + 8:i + 8 + n]
+        if t == b"IHDR":
+            w, h, _, ct = struct.unpack(">IIBB", c[:10])
+        elif t == b"IDAT":
+            idat += c
+        i += 12 + n
+    bpp = 4 if ct == 6 else 3
+    raw = zlib.decompress(idat)
+    stride = w * bpp
+    x1, y1, x2, y2 = box
+    out = hashlib.sha256()
+    prev = bytearray(stride)
+    pos = 0
+    for y in range(h):
+        f = raw[pos]
+        line = bytearray(raw[pos + 1:pos + 1 + stride])
+        pos += 1 + stride
+        if f == 1:
+            for k in range(bpp, stride):
+                line[k] = (line[k] + line[k - bpp]) & 255
+        elif f == 2:
+            for k in range(stride):
+                line[k] = (line[k] + prev[k]) & 255
+        elif f == 3:
+            for k in range(stride):
+                left = line[k - bpp] if k >= bpp else 0
+                line[k] = (line[k] + ((left + prev[k]) >> 1)) & 255
+        elif f == 4:
+            for k in range(stride):
+                a = line[k - bpp] if k >= bpp else 0
+                b = prev[k]
+                c = prev[k - bpp] if k >= bpp else 0
+                p_ = a + b - c
+                pa, pb, pc = abs(p_ - a), abs(p_ - b), abs(p_ - c)
+                line[k] = (line[k] + (a if pa <= pb and pa <= pc else (b if pb <= pc else c))) & 255
+        if y1 <= y < y2:
+            out.update(bytes(line[x1 * bpp:x2 * bpp]))
+        prev = line
+        if y >= y2:
+            break
+    return out.hexdigest()
+
+
 def png_hash(path):
     return hashlib.sha256(open(path, "rb").read()).hexdigest()
 
@@ -485,11 +536,7 @@ class V02:
         self.c = self.c or self.cli("C", "Cora Cli")
         self.d = self.d or self.cli("D", "Dino Cli")
         for node in (self.c, self.d):
-            tab(self.a, "home")
-            self.a.tap(desc="Invite a friend")
-            code = self.a.wait(tag="invite-code", timeout=60).get("text")
-            node.cmd(f"accept {code}", "accepted", timeout=90)
-            self.a.back()
+            self.join_cli(node)
         handle = self.a_handle()
         # Wait until C and D hold A's first post.
         pid = self.wait_cli_post(self.c, self.first_post, 120)
@@ -512,6 +559,17 @@ class V02:
         assert any(t.startswith("notification-card-Reply") for t in tags), f"no reply card: {tags}"
         assert any(t.startswith("notification-card-Mention") for t in tags), f"no mention card: {tags}"
         return f"all in {dt:.1f}s; tags {tags}; likes: '{like_text[:80]}'"
+
+    def join_cli(self, node):
+        """The CLI node accepts a fresh invite from A (so it is A's friend, two hops from B)."""
+        if getattr(node, "joined", False):
+            return
+        tab(self.a, "home")
+        self.a.tap(desc="Invite a friend")
+        code = self.a.wait(tag="invite-code", timeout=60).get("text")
+        node.cmd(f"accept {code}", "accepted", timeout=90)
+        node.joined = True
+        self.a.back()
 
     def a_handle(self):
         tab(self.a, "me")
@@ -565,6 +623,7 @@ class V02:
     @step("6 group chat: A creates with B and CLI C; messages all ways; rename; remove C")
     def groups(self):
         self.c = self.c or self.cli("C", "Cora Cli")
+        self.join_cli(self.c)
         gname = f"Trio {self.marker}"
         tab(self.a, "messages")
         self.a.tap(tag="new-group")
@@ -756,10 +815,12 @@ class V02:
     def frames_change(self, dev, tag, tries=3):
         """True if the screen changes over time while `tag` is shown (live video)."""
         hashes = set()
+        # A band across the middle of the remote picture, away from the timer, buttons and PiP.
+        box = (0, 900, 1080, 1300)
         for i in range(tries):
             if dev.find(tag=tag) is None:
                 return False
-            hashes.add(png_hash(dev.screenshot(f"vid-{dev.name}-{i}", os.environ["HOP_E2E_SHOTS"])))
+            hashes.add(png_region_hash(dev.screenshot(f"vid-{dev.name}-{i}", os.environ["HOP_E2E_SHOTS"]), box))
             time.sleep(1.2)
         return len(hashes) > 1
 
@@ -838,6 +899,8 @@ class V02:
         self.a.back()
         # Busy: B is in a call with C; A calls B.
         self.c = self.c or self.cli("C", "Cora Cli")
+        self.join_cli(self.c)
+        time.sleep(10)
         feed_b = self.feed_of(self.b)
         line = self.c.cmd(f"call {feed_b}", "call ", timeout=30)
         cid = line.split()[1]
