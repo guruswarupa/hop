@@ -74,3 +74,28 @@ fn likes_by_pages_by_like_time() {
     assert_eq!(next.len(), 1);
     assert_eq!(next[0].id, b.id);
 }
+
+/// Regression: create_invite right after start() waits for a relay address;
+/// that wait used to panic ("no reactor running") when called off-runtime.
+#[test]
+fn create_invite_while_relay_is_unreachable_does_not_panic() {
+    use hop_core::{NetConfig, NodeOptions, RelayChoice};
+    let d = tempfile::tempdir().unwrap();
+    let mut net = NetConfig::local_test(Default::default());
+    net.relay = RelayChoice::Custom(vec!["http://127.0.0.1:9/".into()]);
+    let node = HopNode::open_with(
+        &d.path().to_string_lossy(),
+        NodeConfig::default(),
+        NodeOptions {
+            net: Some(net),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    node.start().unwrap();
+    let t = std::time::Instant::now();
+    let code = node.create_invite().unwrap();
+    assert!(code.starts_with("hop1."));
+    assert!(t.elapsed() < std::time::Duration::from_secs(10));
+    node.stop();
+}

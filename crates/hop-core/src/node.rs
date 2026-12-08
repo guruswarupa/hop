@@ -406,7 +406,10 @@ impl HopNode {
                 Some(a) if self.inner.opts.net.as_ref().is_some_and(|c| {
                     c.relay == hop_net::RelayChoice::Disabled
                 }) => return a,
-                Some(_) => self.block_on(tokio::time::sleep(Duration::from_millis(100))),
+                // The Sleep must be created inside the runtime, hence the async block.
+                Some(_) => self.block_on(async {
+                    tokio::time::sleep(Duration::from_millis(100)).await
+                }),
             }
         }
     }
