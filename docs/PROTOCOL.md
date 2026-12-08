@@ -323,19 +323,33 @@ video stream   = one uni stream per frame:
                  (len ≤ 1 MiB)
 ```
 
+- Group calls are a mesh of ordinary calls, one per pair of people, tied
+  together by a session: the Offer's `codecs` carries `s:<24 lowercase hex>`
+  (older builds ignore the unknown codec name and treat it as a 1:1 call).
+  The session is the first 8 bytes of the group id followed by 4 random bytes,
+  so members find the group from it and every call has its own session.
+  A node accepts several live calls only if they share one session, and only
+  legs with current members of that group (both ends members, at most 4
+  members); a tagged offer from anyone else, or for a group the callee does
+  not know, is refused ("refused") without ringing. One leg per person per
+  session; at most 8 calls held at once.
 - Ringing lasts 45 s (`no answer` for the caller, `missed` for the callee).
   Both sides become Active on the first Ping/Pong after Accept; no signal for
   15 s ends the call (`connection lost`). Pings every 2 s give the RTT.
 - Audio: Opus (libopus 1.3.1 via `unsafe-libopus`, pure Rust, cross-compiles
   without cmake) (VOIP mode) at 24 kbps (16 kbps above 10 % loss), in-band FEC
   on, expected-loss setting from the peer's reports. The receiver's adaptive
-  jitter buffer (RFC 3550 jitter estimate; target = clamp(3·jitter + 10 ms,
-  40 ms, 300 ms); latency trimmed when > target + 60 ms; wrap-aware sequence
+  jitter buffer (target = clamp(max(3·jitter + 10 ms, 97th-percentile
+  arrival delay over the last 5 s + 20 ms), 40 ms, 300 ms), with jitter the
+  RFC 3550 estimate; deepened toward the target a frame at a time; one tick of
+  waiting for a late packet when it runs dry; latency trimmed when > target + 80 ms; wrap-aware sequence
   numbers; ≤ 64 packets held) plays each 20 ms slot as the packet, FEC from
   the next packet, or concealment (≤ 5 in a row, then rebuffer). Concealment
   output is sanitised: never non-finite, never louder than the last real
-  frame, fading. A delivery thread hands 960-sample frames to the app every
-  20 ms, so a slow app never stalls the network.
+  frame, fading; a loss-recovery frame with a run of 12 or more full-scale
+  samples (a decoder burst) is replaced by a short fade. A delivery thread
+  hands 960-sample frames to the app every 20 ms (audio on its own thread,
+  apart from video), so a slow app never stalls the network.
 - Video: H.264 access units from the app, one uni stream each, stream
   priority by sequence (newer first). At most 6 frames in flight; beyond that
   (or after a drop) deltas are dropped until the next keyframe, and the
