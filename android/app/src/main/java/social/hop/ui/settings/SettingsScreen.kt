@@ -267,7 +267,7 @@ fun SettingsScreen() {
             StatRow("Feeds replicated", st?.feeds?.toString() ?: "–")
             StatRow("Messages stored", st?.messages?.toString() ?: "–")
             StatRow("Storage", Format.bytes(state.storageBytes))
-            st?.relayUrl?.let { StatRow("Relay", it.removePrefix("https://")) }
+            st?.relayUrl?.let { StatRow("Relay", it.substringAfter("://").trimEnd('/', '.')) }
             st?.nodeId?.let { id ->
                 Column(
                     Modifier

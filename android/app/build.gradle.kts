@@ -6,11 +6,26 @@ plugins {
 }
 
 // The Rust core ships as a uniffi-generated Kotlin file plus libhop_core.so.
-// scripts/build-android.sh drops the bindings into src/uniffi/kotlin and the
-// libraries into src/main/jniLibs. When they are present the real backend is
-// compiled in; otherwise a stub reports that the core is missing.
+// core/scripts/build-android.sh drops the bindings into src/main/java/uniffi
+// (or put them in src/uniffi/kotlin) and the libraries into src/main/jniLibs.
+// When the bindings are present the real backend is compiled in; otherwise a
+// stub reports that the core is missing.
+//
+// The check runs in a ValueSource so the configuration cache notices when the
+// bindings appear or disappear.
+abstract class HasUniffiBindings : ValueSource<Boolean, HasUniffiBindings.Params> {
+    interface Params : ValueSourceParameters {
+        val dirs: ConfigurableFileCollection
+    }
+
+    override fun obtain(): Boolean = parameters.dirs.files.any { dir ->
+        dir.walkTopDown().any { it.extension == "kt" }
+    }
+}
+
+val uniffiDirs = listOf("src/uniffi/kotlin", "src/main/java/uniffi")
 val hopCorePresent: Boolean =
-    file("src/uniffi/kotlin").walkTopDown().any { it.extension == "kt" } ||
+    providers.of(HasUniffiBindings::class) { parameters.dirs.from(uniffiDirs.map { file(it) }) }.get() ||
         providers.gradleProperty("hop.core").orNull == "true"
 
 android {
