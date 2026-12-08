@@ -61,7 +61,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -99,7 +101,15 @@ data class ComposeState(
     val sending: Boolean = false,
     val sent: Boolean = false,
     val images: List<Attachment> = emptyList(),
+    /** Caret position in [text]. */
+    val cursor: Int = text.length,
+    /** People who can be tagged: follows and followers. */
+    val people: List<Profile> = emptyList(),
 ) {
+    val mention: ActiveMention? get() = MentionSuggest.active(text, cursor)
+    val suggestions: List<Profile>
+        get() = mention?.let { MentionSuggest.rank(people, it.query, first = replyTo?.author?.feed) } ?: emptyList()
+
     val length: Int get() = text.trim().hopLength()
     val encoding: Boolean get() = images.any { it.input == null }
     val canSend: Boolean get() = !sending && !encoding && (text.isNotBlank() || images.isNotEmpty()) && text.trim().hopLength() <= Limits.POST_MAX_CHARS
@@ -123,10 +133,22 @@ class ComposeViewModel(
             val reply = replyToId?.let { id -> runCatching { container.backend.thread(id).post }.getOrNull() }
             val quote = quoteId?.let { id -> runCatching { container.backend.thread(id).post }.getOrNull() }
             _state.update { it.copy(me = me, replyTo = reply, quote = quote) }
+            // Tagging works on whoever is a follow or follower; the reply's author is always on offer.
+            val people = if (me == null) emptyList() else runCatching {
+                container.backend.following(me.feed) + container.backend.followers(me.feed)
+            }.getOrDefault(emptyList())
+            _state.update { s -> s.copy(people = (listOfNotNull(reply?.author) + people).distinctBy { it.feed }) }
         }
     }
 
-    fun onText(text: String) = _state.update { it.copy(text = text) }
+    fun onText(text: String, cursor: Int = text.length) = _state.update { it.copy(text = text, cursor = cursor.coerceIn(0, text.length)) }
+
+    /** Replaces the `@word` being typed with the chosen person's handle. */
+    fun tag(person: Profile) = _state.update { s ->
+        val m = s.mention ?: return@update s
+        val (text, cursor) = MentionSuggest.insert(s.text, m, s.cursor, person.handle)
+        s.copy(text = text, cursor = cursor)
+    }
 
     private var nextKey = 0L
 
@@ -245,8 +267,8 @@ fun ComposeScreen(replyTo: String?, quote: String?) {
                             )
                         }
                         BasicTextField(
-                            value = state.text,
-                            onValueChange = vm::onText,
+                            value = TextFieldValue(state.text, TextRange(state.cursor)),
+                            onValueChange = { vm.onText(it.text, it.selection.end) },
                             textStyle = HopTheme.type.bodyLarge.copy(color = c.text),
                             cursorBrush = SolidColor(c.accent),
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -270,6 +292,11 @@ fun ComposeScreen(replyTo: String?, quote: String?) {
             }
         }
         Hairline()
+        val suggestions = state.suggestions
+        if (suggestions.isNotEmpty()) {
+            MentionSuggestions(suggestions, vm::tag)
+            Hairline()
+        }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = 8.dp).navigationBarsPadding(),
             verticalAlignment = Alignment.CenterVertically,
@@ -307,6 +334,29 @@ private fun audienceLine(me: Profile?, replyTo: Post?): String {
         0 -> "Signed on this phone. It travels when a friend's phone syncs with yours."
         1 -> "Goes to your 1 follower first, then to their friends."
         else -> "Goes to your $n followers first, then to their friends."
+    }
+}
+
+/** People matching the `@word` being typed, above the keyboard. Tap one to tag them. */
+@Composable
+private fun MentionSuggestions(people: List<Profile>, onPick: (Profile) -> Unit) {
+    val c = HopTheme.colors
+    Column(Modifier.fillMaxWidth().testTag("mention-suggestions")) {
+        people.forEach { p ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { onPick(p) }
+                    .padding(horizontal = Space.page, vertical = 8.dp)
+                    .testTag("mention-suggestion"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Avatar(p, 32.dp)
+                Spacer(Modifier.width(Space.m))
+                Text(p.name, style = HopTheme.type.headline, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
+                Text(" @${p.handle}", style = HopTheme.type.callout, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 
