@@ -28,8 +28,11 @@ class CallNotifications(private val context: Context) {
         val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING)
             .setSmallIcon(R.drawable.ic_stat_hop)
             .setColor(ACCENT)
-            .setContentTitle(call.peer.name)
-            .setContentText(if (call.video) "Incoming video call" else "Incoming call")
+            .setContentTitle(if (call.isGroup) call.groupName ?: "Group call" else call.peer.name)
+            .setContentText(
+                if (call.isGroup) "${call.peer.name.substringBefore(' ')} is calling the group" + if (call.video) " (video)" else ""
+                else if (call.video) "Incoming video call" else "Incoming call",
+            )
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setOngoing(true)
@@ -61,8 +64,8 @@ class CallNotifications(private val context: Context) {
         val n = NotificationCompat.Builder(context, CHANNEL_MISSED)
             .setSmallIcon(R.drawable.ic_stat_hop)
             .setColor(ACCENT)
-            .setContentTitle("Missed call")
-            .setContentText(call.peer.name)
+            .setContentTitle(if (call.isGroup) "Missed group call" else "Missed call")
+            .setContentText(if (call.isGroup) call.groupName ?: call.peer.name else call.peer.name)
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
             .setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(context, 31, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))

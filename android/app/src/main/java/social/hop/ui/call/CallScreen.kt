@@ -129,7 +129,7 @@ fun rememberCallStarter(): (Profile, Boolean) -> Unit {
     }
 }
 
-private fun callPermissions(video: Boolean): List<String> = buildList {
+internal fun callPermissions(video: Boolean): List<String> = buildList {
     add(Manifest.permission.RECORD_AUDIO)
     if (video) add(Manifest.permission.CAMERA)
     if (android.os.Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
@@ -138,16 +138,16 @@ private fun callPermissions(video: Boolean): List<String> = buildList {
 // ---- Status text ---------------------------------------------------------------------
 
 fun callStatus(call: CallUi, now: Long): String = when (val s = call.state) {
+    CallState.Incoming -> if (call.isGroup) (if (call.video) "Incoming group video call" else "Incoming group call") else if (call.video) "Incoming video call" else "Incoming call"
     CallState.Outgoing -> "Calling…"
     CallState.Ringing -> "Ringing…"
-    CallState.Incoming -> if (call.video) "Incoming video call" else "Incoming call"
     CallState.Connecting -> "Connecting…"
     CallState.Active -> duration(now - (call.activeSince ?: now))
     is CallState.Ended -> when (s.reason) {
         "declined" -> if (call.outgoing) "Declined" else "Call ended"
         "missed", "timeout", "no answer", "no_answer" -> if (call.outgoing) "No answer" else "Missed call"
         "busy" -> "Busy"
-        "unreachable" -> "Couldn't reach ${call.peer.name.substringBefore(' ')}"
+        "unreachable" -> if (call.isGroup) "Couldn't reach anyone" else "Couldn't reach ${call.peer.name.substringBefore(' ')}"
         "refused" -> "Calls are only for people within two hops"
         "connection lost" -> "Connection lost"
         else -> "Call ended"
@@ -163,7 +163,7 @@ fun duration(ms: Long): String {
 }
 
 @Composable
-private fun rememberNow(running: Boolean): Long {
+internal fun rememberNow(running: Boolean): Long {
     val container = LocalAppContainer.current
     val now by produceState(container.clock(), running) {
         while (running) {
@@ -219,7 +219,7 @@ fun CallScreen(calls: CallManager, call: CallUi) {
 
     val showVideo = call.video && (call.cameraOn || call.remoteCameraOn) && call.state !is CallState.Ended
     Box(Modifier.fillMaxSize().testTag("call-screen")) {
-        if (showVideo) VideoCall(calls, call, accept) else VoiceCall(calls, call, accept)
+        if (call.isGroup) GroupCall(calls, call, accept) else if (showVideo) VideoCall(calls, call, accept) else VoiceCall(calls, call, accept)
     }
 }
 
@@ -288,7 +288,7 @@ private fun VoiceCall(calls: CallManager, call: CallUi, accept: (Boolean) -> Uni
 }
 
 @Composable
-private fun TopRow(onMinimize: () -> Unit, tint: Color, hidden: Boolean) {
+internal fun TopRow(onMinimize: () -> Unit, tint: Color, hidden: Boolean) {
     Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (!hidden) {
             Box(
@@ -374,7 +374,7 @@ private fun RoundButton(
 }
 
 @Composable
-private fun ActiveControls(calls: CallManager, call: CallUi, dark: Boolean) {
+internal fun ActiveControls(calls: CallManager, call: CallUi, dark: Boolean) {
     val c = HopTheme.colors
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.l), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Top) {
         RoundButton(if (call.muted) HopIcons.MicOff else HopIcons.Mic, if (call.muted) "Unmute" else "Mute", calls::toggleMute, "call-mute", on = call.muted, dark = dark)
@@ -409,7 +409,7 @@ private fun ActiveControls(calls: CallManager, call: CallUi, dark: Boolean) {
 }
 
 @Composable
-private fun IncomingControls(call: CallUi, onDecline: () -> Unit, onAccept: (Boolean) -> Unit, dark: Boolean) {
+internal fun IncomingControls(call: CallUi, onDecline: () -> Unit, onAccept: (Boolean) -> Unit, dark: Boolean) {
     val c = HopTheme.colors
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(horizontal = Space.xxl), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -429,7 +429,7 @@ private fun IncomingControls(call: CallUi, onDecline: () -> Unit, onAccept: (Boo
 
 // ---- Video ---------------------------------------------------------------------------
 
-private val VideoInk = Color(0xFF101112)
+internal val VideoInk = Color(0xFF101112)
 
 @Composable
 private fun VideoCall(calls: CallManager, call: CallUi, accept: (Boolean) -> Unit) {
@@ -535,7 +535,7 @@ private fun RemoteVideo(calls: CallManager, size: Pair<Int, Int>?, modifier: Mod
 }
 
 @Composable
-private fun LocalPreview(calls: CallManager, modifier: Modifier) {
+internal fun LocalPreview(calls: CallManager, modifier: Modifier) {
     val view = remember { arrayOfNulls<PreviewView>(1) }
     AndroidView(
         factory = { ctx ->
