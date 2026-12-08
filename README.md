@@ -37,6 +37,10 @@ same key as the Hop you have.
 Releases are automatic: every merged fix or feature ships as a new version
 shortly after it is merged (see [CONTRIBUTING.md](CONTRIBUTING.md#how-a-pr-becomes-a-release)).
 
+**On a Windows PC:** download `hop-<version>-windows-x64-setup.exe` from the same release and
+run it (Windows may ask you to confirm the first time). Create an account, or restore your phone's
+account with its 24 words. See [docs/DESKTOP.md](docs/DESKTOP.md).
+
 ## How it works
 
 - **Identity.** Each account is an ed25519 key pair generated on the phone. The
