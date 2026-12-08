@@ -66,6 +66,11 @@ class CameraCapture(private val context: Context, private val onFrame: (y: ByteA
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
                 .build()
+            val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+            val chosen = if (runCatching { p.hasCamera(selector) }.getOrDefault(false)) selector else CameraSelector.DEFAULT_BACK_CAMERA
+            // Mirror only what really comes from the front camera: a phone without one falls back
+            // to the back camera, whose picture must not be flipped.
+            val mirror = chosen == CameraSelector.DEFAULT_FRONT_CAMERA
             analysis.setAnalyzer(executor) { image ->
                 image.use {
                     val tsUs = it.imageInfo.timestamp / 1000
@@ -80,13 +85,11 @@ class CameraCapture(private val context: Context, private val onFrame: (y: ByteA
                         w, h, yBuf, uBuf, vBuf,
                         // The front camera's own preview is mirrored; send it mirrored too, so
                         // moving left looks the same on their screen as on yours.
-                        mirror = front,
+                        mirror = mirror,
                     )
                     onFrame(yBuf, uBuf, vBuf, tsUs)
                 }
             }
-            val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-            val chosen = if (runCatching { p.hasCamera(selector) }.getOrDefault(false)) selector else CameraSelector.DEFAULT_BACK_CAMERA
             runCatching {
                 p.unbindAll()
                 registry.currentState = Lifecycle.State.RESUMED
