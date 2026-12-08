@@ -46,6 +46,8 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
     private val rxFrames = java.util.concurrent.atomic.AtomicLong()
     private val underruns = java.util.concurrent.atomic.AtomicLong()
     private val dropped = java.util.concurrent.atomic.AtomicLong()
+    @Volatile private var trackUnderruns = 0
+    @Volatile private var cushionFrames = START_CUSHION_FRAMES
 
     @Volatile private var running = false
     @Volatile var muted = false
@@ -85,7 +87,7 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
             AudioTrack.Builder()
                 .setAudioAttributes(attrs)
                 .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                .setBufferSizeInBytes(maxOf(minPlay, frame * 2 * 3))
+                .setBufferSizeInBytes(maxOf(minPlay, frame * 2 * (MAX_CUSHION_FRAMES + 3)))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         }.getOrNull()
@@ -112,13 +114,45 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
         playThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             val t = track ?: return@Thread
-            t.play()
+            // Keep a cushion of audio queued inside the track. We only write when a frame
+            // arrives, so without this the hardware buffer holds ~one frame and any
+            // scheduling hiccup or GC pause underruns it, which is heard as a tick.
             val silence = ShortArray(frame)
+            var written = 0 // samples handed to the track; wraps like playbackHeadPosition
+            repeat(cushionFrames) { t.write(silence, 0, frame); written += frame }
+            t.play()
             var lastLog = System.nanoTime()
             var gc0 = gcStats()
+            var lastTail = 0
+            var filling = false
             while (running) {
-                val pcm = incoming.poll(40, TimeUnit.MILLISECONDS) ?: silence.also { underruns.incrementAndGet() }
+                val got = incoming.poll(FRAME_WAIT_MS, TimeUnit.MILLISECONDS)
+                val pcm = if (got != null) {
+                    if (filling) fadeIn(got)
+                    filling = false
+                    got
+                } else {
+                    // Late, but the track still holds a frame or more: keep waiting. Padding now would
+                    // only add latency for good.
+                    if (written - t.playbackHeadPosition >= frame) continue
+                    // Nearly dry: ramp the last sample to zero instead of cutting to it.
+                    underruns.incrementAndGet()
+                    filling = true
+                    fadeOutFrom(lastTail, frame)
+                }
+                lastTail = if (pcm.isNotEmpty()) pcm[pcm.size - 1].toInt() else 0
                 t.write(pcm, 0, pcm.size)
+                written += pcm.size
+                // The hardware buffer ran dry despite the cushion: widen it by one frame.
+                val hw = t.underrunCount
+                if (hw > trackUnderruns) {
+                    trackUnderruns = hw
+                    if (cushionFrames < MAX_CUSHION_FRAMES) {
+                        cushionFrames++
+                        t.write(silence, 0, frame)
+                        written += frame
+                    }
+                }
                 val now = System.nanoTime()
                 if (now - lastLog >= 5_000_000_000L) {
                     lastLog = now
@@ -126,6 +160,7 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
                     android.util.Log.i(
                         "HopCall",
                         "audio mic=${micFrames.get()} rx=${rxFrames.get()} underruns=${underruns.get()} dropped=${dropped.get()} " +
+                            "trackUnderruns=$trackUnderruns cushion=${cushionFrames * FRAME_MS}ms " +
                             "recorder=${record != null} gc5s=${gc.first - gc0.first} gcMs5s=${gc.second - gc0.second}",
                     )
                     gc0 = gc
@@ -221,5 +256,30 @@ class AudioEngine(private val context: Context, private val send: (ShortArray) -
     private companion object {
         /** About 160 ms of audio. */
         const val JITTER_FRAMES = 8
+
+        const val FRAME_MS = 20
+        /** Audio held inside the AudioTrack at the start (40 ms), grown on real underruns. */
+        const val START_CUSHION_FRAMES = 2
+        const val MAX_CUSHION_FRAMES = 6
+        /** How long to wait for the next frame: one frame period plus a little slack. */
+        const val FRAME_WAIT_MS = 25L
     }
+}
+
+/** Samples (1 ms at 48 kHz) over which a frame is faded in after a gap. */
+internal const val FADE_SAMPLES = 48
+
+/** A frame that starts at [from] and ramps linearly to zero. */
+internal fun fadeOutFrom(from: Int, size: Int): ShortArray {
+    val out = ShortArray(size)
+    if (from == 0) return out
+    val n = minOf(size, 4 * FADE_SAMPLES)
+    for (i in 0 until n) out[i] = (from * (n - i) / n).toShort()
+    return out
+}
+
+/** Ramps the start of [pcm] up from zero so audio resuming after a gap doesn't click. */
+internal fun fadeIn(pcm: ShortArray) {
+    val n = minOf(pcm.size, FADE_SAMPLES)
+    for (i in 0 until n) pcm[i] = (pcm[i] * i / n).toShort()
 }
