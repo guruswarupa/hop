@@ -4,7 +4,7 @@
 # installer. Needs: rustup, zig, cargo-zigbuild.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION="${VERSION:-$(grep -m1 '^version' crates/hop-pub/Cargo.toml | cut -d'"' -f2)}"
+VERSION="${VERSION:-$(grep -m1 "^version" Cargo.toml | cut -d\" -f2)}"
 OUT="${OUT:-dist}"
 mkdir -p "$OUT"
 build() {
