@@ -524,3 +524,58 @@ fn group_lifecycle_and_privacy() {
             .is_some_and(|e| e.starts_with("You created"))
     }));
 }
+
+#[test]
+fn pub_serves_images_while_author_is_offline() {
+    let mut net = Net::new();
+    let p = net.pub_node();
+    let code = p.pub_invite().unwrap();
+    let cfg = || hop_core::NodeConfig {
+        pubs: vec![code.clone()],
+        relay_mode: false,
+    };
+    let a_dir = net.dir();
+    let a = net.node_at(&a_dir, cfg());
+    let b = node(&mut net);
+    b.accept_invite(code.clone()).unwrap();
+    follow(&a, &b);
+    assert!(wait_until(T, || holds(&a, &b) && holds(&p, &b)).is_some());
+    a.stop();
+    let img = image(150 * 1024, 42);
+    let post = b
+        .post_with_images("via the pub".into(), None, None, vec![img.clone()])
+        .unwrap();
+    let hash = post.images[0].hash.clone();
+    assert!(
+        wait_until(T, || p.image(hash.clone()).is_some()).is_some(),
+        "the pub fetches members' images"
+    );
+    b.stop();
+    drop(a);
+    let a = net.node_at(&a_dir, cfg());
+    assert!(
+        wait_until(T, || a.image(hash.clone()).as_ref() == Some(&img.data)).is_some(),
+        "A gets B's image from the pub while B is offline"
+    );
+    assert!(!a.connected_peers().contains(&b.public_key()));
+}
+
+#[test]
+fn image_settings_persist_across_restart() {
+    let mut net = Net::new();
+    let dir = net.dir();
+    let a = net.node_at(&dir, hop_core::NodeConfig::default());
+    a.set_image_cache_limit(12_345).unwrap();
+    a.set_auto_download_network(true).unwrap();
+    let p = a
+        .post_with_images("mine".into(), None, None, vec![image(5000, 5)])
+        .unwrap();
+    a.stop();
+    drop(a);
+    let a = net.node_at(&dir, hop_core::NodeConfig::default());
+    let u = a.storage_usage().unwrap();
+    assert_eq!(u.limit_bytes, 12_345);
+    assert_eq!(u.own_images_bytes, 5000);
+    assert!(a.image(p.images[0].hash.clone()).is_some());
+    assert!(u.feeds_bytes > 0);
+}

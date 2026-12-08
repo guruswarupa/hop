@@ -14,9 +14,11 @@ here are binding; change them only by editing this file in the same commit.
 
 ```
 Cargo.toml                 workspace
-crates/hop-proto           message types, canonical encoding, signing, hashing, names
-crates/hop-store           SQLite store + indexes (rusqlite, bundled)
-crates/hop-net             iroh endpoint, sync protocol, peer management
+crates/hop-proto           message types, canonical encoding, signing, hashing, names,
+                           group envelopes, blob and call frames
+crates/hop-store           SQLite store + indexes (rusqlite, bundled), image blob store
+crates/hop-net             iroh endpoint, sync protocol, peer management, blob transfer, calls
+crates/hop-media           Opus (libopus via unsafe-libopus), jitter buffer, rate control
 crates/hop-core            facade `HopNode` + uniffi exports (cdylib + lib)
 crates/hop-cli             `hop` CLI for local multi-node testing
 crates/hop-pub             always-on server peer (`hop-pub`), Dockerfile
@@ -211,7 +213,101 @@ ChatMessageView { id, from_me: bool, text, ts }
 NodeStatus { online: bool, peers: u32, feeds: u32, messages: u64, node_id: String /* = feed id */, relay_url: Option<String> }
 callback HopListener { fn on_event(event: HopEvent) }
 HopEvent = TimelineChanged | NotificationsChanged | MessagesChanged { with_feed } | StatusChanged
+         | ProfilesChanged { feeds } | ImageReady { hash } | GroupsChanged { group_id } | CallState { … }   // 0.2, below
 ```
+
+### 0.2 additions
+
+0.1 calls are unchanged. New methods (Kotlin names in comments where uniffi
+renames them; ids of images, groups and calls are lowercase hex strings):
+
+```
+// Profile photos
+fn set_avatar(image: Option<Vec<u8>>)                 // setAvatar(ByteArray?) — ≤ 4096 bytes WebP/JPEG/PNG; null clears
+ProfileView.avatar_image: Option<Vec<u8>>            // avatarImage: ByteArray? — latest photo
+
+// Images
+fn post_with_images(text, reply_to: Option<String>, quote: Option<String>, images: Vec<ImageInput>) -> PostView
+ImageInput { data: Vec<u8>, preview: Vec<u8>, width: u16, height: u16, mime: String /* "image/webp" | "image/jpeg" | "image/png" */ }
+fn image(hash: String) -> Option<Vec<u8>>             // local only, never blocks on the network
+fn fetch_image(hash: String)                          // async; HopEvent.ImageReady on success
+fn set_image_cache_limit(bytes: u64)                  // persisted; own images never evicted
+fn set_network_metered(metered: bool)                 // not persisted; default metered = true
+fn set_auto_download_network(on: bool)                // persisted; default off
+fn storage_usage() -> StorageUsage { feeds_bytes, images_bytes /* own + cached */, own_images_bytes, limit_bytes }
+PostView.images: Vec<ImageView { hash, width, height, preview: Vec<u8>, available: bool }>
+
+// Reply context
+PostView.parent: Option<QuotedPost>                   // the replied-to post, if held
+PostView.root: Option<String>                         // thread root id (= reply_to for direct replies)
+fn reply_summary(id: String) -> ReplySummary { count: u32, recent_authors: Vec<ProfileView> /* ≤ 3, newest first, distinct */, last_ts: i64 }
+
+// Notifications
+NotificationKind gains GroupMessage                   // "added you to a group"; post = None
+NotificationView.priority: NotificationPriority { High /* Reply, Mention, Quote */, Medium /* Follow, InviteAccepted, GroupMessage */, Low /* Like, Repost */ }
+fn notifications_grouped(limit: u32) -> Vec<NotificationGroup>
+NotificationGroup { id /* newest member's id */, kind, priority, actors: Vec<ProfileView> /* newest first, ≤ 5 */, actor_count: u32, post: Option<PostView>, ts /* newest */, read /* all read */ }
+
+// Group chats
+fn create_group(name: String, members: Vec<String>) -> GroupView   // members within my 2 hops (or correspondents), not blocked; ≤ 31 + me
+fn group_add(group_id, members: Vec<String>)  fn group_remove(group_id, members: Vec<String>)   // admin only
+fn group_rename(group_id, name)  /* admin only */  fn leave_group(group_id)
+fn groups() -> Vec<GroupView>                          // current and former groups, most recent first
+fn group_messages(group_id, limit: u32) -> Vec<GroupMessageView>   // oldest first; marks read
+fn send_group_message(group_id, text) -> GroupMessageView
+GroupView { id, name, members: Vec<ProfileView>, admin: String /* feed id */, last_text: Option<String>, last_ts: Option<i64>, unread: u32, i_am_member: bool }
+GroupMessageView { id, author: ProfileView, from_me, text: Option<String>, event: Option<String> /* "Maya added Kenji", "You created the group “x”", "Kenji left" */, ts }
+
+// Calls (1:1)
+fn call_start(feed: String, video: bool) -> String /* call_id */
+fn call_accept(call_id: String, video: bool)  fn call_decline(call_id)  fn call_end(call_id)
+fn call_set_muted(call_id, muted: bool)  fn call_set_camera(call_id, on: bool)
+fn call_send_audio(call_id, pcm: Vec<i16>)            // callSendAudio(String, List<Short>) — 960 samples, 48 kHz mono
+fn call_send_video(call_id, frame: Vec<u8>, keyframe: bool, ts_us: i64)   // one H.264 access unit (Annex B)
+fn call_request_keyframe(call_id)
+fn set_call_media_listener(listener: CallMediaListener)
+callback CallMediaListener {
+  fn on_audio(call_id: String, pcm: Vec<i16>)         // onAudio(String, List<Short>) — every 20 ms while Active
+  fn on_video(call_id: String, frame: Vec<u8>, keyframe: bool, ts_us: i64)   // in order
+  fn on_bitrate_hint(call_id: String, kbps: u32)      // 300–1200
+  fn on_keyframe_request(call_id: String)             // produce a keyframe now (peer lost sync / frames dropped)
+}
+fn call_stats(call_id) -> CallStats { rtt_ms: u32, loss_pct: f32, jitter_ms: f32, audio_kbps: u32, video_kbps: u32 /* receive rates */, direct: bool }
+
+HopEvent gains:
+  ProfilesChanged { feeds: Vec<String> }
+  ImageReady { hash: String }
+  GroupsChanged { group_id: String }
+  CallState { call_id, peer: String, state: CallState, video: bool, remote_muted: bool, remote_camera_on: bool }
+CallState = Outgoing | Ringing | Incoming | Connecting | Active | Ended { reason: String }
+  // Kotlin: sealed class CallState (Ended is a data class); the event is HopEvent.CallState with `state: uniffi.hop.CallState`
+  // reasons: "hangup" (I ended), "ended" (peer ended), "declined", "busy", "no answer" (caller, 45 s),
+  //          "missed" (callee: caller gave up or 45 s), "unreachable", "refused", "connection lost"
+```
+
+Calls: one live call per node (a second `call_start` fails; offers during a call
+get Busy). `call_start` fails with `Invalid` for feeds outside my replication set
+or blocked; incoming calls from such feeds are refused without ringing. Media
+flows once the state is `Active`; audio/video sent before is dropped. The media
+listener is called from a dedicated thread per call.
+
+Implementation notes and deviations from the original 0.2 draft:
+
+- Wire compatibility: 0.2 content (posts with images, profiles with photos,
+  group messages) is carried inside the 0.1 `Dm` content variant as an
+  extension envelope, not as new content variants — 0.1 rejects unknown
+  variants, which would break chains. See PROTOCOL.md "0.2 extension content".
+- Group ids are 16 bytes derived from the admin key and a random salt
+  (`blake3("hop/group/1/id" ‖ admin ‖ salt)[..16]`), so a `Create` cannot be
+  forged for someone else's group.
+- `CallMediaListener.on_keyframe_request` is an addition: the core asks the
+  app's encoder for a keyframe (the peer's request, or after the sender
+  dropped frames under congestion).
+- `NotificationKind.GroupMessage` is emitted once per group, when someone adds
+  me (creates the group with me in it, or adds me later); ongoing group
+  messages are counted in `GroupView.unread`, like DMs.
+- Pubs (`hop-pub`) fetch and serve every image of the feeds they replicate,
+  with their own cache limit (`--image-cache-mb`, default 2048).
 
 Counts (likes, replies, reposts) are computed from the feeds this node holds, so
 they are local views, as in any decentralized network.

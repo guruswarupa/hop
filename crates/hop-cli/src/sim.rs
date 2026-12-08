@@ -6,11 +6,11 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::Args;
 use hop_core::hop_net::iroh::address_lookup::MemoryLookup;
 use hop_core::hop_proto::PublicKey;
-use hop_core::{HopNode, NetConfig, NodeConfig, NodeOptions, StatsSnapshot};
+use hop_core::{HopNode, ImageInput, NetConfig, NodeConfig, NodeOptions, StatsSnapshot};
 
 #[derive(Args, Clone, Debug)]
 pub struct SimArgs {
@@ -38,6 +38,12 @@ pub struct SimArgs {
     /// Per-phase convergence timeout in seconds.
     #[arg(long, default_value_t = 90)]
     pub timeout: u64,
+    /// Fraction of nodes that post one image (percent).
+    #[arg(long, default_value_t = 30)]
+    pub image_percent: u64,
+    /// Number of group chats (default: one per 10 nodes).
+    #[arg(long)]
+    pub groups: Option<usize>,
     /// Skip the unfollow/block churn phase.
     #[arg(long)]
     pub no_churn: bool,
@@ -72,6 +78,8 @@ struct Model {
     blocks: Vec<BTreeSet<usize>>,
     /// recipient -> senders
     dm_from: Vec<BTreeSet<usize>>,
+    /// member -> fellow members of its groups (replicated like correspondents)
+    group_peers: Vec<BTreeSet<usize>>,
 }
 
 impl Model {
@@ -91,7 +99,7 @@ impl Model {
                 }
             }
         }
-        for s in &self.dm_from[i] {
+        for s in self.dm_from[i].iter().chain(&self.group_peers[i]) {
             if !blocked.contains(s) {
                 set.insert(*s);
             }
@@ -264,6 +272,239 @@ impl Sim {
     }
 }
 
+/// A fake but well-formed WebP of `n` bytes (content is incompressible noise).
+fn fake_webp(n: usize, rng: &mut Rng) -> Vec<u8> {
+    let mut v = Vec::with_capacity(n);
+    v.extend_from_slice(b"RIFF");
+    v.extend_from_slice(&((n - 8) as u32).to_le_bytes());
+    v.extend_from_slice(b"WEBPVP8 ");
+    while v.len() < n {
+        v.extend_from_slice(&rng.next().to_le_bytes());
+    }
+    v.truncate(n);
+    v
+}
+
+/// Results of the images + groups phase.
+struct MediaResult {
+    images: usize,
+    image_bytes: u64,
+    /// Sum of the sizes of all expected downloads.
+    needed_bytes: u64,
+    /// (holder, image) pairs the policy says must auto-download (hop 0..1).
+    expected_fetches: usize,
+    fetched_ok: usize,
+    /// Hop-2 holders that downloaded anyway (must be 0).
+    hop2_downloads: usize,
+    image_time: Duration,
+    blob_bytes_sent: u64,
+    blob_fetch_failed: u64,
+    storage_avg: f64,
+    storage_max: u64,
+    groups: usize,
+    group_msgs: usize,
+    /// (member, message) pairs readable.
+    group_reads: usize,
+    group_expected: usize,
+    /// Non-members that can see a group (must be 0).
+    group_leaks: usize,
+    /// From creation until every member knows the group.
+    group_join_time: Duration,
+    /// From creation until every member read every message.
+    group_time: Duration,
+}
+
+/// Polls `f` every 10 ms until it returns true or `timeout` passes.
+fn poll(timeout: Duration, mut f: impl FnMut() -> bool) -> (bool, Duration) {
+    let t = Instant::now();
+    loop {
+        if f() {
+            return (true, t.elapsed());
+        }
+        if t.elapsed() > timeout {
+            return (false, t.elapsed());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn media_phase(
+    sim: &mut Sim,
+    rng: &mut Rng,
+    args: &SimArgs,
+    timeout: Duration,
+) -> Result<MediaResult> {
+    let n = sim.nodes.len();
+    let blob_sent = |sim: &Sim| -> (u64, u64) {
+        sim.nodes
+            .iter()
+            .filter_map(|x| x.blob_stats())
+            .fold((0, 0), |a, s| (a.0 + s.served_bytes, a.1 + s.fetch_failed))
+    };
+    let before = blob_sent(sim);
+    // Images: hop 0..1 holders must auto-download, hop 2 must not.
+    let mut images = Vec::new();
+    let mut image_bytes = 0u64;
+    for i in 0..n {
+        if !rng.percent(args.image_percent) {
+            continue;
+        }
+        let size = 60 * 1024 + rng.below(120 * 1024);
+        let data = fake_webp(size, rng);
+        image_bytes += size as u64;
+        let p = sim.nodes[i]
+            .post_with_images(
+                format!("picture from {i}"),
+                None,
+                None,
+                vec![ImageInput {
+                    data,
+                    preview: fake_webp(400, rng),
+                    width: 1280,
+                    height: 960,
+                    mime: "image/webp".into(),
+                }],
+            )
+            .with_context(|| format!("post_with_images by node {i}"))?;
+        images.push((i, p.images[0].hash.clone(), size as u64));
+    }
+    let mut must = Vec::new();
+    let mut must_not = Vec::new();
+    let mut needed_bytes = 0u64;
+    for (author, hash, size) in &images {
+        for h in 0..n {
+            if h == *author {
+                continue;
+            }
+            if sim.model.follows[h].contains(author) {
+                must.push((h, hash.clone()));
+                needed_bytes += size;
+            } else if sim.model.expected(h).contains(author) {
+                must_not.push((h, hash.clone()));
+            }
+        }
+    }
+    let (_, image_time) = poll(timeout, || {
+        must.iter()
+            .all(|(h, hash)| sim.nodes[*h].image(hash.clone()).is_some())
+    });
+    let fetched_ok = must
+        .iter()
+        .filter(|(h, hash)| sim.nodes[*h].image(hash.clone()).is_some())
+        .count();
+    // Give stray downloads a moment to show up.
+    std::thread::sleep(Duration::from_millis(500));
+    let hop2_downloads = must_not
+        .iter()
+        .filter(|(h, hash)| sim.nodes[*h].image(hash.clone()).is_some())
+        .count();
+    let after = blob_sent(sim);
+    let storage: Vec<u64> = sim
+        .nodes
+        .iter()
+        .map(|x| x.storage_usage().map(|u| u.images_bytes).unwrap_or(0))
+        .collect();
+
+    // Groups: a random creator with 2-5 members from its own follows.
+    let want_groups = args.groups.unwrap_or(n.div_ceil(10));
+    let t_groups = Instant::now();
+    let mut groups = Vec::new();
+    for g in 0..want_groups {
+        let admin = rng.below(n);
+        let pool: Vec<usize> = sim.model.follows[admin].iter().copied().collect();
+        if pool.len() < 2 {
+            continue;
+        }
+        let k = 2 + rng.below(4).min(pool.len() - 2);
+        let mut members = BTreeSet::new();
+        while members.len() < k {
+            members.insert(pool[rng.below(pool.len())]);
+        }
+        let view = sim.nodes[admin]
+            .create_group(
+                format!("group {g}"),
+                members.iter().map(|m| sim.keys[*m].to_feed_id()).collect(),
+            )
+            .with_context(|| format!("create_group by node {admin} with {members:?}"))?;
+        members.insert(admin);
+        for m in &members {
+            let others = members.iter().filter(|x| *x != m).copied();
+            sim.model.group_peers[*m].extend(others);
+        }
+        groups.push((view.id, members));
+    }
+    // Members learn of the group (direct-delivery hint or sync) before talking.
+    let (_, group_join_time) = poll(timeout, || {
+        groups.iter().all(|(gid, members)| {
+            members
+                .iter()
+                .all(|m| sim.nodes[*m].group_messages(gid.clone(), 1).is_ok())
+        })
+    });
+    let mut msgs = Vec::new();
+    for (gid, members) in &groups {
+        for m in members {
+            let text = format!("hi from {m} in {gid}");
+            sim.nodes[*m]
+                .send_group_message(gid.clone(), text.clone())
+                .with_context(|| format!("send_group_message by node {m} in {gid}"))?;
+            msgs.push((gid.clone(), members.clone(), text));
+        }
+    }
+    let reads = |sim: &Sim| -> usize {
+        let mut ok = 0;
+        for (gid, members, text) in &msgs {
+            for m in members {
+                if sim.nodes[*m]
+                    .group_messages(gid.clone(), 200)
+                    .map(|v| v.iter().any(|x| x.text.as_deref() == Some(text)))
+                    .unwrap_or(false)
+                {
+                    ok += 1;
+                }
+            }
+        }
+        ok
+    };
+    let group_expected: usize = msgs.iter().map(|(_, m, _)| m.len()).sum();
+    let _ = poll(timeout, || reads(sim) == group_expected);
+    let group_time = t_groups.elapsed();
+    let group_reads = reads(sim);
+    let mut group_leaks = 0;
+    for (gid, members) in &groups {
+        for (k, node) in sim.nodes.iter().enumerate() {
+            if !members.contains(&k)
+                && node
+                    .groups()
+                    .map(|v| v.iter().any(|g| &g.id == gid))
+                    .unwrap_or(false)
+            {
+                group_leaks += 1;
+            }
+        }
+    }
+    Ok(MediaResult {
+        images: images.len(),
+        image_bytes,
+        needed_bytes,
+        expected_fetches: must.len(),
+        fetched_ok,
+        hop2_downloads,
+        image_time,
+        blob_bytes_sent: after.0 - before.0,
+        blob_fetch_failed: after.1 - before.1,
+        storage_avg: storage.iter().sum::<u64>() as f64 / n as f64,
+        storage_max: storage.iter().copied().max().unwrap_or(0),
+        groups: groups.len(),
+        group_msgs: msgs.len(),
+        group_reads,
+        group_expected,
+        group_leaks,
+        group_join_time,
+        group_time,
+    })
+}
+
 pub fn run(args: &SimArgs) -> Result<()> {
     if args.nodes < 2 {
         bail!("need at least 2 nodes");
@@ -305,6 +546,7 @@ pub fn run(args: &SimArgs) -> Result<()> {
             follows: vec![BTreeSet::new(); n],
             blocks: vec![BTreeSet::new(); n],
             dm_from: vec![BTreeSet::new(); n],
+            group_peers: vec![BTreeSet::new(); n],
         },
         _dirs: dirs,
     };
@@ -403,6 +645,18 @@ pub fn run(args: &SimArgs) -> Result<()> {
         }
     }
 
+    // Images and group chats (before churn, so the hop model is stable).
+    let media = media_phase(&mut sim, &mut rng, args, timeout)?;
+    eprintln!(
+        "images: {}/{} fetched in {:?}; groups: {}/{} reads in {:?}",
+        media.fetched_ok,
+        media.expected_fetches,
+        media.image_time,
+        media.group_reads,
+        media.group_expected,
+        media.group_time
+    );
+
     // Phase 3: churn — some unfollows and blocks.
     if !args.no_churn {
         let phase = sim.begin();
@@ -440,7 +694,11 @@ pub fn run(args: &SimArgs) -> Result<()> {
     let total_msgs: u64 = (0..n).map(|i| sim.nodes[i].head_seq(&sim.keys[i])).sum();
     let all_ok = results.iter().all(|r| r.converged && r.final_leak == 0)
         && delivered == dms.len()
-        && dm_leaks == 0;
+        && dm_leaks == 0
+        && media.fetched_ok == media.expected_fetches
+        && media.hop2_downloads == 0
+        && media.group_reads == media.group_expected
+        && media.group_leaks == 0;
 
     if args.markdown {
         println!(
@@ -481,6 +739,32 @@ pub fn run(args: &SimArgs) -> Result<()> {
             );
         }
         println!();
+        println!(
+            "Images: {} posted ({:.0} KiB); hop 0-1 auto-downloads {}/{} in {:.2}s; hop-2 auto-downloads {}; \
+             blob bytes served {:.0} KiB ({:.2}× the bytes needed), failed fetch attempts {}; \
+             image storage per node avg {:.0} KiB, max {:.0} KiB.\n",
+            media.images,
+            media.image_bytes as f64 / 1024.0,
+            media.fetched_ok,
+            media.expected_fetches,
+            media.image_time.as_secs_f64(),
+            media.hop2_downloads,
+            media.blob_bytes_sent as f64 / 1024.0,
+            media.blob_bytes_sent as f64 / (media.needed_bytes as f64).max(1.0),
+            media.blob_fetch_failed,
+            media.storage_avg / 1024.0,
+            media.storage_max as f64 / 1024.0,
+        );
+        println!(
+            "Groups: {} groups, {} messages; all members joined in {:.2}s; member reads {}/{} in {:.2}s (from creation); visible to non-members: {}.\n",
+            media.groups,
+            media.group_msgs,
+            media.group_join_time.as_secs_f64(),
+            media.group_reads,
+            media.group_expected,
+            media.group_time.as_secs_f64(),
+            media.group_leaks
+        );
     } else {
         println!(
             "nodes={n} edges={edges} avg_set={avg_set:.1} dms={}/{} dm_leaks={dm_leaks}",
@@ -502,6 +786,26 @@ pub fn run(args: &SimArgs) -> Result<()> {
                 r.stats.bytes_sent
             );
         }
+        println!(
+            "images={} fetched={}/{} hop2_downloads={} blob_kib_served={:.0} storage_avg_kib={:.0} storage_max_kib={:.0} time={:.2}s",
+            media.images,
+            media.fetched_ok,
+            media.expected_fetches,
+            media.hop2_downloads,
+            media.blob_bytes_sent as f64 / 1024.0,
+            media.storage_avg / 1024.0,
+            media.storage_max as f64 / 1024.0,
+            media.image_time.as_secs_f64()
+        );
+        println!(
+            "groups={} msgs={} reads={}/{} leaks={} time={:.2}s",
+            media.groups,
+            media.group_msgs,
+            media.group_reads,
+            media.group_expected,
+            media.group_leaks,
+            media.group_time.as_secs_f64()
+        );
         println!("{}", if all_ok { "PASS" } else { "FAIL" });
     }
 

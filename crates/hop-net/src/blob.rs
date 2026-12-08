@@ -5,7 +5,7 @@
 //! the posts' authors if connected, every connected sync peer, then the
 //! authors by dialing. Every response is size-bounded, timed out and
 //! verified against the blake3 hash before it is stored. Hashes that no
-//! peer could serve are retried when peers connect (and every 30 s), up to
+//! peer could serve are retried when peers connect (and with back-off 2, 4, 8 … s), up to
 //! a bounded number of rounds.
 
 use std::collections::{HashMap, HashSet};
@@ -29,7 +29,11 @@ const SERVE_PER_CONN: usize = 4;
 /// Inbound blob connections served at once.
 pub(crate) const MAX_BLOB_CONNS: usize = 16;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-const RETRY_EVERY: Duration = Duration::from_secs(30);
+/// How often due retries are checked.
+const RETRY_TICK: Duration = Duration::from_secs(1);
+/// Back-off after a failed round: 2 s, 4 s, 8 s, … (peers that replicate the
+/// author usually fetch the image within seconds and can then serve it).
+const RETRY_BASE: Duration = Duration::from_secs(2);
 const MAX_ROUNDS: u32 = 6;
 /// Peers tried per round.
 const MAX_CANDIDATES: usize = 6;
@@ -246,7 +250,7 @@ impl Shared {
 
     pub(crate) async fn fetch_loop(self: Arc<Self>, mut rx: mpsc::UnboundedReceiver<[u8; 32]>) {
         let sem = Arc::new(Semaphore::new(FETCH_PARALLEL));
-        let mut retry = tokio::time::interval(RETRY_EVERY);
+        let mut retry = tokio::time::interval(RETRY_TICK);
         retry.tick().await;
         loop {
             let hash = tokio::select! {
@@ -297,12 +301,21 @@ impl Shared {
             })
             .collect();
         others.sort_by_key(|o| std::cmp::Reverse(o.0));
-        out.extend(others.into_iter().map(|(_, p)| p));
+        // Peers replicating an author first, then the authors themselves
+        // (dialed), then everyone else.
+        let (mut likely, mut rest): (Vec<_>, Vec<_>) = others.into_iter().partition(|o| o.0 > 0);
+        // At most 3 of them before dialing the author, so the author is
+        // always within the per-round candidate budget.
+        if likely.len() > 3 {
+            rest.splice(0..0, likely.split_off(3));
+        }
+        out.extend(likely.into_iter().map(|(_, p)| p));
         for h in hints {
             if !out.contains(h) && *h != self.me {
                 out.push(*h);
             }
         }
+        out.extend(rest.into_iter().map(|(_, p)| p));
         out.truncate(MAX_CANDIDATES);
         out
     }
@@ -349,7 +362,7 @@ impl Shared {
             if w.rounds >= MAX_ROUNDS {
                 wants.remove(&hash);
             } else {
-                w.next_try = Instant::now() + RETRY_EVERY * w.rounds;
+                w.next_try = Instant::now() + RETRY_BASE * (1u32 << (w.rounds - 1).min(5));
             }
         }
     }

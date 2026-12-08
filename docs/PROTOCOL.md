@@ -25,6 +25,9 @@ id       = blake3(raw)
 `Content` variant indices: 0 Post{text, reply_to, root, quote}, 1 Like{target},
 2 Unlike, 3 Repost, 4 Delete, 5 Follow{feed}, 6 Unfollow, 7 Block, 8 Unblock,
 9 Profile{display_name, bio, is_pub}, 10 Dm{envelope}, 11 Invite{nonce[16]}.
+This wire enum is **frozen** (it is exactly 0.1's). 0.2 content (posts with
+images, profiles with photos, group messages) travels inside variant 10; see
+"0.2 extension content" below.
 
 Decoding rejects (never panics): raw > 16 KiB, trailing bytes, unknown
 version, `seq == 0`, `prev` present iff `seq > 1` violated, any limit below,
@@ -190,3 +193,154 @@ peer that replicates our feed (its `Hello` lists us) finishes a round (`Done`)
 — by then our own messages have been ingested — or after 120 s online with
 peers (a brand-new account has nothing to fetch). Followers dial us by our
 unchanged node id, so restore normally completes within seconds.
+
+## 0.2 extension content
+
+0.1 nodes reject a message whose content enum index they do not know, and a
+rejected message breaks the author's chain for them. So 0.2 adds **no** wire
+variants. Rich content rides in the `Dm` variant:
+
+```
+Dm.envelope = 0x02 ‖ postcard(Ext)          // EXT_TAG = 0x02; DM envelopes start 0x01
+Ext = 0 Post { text, reply_to, root, quote, images: Vec<ImageMeta> }
+    | 1 Profile { display_name, bio, is_pub, avatar: Option<AvatarField> }
+    | 2 Group { envelope }                  // group envelope, below
+ImageMeta   = { hash: [u8;32] (blake3 of the full bytes), size: u32, width: u16,
+                height: u16, mime: u8 (0 webp, 1 jpeg, 2 png), preview: Vec<u8> }
+AvatarField = 0 Set(Vec<u8>) | 1 Clear      // absent = unchanged
+```
+
+A 0.2 decoder maps `Dm{0x02 ‖ x}` to rich content **only if** `x` decodes as
+`Ext` with no trailing bytes, re-encodes to exactly `x` (canonical), and
+passes every limit; otherwise it stays an opaque `Dm` (and is not readable as
+a DM either, since it is not a valid DM envelope). Because the outer encoding
+is unchanged, a 0.1 and a 0.2 node accept exactly the same set of raw
+messages, compute the same ids, and relay each other's feeds; 0.1 simply
+shows nothing for 0.2 content. `Message::create` refuses a `Dm` whose
+envelope would itself parse as an extension, so content always round-trips.
+`crates/hop-proto/tests/compat_v01.rs` embeds the frozen 0.1 decoder verbatim
+and checks this both ways (plus fuzzing with mutated and arbitrary payloads).
+Unknown future `Ext` variants likewise stay opaque on 0.2.
+
+Content kinds in the store: rich posts are indexed as posts (kind 0),
+profiles as profiles (9), group messages as `GroupMsg` (12). A one-time
+migration re-indexes extension messages ingested before the node understood
+them.
+
+Limits: ≤ 4 images per post (text may then be empty); image ≤ 200 KiB,
+preview ≤ 1200 bytes, width/height 1..=4096; profile photo ≤ 4096 bytes; the
+mime must match the WebP/JPEG/PNG magic of the photo (and, at post time, of
+the image). The whole message stays ≤ 16 KiB. A `Profile` without `avatar`
+keeps the previous photo; `Clear` removes it; photos are only taken from a
+profile newer (by seq) than the one that set the current photo.
+
+## Group chats
+
+```
+envelope = 0x01 ‖ eph_pub[32] ‖ n[1] ‖ slot[48]·n ‖ nonce[12] ‖ body
+slot     = ChaCha20-Poly1305(wrap_key(party), nonce = 0^12, content_key[32])
+wrap_key = HKDF-SHA256(salt = eph_pub ‖ X(party), ikm = X25519(eph, X(party)),
+                       info = "hop/group/1/wrap")
+body     = ChaCha20-Poly1305(content_key, nonce, postcard(GroupPlain),
+                             aad = envelope[0 .. 34 + 48·n])
+GroupPlain = { from: [u8;32], group_id: [u8;16], epoch: u32, body: GroupBody }
+GroupBody  = 0 Text(String) | 1 Create { name, salt: [u8;16], members: Vec<feed> }
+           | 2 AddMembers(Vec<feed>) | 3 RemoveMembers(Vec<feed>)
+           | 4 Rename(String) | 5 Leave
+group_id   = blake3("hop/group/1/id" ‖ admin ‖ salt)[..16]   // salt random
+```
+
+- One fresh content key per message, wrapped for every current member and
+  the sender. Slots are shuffled and padded with random slots to the next of
+  2/4/8/16/32 (≤ 32 members), so neither members nor exact size are visible.
+  Readers trial-decrypt. `from` must equal the containing message's author.
+- Membership is a pure function of the group's messages, replayed in
+  `(ts, author, seq)` order: `Create` must come first and its author is the
+  admin (`group_id` must match the admin and salt, so nobody can forge a
+  `Create` for someone else's group); only the admin, while a member, may add,
+  remove or rename; any member may `Leave`. Invalid events are ignored.
+- The `RemoveMembers` message is still wrapped for the removed members (so
+  they learn it); nothing after it is. Text from non-members is ignored.
+- Delivery: every member adds all members of its groups to its replication
+  set (priority with DM correspondents). The sender also pushes the message
+  with the existing `DmNotify` frame to members who do not replicate it; the
+  receiver accepts a `DmNotify` whose content is a group message it can open.
+  A member added later therefore also learns about the group from the first
+  message wrapped for it.
+- Name ≤ 64 chars, text ≤ 2000 chars, member lists ≤ 32.
+
+## Blob transfer `hop/blob/1`
+
+Separate ALPN (a 0.1 peer never sees it). One bi-stream per request:
+
+```
+request  = u32be len ‖ postcard(BlobRequest)      // ≤ 128 bytes
+BlobRequest  = 0 Get { hash: [u8;32] }
+response = u32be len ‖ postcard(BlobResponse) [‖ size raw bytes]
+BlobResponse = 0 Found { size: u32 } | 1 NotFound | 2 Busy
+```
+
+- Servers serve any blob they hold (own or cached), verify it against its
+  hash before sending, ≤ 4 concurrent requests per connection and 16 inbound
+  blob connections; blocked feeds are refused at the handshake.
+- Clients bound `size` by the expected size from the post (≤ 200 KiB), time
+  out each request after 20 s, verify blake3 before storing, and try
+  candidates in order: the image's authors if connected, every connected sync
+  peer, then the authors by dialing (≤ 6 peers per round, 4 downloads in
+  parallel). Unserved hashes retry when a hinted peer connects and with back-off (2, 4, 8, 16, 32 s), up to
+  6 rounds.
+- Fetch policy (core): images in posts of hop 0..1 authors download
+  automatically; hop 2 only on `fetch_image`, or automatically when
+  `auto_download_network` is on and the client reported an unmetered
+  network. Pubs download every image of the feeds they replicate.
+- Storage: `data_dir/blobs/own/<hex>` (my images, pinned, never evicted) and
+  `data_dir/blobs/cache/<hex>` (others', LRU by last access, evicted down to
+  the byte limit, default 200 MB; pubs: `--image-cache-mb`, default 2 GB).
+
+## Calls `hop/call/1`
+
+One QUIC connection per call on its own ALPN (direct when hole-punched,
+otherwise relayed). The callee refuses (closes with "refused") unless the
+caller is in its replication set and not blocked; the caller only calls feeds
+in its own replication set. One live call per node; an offer during a call
+gets `Busy`.
+
+```
+signal stream (bi, caller opens): u32be len ‖ postcard(Signal), ≤ 4096 bytes
+Signal = 0 Offer { call_id: [u8;16], video, codecs: Vec<String> } | 1 Ringing
+       | 2 Accept { video } | 3 Decline | 4 Busy | 5 End { reason: Hangup|Timeout|Error }
+       | 6 MediaState { muted, camera_on } | 7 Ping { t_us } | 8 Pong { t_us }
+       | 9 KeyframeRequest
+       | 10 Report { audio_received, audio_expected, jitter_us, video_frames,
+                     video_lost, recv_bytes, interval_ms }
+audio datagram = 0xA1 ‖ seq: u32be ‖ opus packet          (20 ms, 48 kHz mono)
+video stream   = one uni stream per frame:
+                 0xB1 ‖ seq: u32be ‖ flags (1 = keyframe) ‖ ts_us: i64be ‖ len: u32be ‖ frame
+                 (len ≤ 1 MiB)
+```
+
+- Ringing lasts 45 s (`no answer` for the caller, `missed` for the callee).
+  Both sides become Active on the first Ping/Pong after Accept; no signal for
+  15 s ends the call (`connection lost`). Pings every 2 s give the RTT.
+- Audio: Opus (libopus 1.3.1 via `unsafe-libopus`, pure Rust, cross-compiles
+  without cmake) (VOIP mode) at 24 kbps (16 kbps above 10 % loss), in-band FEC
+  on, expected-loss setting from the peer's reports. The receiver's adaptive
+  jitter buffer (RFC 3550 jitter estimate; target = clamp(3·jitter + 10 ms,
+  40 ms, 300 ms); latency trimmed when > target + 60 ms; wrap-aware sequence
+  numbers; ≤ 64 packets held) plays each 20 ms slot as the packet, FEC from
+  the next packet, or concealment (≤ 5 in a row, then rebuffer). Concealment
+  output is sanitised: never non-finite, never louder than the last real
+  frame, fading. A delivery thread hands 960-sample frames to the app every
+  20 ms, so a slow app never stalls the network.
+- Video: H.264 access units from the app, one uni stream each, stream
+  priority by sequence (newer first). At most 6 frames in flight; beyond that
+  (or after a drop) deltas are dropped until the next keyframe, and the
+  sender's own encoder is asked for one. A keyframe resets every older frame
+  still in flight. The receiver delivers in order, waits ≤ 150 ms for a gap,
+  then skips to the next keyframe and sends `KeyframeRequest` (≤ 1 per
+  500 ms).
+- Each side sends a `Report` every second; the sender's rate controller turns
+  the reported loss (and the path's bandwidth estimate) into a video bitrate
+  hint for the app's encoder: start 600 kbps, ×1.05 per clean second, ×0.85
+  above 2 % loss, ×0.70 above 10 %, capped at 80 % of the bandwidth estimate,
+  clamped to 300–1200 kbps; a hint is emitted when it moves ≥ 10 %.
