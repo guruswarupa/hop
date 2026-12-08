@@ -809,6 +809,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_call_end(
     ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_call_new_session(
+    ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_call_request_keyframe(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_call_send_audio(
@@ -820,6 +822,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_hop_core_checksum_method_hopnode_call_set_muted(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_call_start(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_call_start_session(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_call_stats(
     ): Int
@@ -998,6 +1002,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_call_end(`ptr`: Long,`callId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_call_new_session(`ptr`: Long,`groupId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_call_request_keyframe(`ptr`: Long,`callId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_call_send_audio(`ptr`: Long,`callId`: RustBuffer.ByValue,`pcm`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1009,6 +1015,8 @@ internal object UniffiLib {
     external fun uniffi_hop_core_fn_method_hopnode_call_set_muted(`ptr`: Long,`callId`: RustBuffer.ByValue,`muted`: Byte,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_call_start(`ptr`: Long,`feed`: RustBuffer.ByValue,`video`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_call_start_session(`ptr`: Long,`feed`: RustBuffer.ByValue,`video`: Byte,`session`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_call_stats(`ptr`: Long,`callId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1288,6 +1296,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hop_core_checksum_method_hopnode_call_end() and 0xFFFF) != 64513) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_new_session() and 0xFFFF) != 20212) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_call_request_keyframe() and 0xFFFF) != 23096) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1304,6 +1315,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_call_start() and 0xFFFF) != 61396) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_start_session() and 0xFFFF) != 35143) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_call_stats() and 0xFFFF) != 61046) {
@@ -2059,6 +2073,13 @@ public interface HopNodeInterface {
     fun `callEnd`(`callId`: kotlin.String)
     
     /**
+     * A fresh session for a new call in group `group_id` (which I must be a member of): the
+     * start of the group's id, so members can find the group, plus random bytes, so every call
+     * has its own session.
+     */
+    fun `callNewSession`(`groupId`: kotlin.String): kotlin.String
+    
+    /**
      * Asks the peer for a keyframe (e.g. my decoder lost sync).
      */
     fun `callRequestKeyframe`(`callId`: kotlin.String)
@@ -2081,6 +2102,14 @@ public interface HopNodeInterface {
      * Calls `feed` (who must be in my network and not blocked). Returns the call id.
      */
     fun `callStart`(`feed`: kotlin.String, `video`: kotlin.Boolean): kotlin.String
+    
+    /**
+     * Starts one leg of a group call. Every leg of the same group call uses the same
+     * `session` (24 lowercase hex characters, see [`HopNode::call_new_session`]); a phone can
+     * be in several calls at once only within one session, and only with other members of
+     * the group the session names.
+     */
+    fun `callStartSession`(`feed`: kotlin.String, `video`: kotlin.Boolean, `session`: kotlin.String): kotlin.String
     
     fun `callStats`(`callId`: kotlin.String): CallStats
     
@@ -2482,6 +2511,26 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
 
     
     /**
+     * A fresh session for a new call in group `group_id` (which I must be a member of): the
+     * start of the group's id, so members can find the group, plus random bytes, so every call
+     * has its own session.
+     */
+    @Throws(HopException::class)override fun `callNewSession`(`groupId`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_call_new_session(
+        it,
+        
+        FfiConverterString.lower(`groupId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Asks the peer for a keyframe (e.g. my decoder lost sync).
      */
     @Throws(HopException::class)override fun `callRequestKeyframe`(`callId`: kotlin.String)
@@ -2578,6 +2627,29 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
         
         FfiConverterString.lower(`feed`),
         FfiConverterBoolean.lower(`video`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Starts one leg of a group call. Every leg of the same group call uses the same
+     * `session` (24 lowercase hex characters, see [`HopNode::call_new_session`]); a phone can
+     * be in several calls at once only within one session, and only with other members of
+     * the group the session names.
+     */
+    @Throws(HopException::class)override fun `callStartSession`(`feed`: kotlin.String, `video`: kotlin.Boolean, `session`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_call_start_session(
+        it,
+        
+        FfiConverterString.lower(`feed`),
+        FfiConverterBoolean.lower(`video`),
+        FfiConverterString.lower(`session`),_status)
 }
     }
     )
@@ -5322,7 +5394,11 @@ sealed class HopEvent {
         val `state`: uniffi.hop.CallState, 
         val `video`: kotlin.Boolean, 
         val `remoteMuted`: kotlin.Boolean, 
-        val `remoteCameraOn`: kotlin.Boolean) : HopEvent()
+        val `remoteCameraOn`: kotlin.Boolean, 
+        /**
+         * The group call this call is one leg of (24 hex characters), if any.
+         */
+        val `session`: kotlin.String?) : HopEvent()
         
     {
         
@@ -5368,6 +5444,7 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 FfiConverterBoolean.read(buf),
                 FfiConverterBoolean.read(buf),
                 FfiConverterBoolean.read(buf),
+                FfiConverterOptionalString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -5430,6 +5507,7 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 + FfiConverterBoolean.allocationSize(value.`video`)
                 + FfiConverterBoolean.allocationSize(value.`remoteMuted`)
                 + FfiConverterBoolean.allocationSize(value.`remoteCameraOn`)
+                + FfiConverterOptionalString.allocationSize(value.`session`)
             )
         }
     }
@@ -5476,6 +5554,7 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 FfiConverterBoolean.write(value.`video`, buf)
                 FfiConverterBoolean.write(value.`remoteMuted`, buf)
                 FfiConverterBoolean.write(value.`remoteCameraOn`, buf)
+                FfiConverterOptionalString.write(value.`session`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

@@ -370,6 +370,8 @@ pub enum HopEvent {
         video: bool,
         remote_muted: bool,
         remote_camera_on: bool,
+        /// The group call this call is one leg of (24 hex characters), if any.
+        session: Option<String>,
     },
 }
 

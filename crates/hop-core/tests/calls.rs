@@ -372,3 +372,151 @@ fn calls_outside_network_or_blocked_are_refused() {
     assert!(r == "refused" || r == "unreachable", "{r}");
     assert!(b.rec.incoming().is_none(), "B must never ring");
 }
+
+/// The session a call's events carry.
+fn session_of_call(r: &Recorder, call_id: &str) -> Option<String> {
+    r.0.lock().unwrap().iter().find_map(|e| match e {
+        HopEvent::CallState {
+            call_id: id,
+            session,
+            ..
+        } if id == call_id => session.clone(),
+        _ => None,
+    })
+}
+
+#[test]
+fn group_call_legs_share_a_session() {
+    let mut net = Net::new();
+    let (a, b, c, d) = (
+        party(node(&mut net)),
+        party(node(&mut net)),
+        party(node(&mut net)),
+        party(node(&mut net)),
+    );
+    friends(&a.node, &b.node);
+    friends(&a.node, &c.node);
+    friends(&b.node, &c.node);
+    friends(&a.node, &d.node);
+
+    // a, b and c share a group; d is a's friend but not in it.
+    let g = a
+        .node
+        .create_group("Call".into(), vec![b.node.feed_id(), c.node.feed_id()])
+        .unwrap();
+    for p in [&b, &c] {
+        assert!(
+            wait_until(T, || p
+                .node
+                .groups()
+                .map(|gs| gs.iter().any(|x| x.id == g.id))
+                .unwrap_or(false))
+            .is_some(),
+            "members should get the group"
+        );
+    }
+    let s = a.node.call_new_session(g.id.clone()).unwrap();
+    assert_eq!(s.len(), 24);
+    // Every call gets its own session, all naming the group.
+    let s2 = a.node.call_new_session(g.id.clone()).unwrap();
+    assert_ne!(s, s2);
+    assert_eq!(s[..16], s2[..16]);
+    // Nobody outside the group can make or join a leg of its call.
+    assert!(d.node.call_new_session(g.id.clone()).is_err());
+    assert!(
+        d.node
+            .call_start_session(a.node.feed_id(), false, s.clone())
+            .is_err()
+    );
+    // a rings b and c in one session.
+    let ab = a
+        .node
+        .call_start_session(b.node.feed_id(), false, s.clone())
+        .unwrap();
+    let ac = a
+        .node
+        .call_start_session(c.node.feed_id(), false, s.clone())
+        .unwrap();
+    // While in a session: a plain call, another session, and a repeat leg are all refused.
+    assert!(a.node.call_start(d.node.feed_id(), false).is_err());
+    assert!(
+        a.node
+            .call_start_session(d.node.feed_id(), false, s2)
+            .is_err()
+    );
+    // A leg to someone outside the group is refused even in the call's own session.
+    assert!(
+        a.node
+            .call_start_session(d.node.feed_id(), false, s.clone())
+            .is_err()
+    );
+    assert!(
+        a.node
+            .call_start_session(b.node.feed_id(), false, s.clone())
+            .is_err()
+    );
+    assert!(
+        a.node
+            .call_start_session(c.node.feed_id(), false, "nope".into())
+            .is_err()
+    );
+
+    assert!(wait_until(T, || b.rec.has_state(&ab, &CallState::Incoming)).is_some());
+    assert!(wait_until(T, || c.rec.has_state(&ac, &CallState::Incoming)).is_some());
+    assert_eq!(session_of_call(&b.rec, &ab).as_deref(), Some(s.as_str()));
+    b.node.call_accept(ab.clone(), false).unwrap();
+    c.node.call_accept(ac.clone(), false).unwrap();
+    assert!(
+        wait_until(T, || b.rec.has_state(&ab, &CallState::Active)
+            && c.rec.has_state(&ac, &CallState::Active))
+        .is_some()
+    );
+
+    // b joins c directly, in the same session, though both are already in calls.
+    let bc = b
+        .node
+        .call_start_session(c.node.feed_id(), false, s.clone())
+        .unwrap();
+    assert!(wait_until(T, || c.rec.has_state(&bc, &CallState::Incoming)).is_some());
+    c.node.call_accept(bc.clone(), false).unwrap();
+    assert!(
+        wait_until(T, || b.rec.has_state(&bc, &CallState::Active)
+            && c.rec.has_state(&bc, &CallState::Active))
+        .is_some()
+    );
+    assert!(
+        b.node
+            .call_start_session(c.node.feed_id(), false, s.clone())
+            .is_err()
+    );
+
+    // Everyone hears everyone: audio flows on each leg at once.
+    let frame = vec![1000i16; FRAME];
+    for _ in 0..40 {
+        for (p, id) in [(&a, &ab), (&a, &ac), (&b, &bc), (&c, &bc)] {
+            p.node.call_send_audio(id.clone(), frame.clone()).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        wait_until(T, || !b.sink.0.lock().unwrap().audio.is_empty()
+            && !c.sink.0.lock().unwrap().audio.is_empty())
+        .is_some()
+    );
+
+    // Someone outside the call who rings a 1:1 call is told it is busy.
+    let outsider = d.node.call_start(a.node.feed_id(), false).unwrap();
+    assert!(wait_until(T, || d.rec.ended(&outsider).is_some()).is_some());
+    assert_eq!(d.rec.ended(&outsider).as_deref(), Some("busy"));
+
+    // Hanging up one leg leaves the others running.
+    a.node.call_end(ab.clone()).unwrap();
+    assert!(wait_until(T, || b.rec.ended(&ab).is_some()).is_some());
+    assert!(!a.rec.has_state(
+        &ac,
+        &CallState::Ended {
+            reason: "hangup".into()
+        }
+    ));
+    assert!(c.rec.ended(&ac).is_none());
+}

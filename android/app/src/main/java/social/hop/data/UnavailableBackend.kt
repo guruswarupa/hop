@@ -76,7 +76,7 @@ class UnavailableBackend(private val reason: String) : HopBackend {
     override suspend fun groups(): List<Group> = no()
     override suspend fun groupMessages(groupId: String, limit: Int): List<GroupMessage> = no()
     override suspend fun sendGroupMessage(groupId: String, text: String): GroupMessage = no()
-    override suspend fun callStart(feed: String, video: Boolean): String = no()
+    override suspend fun callStart(feed: String, video: Boolean, session: String?): String = no()
     override suspend fun callAccept(callId: String, video: Boolean) = no()
     override suspend fun callDecline(callId: String) = no()
     override suspend fun callEnd(callId: String) = no()

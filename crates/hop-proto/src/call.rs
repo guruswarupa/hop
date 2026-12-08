@@ -26,6 +26,57 @@ pub const FRAME_SAMPLES: usize = 960;
 
 pub type CallId = [u8; 16];
 
+/// Calls that belong to one group call carry the same session id. It rides in the Offer's
+/// codec list as `s:<24 hex>`, which older builds ignore, so the wire format is unchanged.
+/// The first 16 hex characters are the first 8 bytes of the group's id (so every member can
+/// find the group, and who may join, from the session alone); the last 8 are random, so each
+/// group call has its own session and turning one down never turns down the next.
+const SESSION_PREFIX: &str = "s:";
+const SESSION_LEN: usize = 24;
+/// Bytes of the group id at the start of a session.
+pub const SESSION_GROUP_BYTES: usize = 8;
+
+/// A new session for a call in group `gid`, with `nonce` making it unique to this call.
+pub fn group_session(gid: &crate::group::GroupId, nonce: [u8; 4]) -> String {
+    gid[..SESSION_GROUP_BYTES]
+        .iter()
+        .chain(nonce.iter())
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The group-id prefix a valid session starts with.
+pub fn session_group_prefix(session: &str) -> Option<[u8; SESSION_GROUP_BYTES]> {
+    if !valid_session(session) {
+        return None;
+    }
+    let mut out = [0u8; SESSION_GROUP_BYTES];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(session.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(out)
+}
+
+/// The codec-list entry that tags an offer with `session`, or `None` if it is not a valid id.
+pub fn session_codec(session: &str) -> Option<String> {
+    valid_session(session).then(|| format!("{SESSION_PREFIX}{session}"))
+}
+
+/// The group-call session an offer belongs to, if it carries a valid tag.
+pub fn session_of(codecs: &[String]) -> Option<String> {
+    codecs
+        .iter()
+        .find_map(|c| c.strip_prefix(SESSION_PREFIX))
+        .filter(|s| valid_session(s))
+        .map(str::to_string)
+}
+
+pub fn valid_session(s: &str) -> bool {
+    s.len() == SESSION_LEN
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
 /// Why a call ended (in `Signal::End`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EndReason {
@@ -179,6 +230,47 @@ impl VideoHeader {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn session_tag_roundtrips_through_the_codec_list() {
+        let sid = "0123456789abcdef01234567";
+        let tag = session_codec(sid).unwrap();
+        assert!(tag.len() <= MAX_CODEC_NAME);
+        let offer = Signal::Offer {
+            call_id: [7; 16],
+            video: true,
+            codecs: vec!["opus".into(), "h264".into(), tag],
+        };
+        let wire = offer.encode().unwrap();
+        let Signal::Offer { codecs, .. } = Signal::decode(&wire[4..]).unwrap() else {
+            panic!("not an offer")
+        };
+        assert_eq!(session_of(&codecs).as_deref(), Some(sid));
+        // A plain 1:1 offer has no session.
+        assert_eq!(session_of(&["opus".into(), "h264".into()]), None);
+    }
+
+    #[test]
+    fn group_sessions_name_their_group_and_differ_per_call() {
+        let gid: crate::group::GroupId = core::array::from_fn(|i| i as u8 * 17);
+        let a = group_session(&gid, [1, 2, 3, 4]);
+        let b = group_session(&gid, [9, 9, 9, 9]);
+        assert!(valid_session(&a) && valid_session(&b));
+        assert_ne!(a, b);
+        assert_eq!(&a[..16], &b[..16]);
+        let prefix = session_group_prefix(&a).unwrap();
+        assert_eq!(prefix[..], gid[..SESSION_GROUP_BYTES]);
+        assert_eq!(session_group_prefix("nope"), None);
+        assert_eq!(session_group_prefix("0123456789ABCDEF01234567"), None);
+    }
+
+    #[test]
+    fn bad_session_ids_are_refused() {
+        assert!(session_codec("short").is_none());
+        assert!(session_codec("0123456789ABCDEF01234567").is_none());
+        assert!(session_codec("0123456789abcdef0123456z").is_none());
+        assert_eq!(session_of(&["s:nothex".into()]), None);
+    }
+
     use super::*;
     use proptest::prelude::*;
 
@@ -247,6 +339,26 @@ mod tests {
             codecs: vec!["x".into(); 9],
         };
         assert!(Signal::decode(&many.encode().unwrap()[4..]).is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn sessions_parse_back_and_junk_never_panics(
+            gid in proptest::array::uniform16(any::<u8>()),
+            nonce in proptest::array::uniform4(any::<u8>()),
+            junk in "\\PC{0,40}",
+        ) {
+            let s = group_session(&gid, nonce);
+            prop_assert!(valid_session(&s));
+            prop_assert_eq!(&session_group_prefix(&s).unwrap()[..], &gid[..SESSION_GROUP_BYTES]);
+            prop_assert_eq!(session_of(&[session_codec(&s).unwrap()]), Some(s));
+            if let Some(p) = session_group_prefix(&junk) {
+                prop_assert!(valid_session(&junk));
+                let hex: String = p.iter().map(|b| format!("{b:02x}")).collect();
+                prop_assert_eq!(&junk[..16], hex.as_str());
+            }
+            let _ = session_of(&[junk]);
+        }
     }
 
     proptest! {

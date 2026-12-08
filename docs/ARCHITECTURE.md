@@ -274,11 +274,15 @@ callback CallMediaListener {
 }
 fn call_stats(call_id) -> CallStats { rtt_ms: u32, loss_pct: f32, jitter_ms: f32, audio_kbps: u32, video_kbps: u32 /* receive rates */, direct: bool }
 
+// Group calls (a mesh of 1:1 calls sharing a session)
+fn call_new_session(group_id: String) -> String    // 24 hex: first 8 bytes of the group id ‖ 4 random bytes; I must be a member
+fn call_start_session(feed: String, video: bool, session: String) -> String /* call_id */
+
 HopEvent gains:
   ProfilesChanged { feeds: Vec<String> }
   ImageReady { hash: String }
   GroupsChanged { group_id: String }
-  CallState { call_id, peer: String, state: CallState, video: bool, remote_muted: bool, remote_camera_on: bool }
+  CallState { call_id, peer: String, state: CallState, video: bool, remote_muted: bool, remote_camera_on: bool, session: Option<String> /* group call */ }
 CallState = Outgoing | Ringing | Incoming | Connecting | Active | Ended { reason: String }
   // Kotlin: sealed class CallState (Ended is a data class); the event is HopEvent.CallState with `state: uniffi.hop.CallState`
   // reasons: "hangup" (I ended), "ended" (peer ended), "declined", "busy", "no answer" (caller, 45 s),
@@ -286,7 +290,10 @@ CallState = Outgoing | Ringing | Incoming | Connecting | Active | Ended { reason
 ```
 
 Calls: one live call per node (a second `call_start` fails; offers during a call
-get Busy). `call_start` fails with `Invalid` for feeds outside my replication set
+get Busy), except that the legs of one group call (same session) may be live
+together. A group-call leg, outgoing or incoming, is only allowed with someone
+who, like me, is a current member of the group the session names, in a group of
+at most 4; anything else fails with `Invalid` or is refused without ringing. `call_start` fails with `Invalid` for feeds outside my replication set
 or blocked; incoming calls from such feeds are refused without ringing. Media
 flows once the state is `Active`; audio/video sent before is dropped. The media
 listener is called from a dedicated thread per call.

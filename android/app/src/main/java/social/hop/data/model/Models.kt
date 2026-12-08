@@ -252,6 +252,8 @@ data class CallUpdate(
     val video: Boolean,
     val remoteMuted: Boolean,
     val remoteCameraOn: Boolean,
+    /** The group call this call is one leg of (24 hex characters), or null for a one-to-one call. */
+    val session: String? = null,
 )
 
 data class CallStats(

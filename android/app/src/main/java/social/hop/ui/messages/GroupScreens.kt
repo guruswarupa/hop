@@ -411,11 +411,12 @@ fun GroupChatScreen(id: String) {
     val haptics = rememberHaptics()
     val c = HopTheme.colors
     val list = rememberLazyListState()
+    val startGroupCall = social.hop.ui.call.rememberGroupCallStarter()
     val messages = state.all
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) list.animateScrollToItem(0) }
 
     Column(Modifier.fillMaxSize().background(c.background).imePadding().testTag("group-chat")) {
-        GroupHeader(state.group, onBack = nav::back, onInfo = { nav.go(Routes.groupInfo(id)) })
+        GroupHeader(state.group, onBack = nav::back, onInfo = { nav.go(Routes.groupInfo(id)) }, onCall = { video -> state.group?.let { startGroupCall(it, video) } })
         Box(Modifier.weight(1f)) {
             when {
                 state.loading -> CenteredLoader()
@@ -460,7 +461,7 @@ fun GroupChatScreen(id: String) {
 }
 
 @Composable
-private fun GroupHeader(group: Group?, onBack: () -> Unit, onInfo: () -> Unit) {
+private fun GroupHeader(group: Group?, onBack: () -> Unit, onInfo: () -> Unit, onCall: (video: Boolean) -> Unit) {
     val c = HopTheme.colors
     Column(Modifier.background(c.background).windowInsetsPadding(WindowInsets.statusBars)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -482,6 +483,10 @@ private fun GroupHeader(group: Group?, onBack: () -> Unit, onInfo: () -> Unit) {
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+                if (group.iAmMember && group.members.size > 1) {
+                    HopIconButton(HopIcons.Phone, "Voice call", { onCall(false) }, modifier = Modifier.testTag("group-call-voice"))
+                    HopIconButton(HopIcons.Video, "Video call", { onCall(true) }, modifier = Modifier.testTag("group-call-video"))
                 }
                 HopIconButton(HopIcons.Info, "Group info", onInfo, modifier = Modifier.testTag("group-info"))
             }

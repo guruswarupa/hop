@@ -25,6 +25,7 @@ pub(crate) fn call_event(info: CallInfo) -> HopEvent {
         video: info.video,
         remote_muted: info.remote_muted,
         remote_camera_on: info.remote_camera_on,
+        session: info.session,
     }
 }
 
@@ -99,6 +100,40 @@ impl HopNode {
             return Err(HopError::invalid("you cannot call yourself"));
         }
         self.call_net(|n| n.call_start(peer, video))
+    }
+
+    /// Starts one leg of a group call. Every leg of the same group call uses the same
+    /// `session` (24 lowercase hex characters, see [`HopNode::call_new_session`]); a phone can
+    /// be in several calls at once only within one session, and only with other members of
+    /// the group the session names.
+    pub fn call_start_session(
+        &self,
+        feed: String,
+        video: bool,
+        session: String,
+    ) -> Result<String, HopError> {
+        let peer = PublicKey::parse(&feed)
+            .map_err(|_| HopError::invalid(format!("not a feed id: {feed}")))?;
+        if peer == self.inner.me {
+            return Err(HopError::invalid("you cannot call yourself"));
+        }
+        if !hop_proto::call::valid_session(&session) {
+            return Err(HopError::invalid("not a group call session id"));
+        }
+        self.call_net(|n| n.call_start_in_session(peer, video, &session))
+    }
+
+    /// A fresh session for a new call in group `group_id` (which I must be a member of): the
+    /// start of the group's id, so members can find the group, plus random bytes, so every call
+    /// has its own session.
+    pub fn call_new_session(&self, group_id: String) -> Result<String, HopError> {
+        let (gid, s) = self.my_group(&group_id)?;
+        if !s.members.contains(&self.inner.me) {
+            return Err(HopError::invalid("you are not in this group"));
+        }
+        let mut nonce = [0u8; 4];
+        hop_proto::keys::random_bytes(&mut nonce);
+        Ok(hop_proto::call::group_session(&gid, nonce))
     }
 
     /// Answers an incoming call (`video`: whether I send video).
