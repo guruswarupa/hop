@@ -1,11 +1,5 @@
 package social.hop.ui.messages
 
-import social.hop.ui.compose.MentionSuggestions
-import social.hop.ui.compose.MentionSuggest
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.TextRange
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.scaleIn
@@ -24,9 +18,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -43,14 +37,18 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -76,6 +74,8 @@ import social.hop.ui.components.Hairline
 import social.hop.ui.components.HopIconButton
 import social.hop.ui.components.HopIcons
 import social.hop.ui.components.LocalNow
+import social.hop.ui.compose.MentionSuggest
+import social.hop.ui.compose.MentionSuggestions
 import social.hop.ui.theme.HopTheme
 import social.hop.ui.theme.Space
 import social.hop.util.Format
@@ -288,9 +288,11 @@ internal fun Composer(
     members: List<Profile> = emptyList(),
 ) {
     val c = HopTheme.colors
-    var selection by remember { mutableStateOf(TextRange(draft.length)) }
-    val cursor = selection.end.coerceAtMost(draft.length)
-    val value = TextFieldValue(draft, TextRange(selection.start.coerceAtMost(draft.length), cursor))
+    // The field keeps its own selection and IME composition; reset only when the draft
+    // changes from outside (sent, or a tag was picked).
+    var field by remember { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
+    if (field.text != draft) field = TextFieldValue(draft, TextRange(draft.length))
+    val cursor = field.selection.end
     val suggestions = remember(members, draft, cursor) {
         if (members.isEmpty()) emptyList() else MentionSuggest.active(draft, cursor)?.let { MentionSuggest.rank(members, it.query) } ?: emptyList()
     }
@@ -299,7 +301,7 @@ internal fun Composer(
         if (suggestions.isNotEmpty()) {
             MentionSuggestions(suggestions) { person ->
                 val (text, at) = MentionSuggest.insert(draft, MentionSuggest.active(draft, cursor)!!, cursor, person.handle)
-                selection = TextRange(at)
+                field = TextFieldValue(text, TextRange(at))
                 onDraft(text)
             }
             Hairline()
@@ -316,8 +318,8 @@ internal fun Composer(
                     Text(if (enabled) "Message" else "Out of reach", style = HopTheme.type.body, color = c.tertiary)
                 }
                 BasicTextField(
-                    value = value,
-                    onValueChange = { selection = it.selection; onDraft(it.text) },
+                    value = field,
+                    onValueChange = { field = it; onDraft(it.text) },
                     enabled = enabled,
                     textStyle = HopTheme.type.body.copy(color = c.text),
                     cursorBrush = SolidColor(c.accent),

@@ -1,6 +1,5 @@
 package social.hop.ui.messages
 
-import social.hop.ui.components.linkify
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -82,6 +81,7 @@ import social.hop.ui.components.HopTopBar
 import social.hop.ui.components.LocalNow
 import social.hop.ui.components.PillButton
 import social.hop.ui.components.UnreadDot
+import social.hop.ui.components.linkify
 import social.hop.ui.theme.HopTheme
 import social.hop.ui.theme.Space
 import social.hop.util.Format

@@ -2,28 +2,13 @@ package social.hop.ui.compose
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
-import androidx.compose.runtime.key
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import social.hop.data.model.ImageInput
-import social.hop.media.ImageCodec
-import social.hop.ui.common.rememberImagePickers
-import social.hop.ui.components.HopIcons
-import social.hop.ui.components.ImageShape
-import social.hop.ui.components.ThinSpinner
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,20 +30,29 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
@@ -66,29 +60,37 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import social.hop.AppContainer
 import social.hop.data.hopLength
+import social.hop.data.model.ImageInput
 import social.hop.data.model.Limits
 import social.hop.data.model.Post
 import social.hop.data.model.Profile
 import social.hop.data.model.QuotedPost
+import social.hop.media.ImageCodec
 import social.hop.ui.LocalNavigator
 import social.hop.ui.avatar.Avatar
 import social.hop.ui.common.friendly
 import social.hop.ui.common.hopViewModel
+import social.hop.ui.common.rememberImagePickers
 import social.hop.ui.components.ButtonStyle
 import social.hop.ui.components.CharacterRing
 import social.hop.ui.components.Hairline
+import social.hop.ui.components.HopIcons
 import social.hop.ui.components.HopLoader
+import social.hop.ui.components.ImageShape
 import social.hop.ui.components.PillButton
 import social.hop.ui.components.QuoteCard
+import social.hop.ui.components.ThinSpinner
 import social.hop.ui.theme.HopTheme
 import social.hop.ui.theme.Space
 import social.hop.util.rememberHaptics
@@ -200,6 +202,10 @@ class ComposeViewModel(
 fun ComposeScreen(replyTo: String?, quote: String?) {
     val vm = hopViewModel(key = "compose-$replyTo-$quote") { ComposeViewModel(it, replyTo, quote) }
     val state by vm.state.collectAsStateWithLifecycle()
+    // The field keeps its own selection and IME composition; it is reset only when the
+    // view model changes the text itself (a tag was picked, the draft was cleared).
+    var field by remember { mutableStateOf(TextFieldValue(state.text, TextRange(state.cursor))) }
+    if (field.text != state.text) field = TextFieldValue(state.text, TextRange(state.cursor))
     val nav = LocalNavigator.current
     val haptics = rememberHaptics()
     val focus = remember { FocusRequester() }
@@ -267,8 +273,8 @@ fun ComposeScreen(replyTo: String?, quote: String?) {
                             )
                         }
                         BasicTextField(
-                            value = TextFieldValue(state.text, TextRange(state.cursor)),
-                            onValueChange = { vm.onText(it.text, it.selection.end) },
+                            value = field,
+                            onValueChange = { field = it; vm.onText(it.text, it.selection.end) },
                             textStyle = HopTheme.type.bodyLarge.copy(color = c.text),
                             cursorBrush = SolidColor(c.accent),
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
