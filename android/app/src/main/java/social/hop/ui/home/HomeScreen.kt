@@ -74,7 +74,7 @@ class HomeViewModel(container: AppContainer) : PostListViewModel(container) {
         following.start()
         network.start()
         viewModelScope.launch {
-            backend.events.filter { it is HopEvent.TimelineChanged }.collect {
+            backend.events.filter { it is HopEvent.TimelineChanged || it is HopEvent.ProfilesChanged || it is HopEvent.ImageReady }.collect {
                 following.reloadSilently()
                 network.reloadSilently()
             }
@@ -178,6 +178,7 @@ fun HomeScreen() {
                         justPosted = justPosted,
                         onTrailFinished = vm::trailFinished,
                         testTag = "home-following",
+                        fold = true,
                         empty = {
                             EmptyState(
                                 title = "Quiet in here",
@@ -196,6 +197,7 @@ fun HomeScreen() {
                         onRetry = vm.network::retry,
                         listState = networkList,
                         testTag = "home-network",
+                        fold = true,
                         empty = {
                             EmptyState(
                                 title = "Your network is still small",

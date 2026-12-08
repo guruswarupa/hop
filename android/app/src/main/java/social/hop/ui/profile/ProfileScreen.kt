@@ -99,7 +99,7 @@ class ProfileViewModel(container: AppContainer, private val feedArg: String?) : 
     init {
         load()
         viewModelScope.launch {
-            backend.events.filter { it is HopEvent.TimelineChanged }.collect {
+            backend.events.filter { it is HopEvent.TimelineChanged || it is HopEvent.ProfilesChanged }.collect {
                 load(silent = true)
                 pagers().forEach { it.reloadSilently() }
             }

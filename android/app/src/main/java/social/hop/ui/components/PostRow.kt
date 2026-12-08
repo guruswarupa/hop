@@ -160,7 +160,11 @@ fun PostRow(
                     )
                 }
                 Spacer(Modifier.height(3.dp))
-                PostBody(post.text, actions.mention)
+                if (post.text != "" || post.images.isEmpty()) PostBody(post.text, actions.mention)
+                if (post.images.isNotEmpty() && post.text != null) {
+                    Spacer(Modifier.height(Space.s))
+                    PostImages(post.images, postId = post.id)
+                }
                 post.quote?.let { q ->
                     Spacer(Modifier.height(Space.s))
                     QuoteCard(q, onClick = { actions.open(post.copy(id = q.id, text = q.text, quote = null, repostedBy = null)) })

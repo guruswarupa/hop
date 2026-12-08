@@ -105,7 +105,7 @@ class DiscoverViewModel(container: AppContainer, initialQuery: String?) : PostLi
             queries.debounce(220).distinctUntilChanged().collect { q -> search(q) }
         }
         viewModelScope.launch {
-            backend.events.filter { it is HopEvent.TimelineChanged }.collect { load(silent = true) }
+            backend.events.filter { it is HopEvent.TimelineChanged || it is HopEvent.ProfilesChanged }.collect { load(silent = true) }
         }
     }
 

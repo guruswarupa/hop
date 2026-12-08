@@ -266,7 +266,7 @@ fun SettingsScreen() {
             StatRow("Peers connected", st?.peers?.toString() ?: "–")
             StatRow("Feeds replicated", st?.feeds?.toString() ?: "–")
             StatRow("Messages stored", st?.messages?.toString() ?: "–")
-            StatRow("Storage", Format.bytes(state.storageBytes))
+            NavRow("Storage", "${Format.bytes(state.storageBytes)} on this phone. Images, cache limit", tag = "settings-storage") { nav.go(social.hop.ui.Routes.STORAGE) }
             st?.relayUrl?.let { StatRow("Relay", it.substringAfter("://").trimEnd('/', '.')) }
             st?.nodeId?.let { id ->
                 Column(
@@ -296,6 +296,7 @@ fun SettingsScreen() {
             }
 
             Section("About")
+            NavRow("How Hop works", "Signed posts, two hops, and being good to each other", tag = "settings-guidelines") { nav.go(social.hop.ui.Routes.GUIDELINES) }
             StatRow("Version", BuildConfig.VERSION_NAME + if (vm.isDemo) " · demo" else "")
             Text(
                 "Hop has no servers. Posts are signed on your phone and carried friend to friend. Set in Inter, licensed under the SIL Open Font License.",
@@ -366,6 +367,26 @@ private fun ChoiceRow(title: String, detail: String, selected: Boolean, testTag:
             Text(title, style = HopTheme.type.headline, color = c.text)
             Text(detail, style = HopTheme.type.callout, color = c.secondary, modifier = Modifier.padding(top = 2.dp))
         }
+    }
+}
+
+@Composable
+internal fun NavRow(title: String, detail: String, tag: String, onClick: () -> Unit) {
+    val c = HopTheme.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(remember { MutableInteractionSource() }, ripple(), onClick = onClick)
+            .padding(horizontal = Space.page, vertical = 12.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = HopTheme.type.headline, color = c.text)
+            Text(detail, style = HopTheme.type.callout, color = c.secondary, modifier = Modifier.padding(top = 2.dp))
+        }
+        Spacer(Modifier.width(Space.m))
+        Icon(HopIcons.Chevron, null, Modifier.size(18.dp), tint = c.tertiary)
     }
 }
 

@@ -97,7 +97,7 @@ class ThreadViewModel(container: AppContainer, val id: String) : PostListViewMod
     init {
         load()
         viewModelScope.launch {
-            backend.events.filter { it is HopEvent.TimelineChanged }.collect { load(silent = true) }
+            backend.events.filter { it is HopEvent.TimelineChanged || it is HopEvent.ProfilesChanged }.collect { load(silent = true) }
         }
     }
 
@@ -197,7 +197,11 @@ private fun FocalPost(post: Post, actions: PostActions, sharedKey: String?, conn
             if (post.replyToHandle != null && !connectAbove) {
                 Text("Replying to @${post.replyToHandle}", style = HopTheme.type.caption, color = c.secondary, modifier = Modifier.padding(bottom = 4.dp))
             }
-            PostBody(post.text, actions.mention, large = true)
+            if (post.text != "" || post.images.isEmpty()) PostBody(post.text, actions.mention, large = true)
+            if (post.images.isNotEmpty() && post.text != null) {
+                Spacer(Modifier.height(Space.m))
+                social.hop.ui.components.PostImages(post.images, postId = post.id)
+            }
             post.quote?.let { q ->
                 Spacer(Modifier.height(Space.m))
                 QuoteCard(q, onClick = { actions.open(post.copy(id = q.id)) })

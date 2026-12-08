@@ -9,6 +9,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import social.hop.ui.home.FeedFolding
+import social.hop.ui.home.FeedItem
+import social.hop.ui.home.FeedThreadRow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -58,7 +62,15 @@ fun PostList(
     header: LazyListScope.() -> Unit = {},
     empty: @Composable () -> Unit,
     testTag: String = "post-list",
+    /** Fold replies into their parents (home feeds). */
+    fold: Boolean = false,
 ) {
+    val container = LocalAppContainer.current
+    val seen by container.seen.seen.collectAsState()
+    val feed = remember(state.items, seen, fold) { if (fold) FeedFolding.build(state.items, seen) else null }
+    val visibleKeys by remember(listState) {
+        derivedStateOf { listState.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.key } }
+    }
     InfiniteScroll(listState, onLoadMore = onLoadMore)
     HopRefreshBox(refreshing = state.refreshing, onRefresh = onRefresh, modifier = modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().testTag(testTag), state = listState, contentPadding = contentPadding) {
@@ -67,6 +79,29 @@ fun PostList(
                 state.loading -> item("loading") { CenteredLoader() }
                 state.error != null && state.items.isEmpty() -> item("error") { ErrorState(state.error, onRetry) }
                 state.isEmpty -> item("empty") { empty() }
+                feed != null -> {
+                    items(feed, key = { it.key }, contentType = { if (it is FeedItem.Thread) "thread" else "post" }) { item ->
+                        when (item) {
+                            is FeedItem.Single -> PostRow(
+                                post = item.post,
+                                actions = actions,
+                                justPosted = item.post.id == justPosted && item.post.repostedBy == null,
+                                onTrailFinished = onTrailFinished,
+                                modifier = Modifier.animateItem(),
+                            )
+                            is FeedItem.Thread -> FeedThreadRow(
+                                item = item,
+                                actions = actions,
+                                isVisible = { item.key in visibleKeys },
+                                onSeen = { container.seen.markSeen(it) },
+                                justPosted = justPosted,
+                                onTrailFinished = onTrailFinished,
+                                modifier = Modifier.animateItem(),
+                            )
+                        }
+                    }
+                    if (state.loadingMore) item("more") { CenteredLoader() }
+                }
                 else -> {
                     items(state.items, key = { it.rowKey }, contentType = { "post" }) { post ->
                         PostRow(
