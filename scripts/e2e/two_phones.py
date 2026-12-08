@@ -395,6 +395,7 @@ class PubNode:
         end = time.time() + 60
         while time.time() < end:
             line = self.p.stdout.readline()
+            self.log.write(line)
             if line.strip().startswith("hop1."):
                 self.invite = line.strip()
                 break
@@ -402,7 +403,12 @@ class PubNode:
             self.log.flush()
             tail = open(data_dir + ".log").read().strip().splitlines()[-3:]
             raise RuntimeError(f"hop-pub printed no invite: {' | '.join(tail)}")
-        threading.Thread(target=lambda: [None for _ in self.p.stdout], daemon=True).start()
+
+        def drain():  # hop-pub logs (status lines with messages=…) go to stdout; keep them
+            for line in self.p.stdout:
+                self.log.write(line)
+                self.log.flush()
+        threading.Thread(target=drain, daemon=True).start()
 
     def stop(self):
         self.p.terminate()

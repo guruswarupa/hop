@@ -91,7 +91,7 @@ def go_home(dev):
     tab(dev, "home")
 
 
-def compose_post(dev, text, images=0):
+def compose_post(dev, text, images=0, skip=0):
     go_home(dev)
     dev.tap(tag="compose-fab")
     dev.tap(tag="compose-field")
@@ -101,7 +101,7 @@ def compose_post(dev, text, images=0):
         if dev.find(tag="compose-field") is None:  # BACK closed the composer
             raise RuntimeError("compose closed on BACK")
         dev.tap(tag="add-images")
-        pick_photos(dev, images)
+        pick_photos(dev, images, skip)
         dev.wait(tag="attachment", timeout=30)
         end = time.time() + 30
         while len(dev.find_all(tag="attachment")) < images and time.time() < end:
@@ -111,17 +111,18 @@ def compose_post(dev, text, images=0):
     dev.wait(tag="compose-fab", timeout=60)
 
 
-def pick_photos(dev, n):
-    """Drives the system photo picker: taps the first n photos, then Add/Done."""
+def pick_photos(dev, n, skip=0):
+    """Drives the system photo picker: taps n photos (after the first `skip`), then Add/Done."""
     end = time.time() + 30
     items = []
     while time.time() < end:
         root = dev.dump()
         items = [x for x in root.iter("node") if re.match(r"(Photo|Image) taken", x.get("content-desc", "") or "")]
-        if len(items) >= n:
+        if len(items) >= n + skip:
             break
         time.sleep(1)
-    assert len(items) >= n, f"photo picker shows {len(items)} photos"
+    assert len(items) >= n + skip, f"photo picker shows {len(items)} photos"
+    items = items[skip:]
     if n == 1:
         dev.tap_xy(*dev.center(items[0]))
         return
@@ -440,26 +441,29 @@ class V02:
     @step("3c offline delivery via pub: B offline, A posts 2 images, A offline, B online")
     def images_via_pub(self):
         self.ensure_pub()
-        self.b.airplane(True)
-        time.sleep(3)
-        text = f"Pictures while B was away {self.marker}"
-        m0, b0 = self.pub_messages(), self.pub_blob_count()
-        compose_post(self.a, text, images=2)
-        # Let the pub take the post and both blobs, then take A away.
-        t_up = time.time()
-        if not self.wait_pub(m0, b0, 2, 120):
-            raise TimeoutError(f"pub never got A's post and images (messages {m0}->{self.pub_messages()}, blobs {b0}->{self.pub_blob_count()})")
-        t_up = time.time() - t_up
-        self.a.airplane(True)
-        time.sleep(3)
-        self.b.airplane(False)
-        t0 = time.time()
-        go_home(self.b)
-        wait_text(self.b, text, timeout=240)
-        t_text = time.time() - t0
-        _, t_full, _ = self.wait_images(self.b, text, 2, timeout=240)
-        shot(self.b, "09-b-images-via-pub")
-        self.a.airplane(False)
+        try:
+            self.b.airplane(True)
+            time.sleep(3)
+            text = f"Pictures while B was away {self.marker}"
+            m0, b0 = self.pub_messages(), self.pub_blob_count()
+            compose_post(self.a, text, images=2, skip=2)  # not 3a's photos: same bytes, same blobs
+            # Let the pub take the post and both blobs, then take A away.
+            t_up = time.time()
+            if not self.wait_pub(m0, b0, 2, 120):
+                raise TimeoutError(f"pub never got A's post and images (messages {m0}->{self.pub_messages()}, blobs {b0}->{self.pub_blob_count()})")
+            t_up = time.time() - t_up
+            self.a.airplane(True)
+            time.sleep(3)
+            self.b.airplane(False)
+            t0 = time.time()
+            go_home(self.b)
+            wait_text(self.b, text, timeout=240)
+            t_text = time.time() - t0
+            _, t_full, _ = self.wait_images(self.b, text, 2, timeout=240)
+            shot(self.b, "09-b-images-via-pub")
+        finally:  # never leave a phone offline for the next step
+            self.a.airplane(False)
+            self.b.airplane(False)
         return f"pub had post+images {t_up:.1f}s after send; B got post {t_text:.1f}s, full images {t_full:.1f}s after coming back (A offline)"
 
     # ----------------------------------------------------------- pub / CLI
