@@ -119,6 +119,7 @@ Frame = 0 Hello { version: u16 (=1), heads: Vec<([u8;32], u64)>, flags: u32 }  /
       | 4 AcceptInvite { nonce }
       | 5 InviteAccepted { nonce }
       | 6 DmNotify(raw)
+      | 7 Seen { seq }                // 0.4, only to peers with Hello flags & 2
 ```
 
 Both sides run the same symmetric state machine with **independent reader and
@@ -273,6 +274,71 @@ group_id   = blake3("hop/group/1/id" ‖ admin ‖ salt)[..16]   // salt random
   message wrapped for it.
 - Name ≤ 64 chars, text ≤ 2000 chars, member lists ≤ 32.
 
+## 0.4 chat bodies
+
+Replies, reactions, edits, unsends, photos, voice notes and shared posts. They
+ride in the existing `Dm` and `GroupMsg` contents; only the envelope's version
+byte changes, so the wire `Content` enum is untouched:
+
+```
+DM envelope    version 3 (VERSION_CHAT): same layout as version 1,
+               body = postcard(ChatPlain { from, to, body: ChatBody })
+group envelope version 2 (VERSION_CHAT): same layout as version 1,
+               body = postcard(GroupChatPlain { from, group_id, epoch, body: ChatBody })
+ChatBody   = 0 Message(ChatMessage) | 1 Reaction { target: MsgId, emoji: String }
+           | 2 Edit { target: MsgId, text: String } | 3 Unsend { target: MsgId }
+ChatMessage = { text, reply_to: Option<MsgId>, media: Vec<ChatMedia> (≤ 4),
+                shared_post: Option<raw signed Post message> }
+ChatMedia  = { kind: u8 (0 image, 1 voice; others kept, shown as unsupported),
+               hash: blake3(ciphertext), size: u32 (≤ 200 KiB), key: [u8;32],
+               mime: u8, width: u16, height: u16, duration_ms: u32, preview: bytes }
+media blob = ChaCha20-Poly1305(key, nonce = 0^12, plain, aad = "hop/chat-media/1")
+```
+
+- The version byte is in the AEAD associated data, so a version-3 body can
+  never be read as text or the reverse. Plain text with nothing else is still
+  sent as version 1 (0.3 apps read it); everything else is version 3 / 2.
+- 0.3.x apps and pubs: `open` returns nothing for an unknown version, so the
+  message is stored as unreadable but valid content (`Dm`/`GroupMsg` ≤ 12 KiB)
+  and the chain continues. Nothing is shown, nothing breaks.
+  `crates/hop-proto/tests/compat_chat.rs` pins this against frozen 0.3 code.
+- Each attachment is a blob of the existing blob protocol, encrypted under a
+  fresh random key that only travels inside the sealed chat message. Pubs do
+  not see the hash, so receivers fetch from the sender (or any peer that has
+  it) and pin it. Voice notes: AAC in MP4, recorded ≤ 60 s, accepted ≤ 15 min.
+- Resolution: edits and unsends count only from the target's author; the
+  newest edit by feed seq wins and an unsend is final. One reaction per person
+  per message: the newest by that person's seq, `""` removes it. Annotations
+  on unknown targets are ignored. In groups a chat body counts only if its
+  author is a member at that point of the membership replay.
+- Unsend is a request: apps that understand it hide the message; copies on
+  0.3 apps, and anything already seen, remain.
+- A shared post is the whole signed message, so the receiver verifies the
+  author. It is "in network" when its author is me or within 2 hops.
+
+### Delivery ticks and read receipts
+
+No log entry is written per received message. Ticks are inferred from
+replication: a peer's `Hello` heads (and what we pushed to it) say how far it
+holds my feed. The app samples this every 2 s for connected peers and keeps
+the highest value per peer (`feed_acks`). My message at seq `s` is *sent*
+when any peer holds `s`, *delivered* when the recipient (every current member,
+in a group) holds `s`. Approximations: a recipient that got the message
+through a relay but never connected to me directly shows *sent* until we
+meet; "every member" uses today's member list.
+
+Read receipts are an ephemeral frame, never stored in a feed:
+
+```
+Frame = … | 7 Seen { seq: u64 }     // "I have read your messages up to seq of your feed"
+Hello.flags & 2 = HELLO_FLAG_RECEIPTS  // "I understand Seen"
+```
+
+0.3.x ignores unknown Hello flag bits but would drop the connection on an
+unknown frame, so `Seen` is only sent to peers whose Hello set the flag, and
+waits in memory for the next connection otherwise. Receipts are off by default
+and mutual (off: none sent, none shown). Private chats only.
+
 ## Blob transfer `hop/blob/1`
 
 Separate ALPN (a 0.1 peer never sees it). One bi-stream per request:
@@ -308,6 +374,15 @@ otherwise relayed). The callee refuses (closes with "refused") unless the
 caller is in its replication set and not blocked; the caller only calls feeds
 in its own replication set. One live call per node; an offer during a call
 gets `Busy`.
+
+Since 0.4 a one-to-one Offer (no session tag) also needs **mutual follows**:
+the callee follows the caller and the caller follows the callee, as the
+callee's store sees it. Otherwise the callee never rings and closes the
+connection with application code 6, reason `"not following"`; a 0.4 caller
+ends the call `"not following"`, older callers see a closed connection and
+end it `"refused"` as before. Group-call legs are exempt (group membership is
+their check). Nothing on the wire changes; code 6 is new (3 is `"refused"`,
+5 `"busy"`).
 
 ```
 signal stream (bi, caller opens): u32be len ‖ postcard(Signal), ≤ 4096 bytes
@@ -363,6 +438,33 @@ video stream   = one uni stream per frame:
   above 2 % loss, ×0.70 above 10 %, capped at 80 % of the bandwidth estimate,
   clamped to 300–1200 kbps; a hint is emitted when it moves ≥ 10 %.
 
+### Group-call presence `hop/callq/1` (0.4)
+
+Lets a member who is not in a group call (declined, missed, or came online
+late) find out that one is running, and who is in it, so they can join.
+
+```
+asker opens a bi stream, one question per connection:
+  SessionQuery  = u32be len ‖ postcard { group: [u8; 8] }              (first 8 bytes of the group id)
+  SessionAnswer = u32be len ‖ postcard { session: Option<String>, video: bool,
+                                         participants: Vec<[u8; 32]> } (≤ 8)
+  each frame ≤ 512 bytes, canonical (re-encodes to the same bytes); the responder closes
+```
+
+- The responder answers only an asker in its replication set, not blocked, and
+  a current member of the group (the same check as a call leg); everyone else
+  hears `session: None`. At most 16 questions are answered at once; each
+  connection gets 6 s.
+- `participants`: the responder if it placed or picked up any leg, everyone on
+  a leg that is Connecting or Active, and anyone ringing it.
+- The asker asks every other member at once, keeps answers whose session names
+  the group, drops participants who aren't members, and picks the session most
+  members report. To join it dials each participant with the session tag; a
+  member already in the call picks up such a leg automatically (0.3 builds do
+  too), one who turned the call down declines it silently.
+- Builds older than 0.4 don't serve the ALPN: the dial fails and they simply
+  give no answer. Nothing else on the wire changes.
+
 ## Pubs: invites, joins and the directory
 
 - **Pub invite.** `Invite { inviter, addr, nonce, flags: FLAG_PUB }` where
@@ -394,3 +496,39 @@ video stream   = one uni stream per frame:
   first restores its own feed from its members (invite accepts are held back
   until then), so moving a pub needs only `identity.key`.
 
+
+## 0.4 polls
+
+A poll is **two messages** from its author, then votes from anyone:
+
+1. An ordinary post (`Content` variant 0, unchanged since 0.1) whose text is a
+   readable version of the poll, so every version of Hop shows it:
+   `question ‖ "\n\n" ‖ "1. option\n" … ‖ "\nPoll: vote in Hop 0.4 or later"`
+   (at most 449 characters with the limits below).
+2. Right after it, extension variant 4:
+
+```
+Ext = …
+    | 4 Poll     { post: [u8;32] /* id of the post above */, question: String,
+                   options: Vec<String>, closes_at: i64 /* unix ms */ }
+    | 5 PollVote { poll: [u8;32] /* the post's id */, choice: u8 }
+```
+
+Limits: question 1..=200 chars (no control characters except `\n`/`\t`);
+2..=4 options of 1..=50 chars each, single line; `closes_at > 0`; `choice < 4`.
+The app offers durations of 5 minutes to 7 days.
+
+Ingest (0.4): a `Poll` makes a post a poll only if the post is held and has
+the same author (the first such `Poll` wins). Every `PollVote` is stored. The
+count for a voter is their **highest-seq** vote with `ts <= closes_at` and a
+choice within the poll's options; votes from feeds I block are not counted.
+Counts are a local view, like likes. Votes are public feed messages.
+
+**Older versions.** 0.1 sees both extension messages as `Dm` envelopes it cannot
+open; 0.2 and 0.3 fail to decode `Ext` variants 4 and 5 and keep them as the same
+opaque `Dm`. In every version that content is accepted, stored, relayed and
+not shown, and the author's chain continues past it, so old phones and old
+pubs keep replicating the whole feed. What they show is the plain post from
+step 1. `compat_v01.rs` checks this against the frozen 0.1 decoder and a
+frozen copy of the 0.3 `Ext` enum; the store re-indexes polls that an older
+version stored before the upgrade (`reindexed_ext_v4`).

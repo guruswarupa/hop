@@ -6,13 +6,20 @@
 #[cfg(target_os = "android")]
 mod android;
 mod calls;
+mod chat;
+mod health; // growth
 mod logging;
 mod node;
+mod polls; // feed
 mod pubs;
 mod types;
 mod v02;
 mod views;
 
+pub use chat::{
+    ChatItemView, ChatMediaInput, ChatMediaView, ChatPreview, ChatReactionView, ChatReplyView,
+    ChatSendInput, ChatTick, SharedPostView,
+};
 pub use node::{HopNode, InviteInfo, NodeOptions, has_identity, parse_invite};
 #[cfg(not(target_os = "android"))]
 pub use pubs::default_pubs_cached;
@@ -20,6 +27,8 @@ pub use pubs::{
     BAKED_PUBS_JSON, DefaultPub, PUBS_JSON_URL, PubInfo, baked_default_pubs, parse_pubs_json,
 };
 pub use types::*;
+
+pub use health::{NetworkHealth, PubHealth}; // growth
 
 pub use hop_net::{self, NetConfig, RelayChoice, StatsSnapshot};
 pub use hop_proto;

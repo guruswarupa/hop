@@ -811,6 +811,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_call_new_session(
     ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_call_probe_group(
+    ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_call_request_keyframe(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_call_send_audio(
@@ -828,6 +830,32 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_hop_core_checksum_method_hopnode_call_stats(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_set_call_media_listener(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_chat_edit(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_chat_media(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_chat_media_max_bytes(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_chat_messages(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_chat_previews(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_chat_react(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_chat_send(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_chat_unsend(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_fetch_chat_media(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_read_receipts(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_set_read_receipts(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_voice_note_max_ms(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_network_health(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_accept_invite(
     ): Int
@@ -898,6 +926,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_hop_core_checksum_method_hopnode_unfollow(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_unlike(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_post_poll(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_vote_poll(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_auto_pubs_enabled(
     ): Int
@@ -1004,6 +1036,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_call_new_session(`ptr`: Long,`groupId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_call_probe_group(`ptr`: Long,`groupId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_call_request_keyframe(`ptr`: Long,`callId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_call_send_audio(`ptr`: Long,`callId`: RustBuffer.ByValue,`pcm`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1022,6 +1056,32 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_set_call_media_listener(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_chat_edit(`ptr`: Long,`chat`: RustBuffer.ByValue,`messageId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_chat_media(`ptr`: Long,`hash`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_chat_media_max_bytes(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_hop_core_fn_method_hopnode_chat_messages(`ptr`: Long,`chat`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_chat_previews(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_chat_react(`ptr`: Long,`chat`: RustBuffer.ByValue,`messageId`: RustBuffer.ByValue,`emoji`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_chat_send(`ptr`: Long,`chat`: RustBuffer.ByValue,`input`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_chat_unsend(`ptr`: Long,`chat`: RustBuffer.ByValue,`messageId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_fetch_chat_media(`ptr`: Long,`hash`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_read_receipts(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_hop_core_fn_method_hopnode_set_read_receipts(`ptr`: Long,`on`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_voice_note_max_ms(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_hop_core_fn_method_hopnode_network_health(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_accept_invite(`ptr`: Long,`code`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_block(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1092,6 +1152,10 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_unlike(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_post_poll(`ptr`: Long,`question`: RustBuffer.ByValue,`options`: RustBuffer.ByValue,`durationSecs`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_vote_poll(`ptr`: Long,`postId`: RustBuffer.ByValue,`choice`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_auto_pubs_enabled(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_hop_core_fn_method_hopnode_join_pub(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1299,6 +1363,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hop_core_checksum_method_hopnode_call_new_session() and 0xFFFF) != 20212) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_call_probe_group() and 0xFFFF) != 35097) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_call_request_keyframe() and 0xFFFF) != 23096) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1324,6 +1391,45 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_set_call_media_listener() and 0xFFFF) != 6717) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_chat_edit() and 0xFFFF) != 19372) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_chat_media() and 0xFFFF) != 6401) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_chat_media_max_bytes() and 0xFFFF) != 28031) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_chat_messages() and 0xFFFF) != 4002) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_chat_previews() and 0xFFFF) != 45881) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_chat_react() and 0xFFFF) != 13958) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_chat_send() and 0xFFFF) != 38093) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_chat_unsend() and 0xFFFF) != 12915) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_fetch_chat_media() and 0xFFFF) != 40673) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_read_receipts() and 0xFFFF) != 1906) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_set_read_receipts() and 0xFFFF) != 13327) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_voice_note_max_ms() and 0xFFFF) != 44159) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_network_health() and 0xFFFF) != 21279) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_accept_invite() and 0xFFFF) != 49382) {
@@ -1429,6 +1535,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_unlike() and 0xFFFF) != 57283) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_post_poll() and 0xFFFF) != 38502) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_vote_poll() and 0xFFFF) != 42467) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_auto_pubs_enabled() and 0xFFFF) != 9635) {
@@ -2080,6 +2192,14 @@ public interface HopNodeInterface {
     fun `callNewSession`(`groupId`: kotlin.String): kotlin.String
     
     /**
+     * Asks the other members of group `group_id` (which I must be in) whether a call is
+     * running in it, and who is in it. Blocks for up to about 6 s; members on builds older
+     * than 0.4 can't answer. `None` when nobody who answered knows of a call. To join, call
+     * `call_start_session` with the returned session for each participant.
+     */
+    fun `callProbeGroup`(`groupId`: kotlin.String): LiveGroupCall?
+    
+    /**
      * Asks the peer for a keyframe (e.g. my decoder lost sync).
      */
     fun `callRequestKeyframe`(`callId`: kotlin.String)
@@ -2117,6 +2237,75 @@ public interface HopNodeInterface {
      * Receives decoded audio and encoded video of every call.
      */
     fun `setCallMediaListener`(`listener`: CallMediaListener)
+    
+    /**
+     * Replaces the text of my message.
+     */
+    fun `chatEdit`(`chat`: kotlin.String, `messageId`: kotlin.String, `text`: kotlin.String)
+    
+    /**
+     * Decrypted attachment bytes if the blob is on this phone.
+     */
+    fun `chatMedia`(`hash`: kotlin.String): kotlin.ByteArray?
+    
+    /**
+     * Largest attachment (plain bytes) a chat message can carry.
+     */
+    fun `chatMediaMaxBytes`(): kotlin.UInt
+    
+    /**
+     * The last `limit` items of a chat (oldest first), resolved: edits,
+     * unsends and reactions applied. Marks the chat read and, with read
+     * receipts on, tells the other person (private chats only).
+     */
+    fun `chatMessages`(`chat`: kotlin.String, `limit`: kotlin.UInt): List<ChatItemView>
+    
+    /**
+     * Inbox lines for every chat (private and group), newest first.
+     */
+    fun `chatPreviews`(): List<ChatPreview>
+    
+    /**
+     * Reacts to a message; `emoji` "" removes my reaction. One per person:
+     * my newest reaction replaces the previous one.
+     */
+    fun `chatReact`(`chat`: kotlin.String, `messageId`: kotlin.String, `emoji`: kotlin.String)
+    
+    /**
+     * Sends a message. Plain text with nothing else goes out in the 0.3
+     * format (every app reads it); replies, attachments and shared posts
+     * use a 0.4 chat body (0.3 apps skip it).
+     */
+    fun `chatSend`(`chat`: kotlin.String, `input`: ChatSendInput): ChatItemView
+    
+    /**
+     * Marks my message removed. Apps that understand it hide it; a copy
+     * someone already saw, or an older app, may keep it.
+     */
+    fun `chatUnsend`(`chat`: kotlin.String, `messageId`: kotlin.String)
+    
+    /**
+     * Downloads an attachment; `ImageReady { hash }` follows.
+     */
+    fun `fetchChatMedia`(`hash`: kotlin.String)
+    
+    fun `readReceipts`(): kotlin.Boolean
+    
+    /**
+     * Read receipts ("Seen"): off by default. Mutual: with them off I send
+     * none and see none.
+     */
+    fun `setReadReceipts`(`on`: kotlin.Boolean)
+    
+    /**
+     * Longest voice message this version records, in milliseconds.
+     */
+    fun `voiceNoteMaxMs`(): kotlin.UInt
+    
+    /**
+     * Kotlin: `networkHealth`. How reachable this phone and its posts are.
+     */
+    fun `networkHealth`(): NetworkHealth
     
     /**
      * Accepts an invite: follows the inviter (or adds it as a pub), dials
@@ -2222,6 +2411,18 @@ public interface HopNodeInterface {
     fun `unfollow`(`feed`: kotlin.String)
     
     fun `unlike`(`id`: kotlin.String)
+    
+    /**
+     * Posts a poll with 2 to 4 options that stays open for `duration_secs`
+     * (5 minutes to 7 days). Votes are public, like likes.
+     */
+    fun `postPoll`(`question`: kotlin.String, `options`: List<kotlin.String>, `durationSecs`: kotlin.UInt): PostView
+    
+    /**
+     * Votes for option `choice` (0-based) in the poll on post `post_id`.
+     * Voting again changes the vote; votes after the poll ends are refused.
+     */
+    fun `votePoll`(`postId`: kotlin.String, `choice`: kotlin.UByte): PostView
     
     fun `autoPubsEnabled`(): kotlin.Boolean
     
@@ -2531,6 +2732,27 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
 
     
     /**
+     * Asks the other members of group `group_id` (which I must be in) whether a call is
+     * running in it, and who is in it. Blocks for up to about 6 s; members on builds older
+     * than 0.4 can't answer. `None` when nobody who answered knows of a call. To join, call
+     * `call_start_session` with the returned session for each participant.
+     */
+    @Throws(HopException::class)override fun `callProbeGroup`(`groupId`: kotlin.String): LiveGroupCall? {
+            return FfiConverterOptionalTypeLiveGroupCall.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_call_probe_group(
+        it,
+        
+        FfiConverterString.lower(`groupId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Asks the peer for a keyframe (e.g. my decoder lost sync).
      */
     @Throws(HopException::class)override fun `callRequestKeyframe`(`callId`: kotlin.String)
@@ -2685,6 +2907,237 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
 }
     }
     
+    
+
+    
+    /**
+     * Replaces the text of my message.
+     */
+    @Throws(HopException::class)override fun `chatEdit`(`chat`: kotlin.String, `messageId`: kotlin.String, `text`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_chat_edit(
+        it,
+        
+        FfiConverterString.lower(`chat`),
+        FfiConverterString.lower(`messageId`),
+        FfiConverterString.lower(`text`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Decrypted attachment bytes if the blob is on this phone.
+     */override fun `chatMedia`(`hash`: kotlin.String): kotlin.ByteArray? {
+            return FfiConverterOptionalByteArray.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_chat_media(
+        it,
+        
+        FfiConverterString.lower(`hash`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Largest attachment (plain bytes) a chat message can carry.
+     */override fun `chatMediaMaxBytes`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_chat_media_max_bytes(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The last `limit` items of a chat (oldest first), resolved: edits,
+     * unsends and reactions applied. Marks the chat read and, with read
+     * receipts on, tells the other person (private chats only).
+     */
+    @Throws(HopException::class)override fun `chatMessages`(`chat`: kotlin.String, `limit`: kotlin.UInt): List<ChatItemView> {
+            return FfiConverterSequenceTypeChatItemView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_chat_messages(
+        it,
+        
+        FfiConverterString.lower(`chat`),
+        FfiConverterUInt.lower(`limit`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Inbox lines for every chat (private and group), newest first.
+     */
+    @Throws(HopException::class)override fun `chatPreviews`(): List<ChatPreview> {
+            return FfiConverterSequenceTypeChatPreview.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_chat_previews(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Reacts to a message; `emoji` "" removes my reaction. One per person:
+     * my newest reaction replaces the previous one.
+     */
+    @Throws(HopException::class)override fun `chatReact`(`chat`: kotlin.String, `messageId`: kotlin.String, `emoji`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_chat_react(
+        it,
+        
+        FfiConverterString.lower(`chat`),
+        FfiConverterString.lower(`messageId`),
+        FfiConverterString.lower(`emoji`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Sends a message. Plain text with nothing else goes out in the 0.3
+     * format (every app reads it); replies, attachments and shared posts
+     * use a 0.4 chat body (0.3 apps skip it).
+     */
+    @Throws(HopException::class)override fun `chatSend`(`chat`: kotlin.String, `input`: ChatSendInput): ChatItemView {
+            return FfiConverterTypeChatItemView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_chat_send(
+        it,
+        
+        FfiConverterString.lower(`chat`),
+        FfiConverterTypeChatSendInput.lower(`input`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Marks my message removed. Apps that understand it hide it; a copy
+     * someone already saw, or an older app, may keep it.
+     */
+    @Throws(HopException::class)override fun `chatUnsend`(`chat`: kotlin.String, `messageId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_chat_unsend(
+        it,
+        
+        FfiConverterString.lower(`chat`),
+        FfiConverterString.lower(`messageId`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Downloads an attachment; `ImageReady { hash }` follows.
+     */
+    @Throws(HopException::class)override fun `fetchChatMedia`(`hash`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_fetch_chat_media(
+        it,
+        
+        FfiConverterString.lower(`hash`),_status)
+}
+    }
+    
+    
+
+    override fun `readReceipts`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_read_receipts(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Read receipts ("Seen"): off by default. Mutual: with them off I send
+     * none and see none.
+     */
+    @Throws(HopException::class)override fun `setReadReceipts`(`on`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_set_read_receipts(
+        it,
+        
+        FfiConverterBoolean.lower(`on`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Longest voice message this version records, in milliseconds.
+     */override fun `voiceNoteMaxMs`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_voice_note_max_ms(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Kotlin: `networkHealth`. How reachable this phone and its posts are.
+     */
+    @Throws(HopException::class)override fun `networkHealth`(): NetworkHealth {
+            return FfiConverterTypeNetworkHealth.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_network_health(
+        it,
+        _status)
+}
+    }
+    )
+    }
     
 
     
@@ -3233,6 +3686,47 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
 }
     }
     
+    
+
+    
+    /**
+     * Posts a poll with 2 to 4 options that stays open for `duration_secs`
+     * (5 minutes to 7 days). Votes are public, like likes.
+     */
+    @Throws(HopException::class)override fun `postPoll`(`question`: kotlin.String, `options`: List<kotlin.String>, `durationSecs`: kotlin.UInt): PostView {
+            return FfiConverterTypePostView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_post_poll(
+        it,
+        
+        FfiConverterString.lower(`question`),
+        FfiConverterSequenceString.lower(`options`),
+        FfiConverterUInt.lower(`durationSecs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Votes for option `choice` (0-based) in the poll on post `post_id`.
+     * Voting again changes the vote; votes after the poll ends are refused.
+     */
+    @Throws(HopException::class)override fun `votePoll`(`postId`: kotlin.String, `choice`: kotlin.UByte): PostView {
+            return FfiConverterTypePostView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_vote_poll(
+        it,
+        
+        FfiConverterString.lower(`postId`),
+        FfiConverterUByte.lower(`choice`),_status)
+}
+    }
+    )
+    }
     
 
     override fun `autoPubsEnabled`(): kotlin.Boolean {
@@ -3816,6 +4310,278 @@ public object FfiConverterTypeCallStats: FfiConverterRustBuffer<CallStats> {
 
 
 
+/**
+ * One row of a chat timeline. Calls (later) are a separate kind of row in
+ * the app; this is a message or a group event.
+ */
+data class ChatItemView (
+    var `id`: kotlin.String
+    , 
+    var `author`: ProfileView
+    , 
+    var `fromMe`: kotlin.Boolean
+    , 
+    var `ts`: kotlin.Long
+    , 
+    /**
+     * Current text; `None` for events and removed messages.
+     */
+    var `text`: kotlin.String?
+    , 
+    /**
+     * Group membership event ("Maya added Kenji").
+     */
+    var `event`: kotlin.String?
+    , 
+    var `reply`: ChatReplyView?
+    , 
+    var `media`: List<ChatMediaView>
+    , 
+    var `sharedPost`: SharedPostView?
+    , 
+    var `edited`: kotlin.Boolean
+    , 
+    /**
+     * Unsent by its author: show "Message removed".
+     */
+    var `removed`: kotlin.Boolean
+    , 
+    /**
+     * One per person (their latest), oldest first.
+     */
+    var `reactions`: List<ChatReactionView>
+    , 
+    /**
+     * My messages only.
+     */
+    var `tick`: ChatTick?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatItemView: FfiConverterRustBuffer<ChatItemView> {
+    override fun read(buf: ByteBuffer): ChatItemView {
+        return ChatItemView(
+            FfiConverterString.read(buf),
+            FfiConverterTypeProfileView.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalTypeChatReplyView.read(buf),
+            FfiConverterSequenceTypeChatMediaView.read(buf),
+            FfiConverterOptionalTypeSharedPostView.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeChatReactionView.read(buf),
+            FfiConverterOptionalTypeChatTick.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChatItemView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterTypeProfileView.allocationSize(value.`author`) +
+            FfiConverterBoolean.allocationSize(value.`fromMe`) +
+            FfiConverterLong.allocationSize(value.`ts`) +
+            FfiConverterOptionalString.allocationSize(value.`text`) +
+            FfiConverterOptionalString.allocationSize(value.`event`) +
+            FfiConverterOptionalTypeChatReplyView.allocationSize(value.`reply`) +
+            FfiConverterSequenceTypeChatMediaView.allocationSize(value.`media`) +
+            FfiConverterOptionalTypeSharedPostView.allocationSize(value.`sharedPost`) +
+            FfiConverterBoolean.allocationSize(value.`edited`) +
+            FfiConverterBoolean.allocationSize(value.`removed`) +
+            FfiConverterSequenceTypeChatReactionView.allocationSize(value.`reactions`) +
+            FfiConverterOptionalTypeChatTick.allocationSize(value.`tick`)
+    )
+
+    override fun write(value: ChatItemView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterTypeProfileView.write(value.`author`, buf)
+            FfiConverterBoolean.write(value.`fromMe`, buf)
+            FfiConverterLong.write(value.`ts`, buf)
+            FfiConverterOptionalString.write(value.`text`, buf)
+            FfiConverterOptionalString.write(value.`event`, buf)
+            FfiConverterOptionalTypeChatReplyView.write(value.`reply`, buf)
+            FfiConverterSequenceTypeChatMediaView.write(value.`media`, buf)
+            FfiConverterOptionalTypeSharedPostView.write(value.`sharedPost`, buf)
+            FfiConverterBoolean.write(value.`edited`, buf)
+            FfiConverterBoolean.write(value.`removed`, buf)
+            FfiConverterSequenceTypeChatReactionView.write(value.`reactions`, buf)
+            FfiConverterOptionalTypeChatTick.write(value.`tick`, buf)
+    }
+}
+
+
+
+data class ChatMediaInput (
+    /**
+     * 0 image, 1 voice note.
+     */
+    var `kind`: kotlin.UByte
+    , 
+    /**
+     * The plain bytes (encrypted here). At most ~200 KiB.
+     */
+    var `data`: kotlin.ByteArray
+    , 
+    /**
+     * "image/webp", "image/jpeg", "image/png" or "audio/mp4".
+     */
+    var `mime`: kotlin.String
+    , 
+    var `width`: kotlin.UShort
+    , 
+    var `height`: kotlin.UShort
+    , 
+    var `durationMs`: kotlin.UInt
+    , 
+    var `preview`: kotlin.ByteArray
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatMediaInput: FfiConverterRustBuffer<ChatMediaInput> {
+    override fun read(buf: ByteBuffer): ChatMediaInput {
+        return ChatMediaInput(
+            FfiConverterUByte.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChatMediaInput) = (
+            FfiConverterUByte.allocationSize(value.`kind`) +
+            FfiConverterByteArray.allocationSize(value.`data`) +
+            FfiConverterString.allocationSize(value.`mime`) +
+            FfiConverterUShort.allocationSize(value.`width`) +
+            FfiConverterUShort.allocationSize(value.`height`) +
+            FfiConverterUInt.allocationSize(value.`durationMs`) +
+            FfiConverterByteArray.allocationSize(value.`preview`)
+    )
+
+    override fun write(value: ChatMediaInput, buf: ByteBuffer) {
+            FfiConverterUByte.write(value.`kind`, buf)
+            FfiConverterByteArray.write(value.`data`, buf)
+            FfiConverterString.write(value.`mime`, buf)
+            FfiConverterUShort.write(value.`width`, buf)
+            FfiConverterUShort.write(value.`height`, buf)
+            FfiConverterUInt.write(value.`durationMs`, buf)
+            FfiConverterByteArray.write(value.`preview`, buf)
+    }
+}
+
+
+
+data class ChatMediaView (
+    /**
+     * Blob hash (64 hex chars); pass to `chat_media` / `fetch_chat_media`.
+     */
+    var `hash`: kotlin.String
+    , 
+    /**
+     * 0 image, 1 voice note, anything else: from a later version.
+     */
+    var `kind`: kotlin.UByte
+    , 
+    /**
+     * "image/webp", "image/jpeg", "image/png" or "audio/mp4".
+     */
+    var `mime`: kotlin.String
+    , 
+    var `width`: kotlin.UShort
+    , 
+    var `height`: kotlin.UShort
+    , 
+    var `durationMs`: kotlin.UInt
+    , 
+    var `size`: kotlin.UInt
+    , 
+    /**
+     * Image: tiny preview. Voice: waveform amplitudes (0..255).
+     */
+    var `preview`: kotlin.ByteArray
+    , 
+    /**
+     * The encrypted blob is on this phone.
+     */
+    var `available`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatMediaView: FfiConverterRustBuffer<ChatMediaView> {
+    override fun read(buf: ByteBuffer): ChatMediaView {
+        return ChatMediaView(
+            FfiConverterString.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterUShort.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChatMediaView) = (
+            FfiConverterString.allocationSize(value.`hash`) +
+            FfiConverterUByte.allocationSize(value.`kind`) +
+            FfiConverterString.allocationSize(value.`mime`) +
+            FfiConverterUShort.allocationSize(value.`width`) +
+            FfiConverterUShort.allocationSize(value.`height`) +
+            FfiConverterUInt.allocationSize(value.`durationMs`) +
+            FfiConverterUInt.allocationSize(value.`size`) +
+            FfiConverterByteArray.allocationSize(value.`preview`) +
+            FfiConverterBoolean.allocationSize(value.`available`)
+    )
+
+    override fun write(value: ChatMediaView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`hash`, buf)
+            FfiConverterUByte.write(value.`kind`, buf)
+            FfiConverterString.write(value.`mime`, buf)
+            FfiConverterUShort.write(value.`width`, buf)
+            FfiConverterUShort.write(value.`height`, buf)
+            FfiConverterUInt.write(value.`durationMs`, buf)
+            FfiConverterUInt.write(value.`size`, buf)
+            FfiConverterByteArray.write(value.`preview`, buf)
+            FfiConverterBoolean.write(value.`available`, buf)
+    }
+}
+
+
+
 data class ChatMessageView (
     var `id`: kotlin.String
     , 
@@ -3859,6 +4625,211 @@ public object FfiConverterTypeChatMessageView: FfiConverterRustBuffer<ChatMessag
             FfiConverterBoolean.write(value.`fromMe`, buf)
             FfiConverterString.write(value.`text`, buf)
             FfiConverterLong.write(value.`ts`, buf)
+    }
+}
+
+
+
+/**
+ * Inbox line of a chat (private or group).
+ */
+data class ChatPreview (
+    var `chat`: kotlin.String
+    , 
+    var `lastText`: kotlin.String?
+    , 
+    var `lastTs`: kotlin.Long?
+    , 
+    var `unread`: kotlin.UInt
+    , 
+    /**
+     * Tick of the last message when it is mine.
+     */
+    var `lastTick`: ChatTick?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatPreview: FfiConverterRustBuffer<ChatPreview> {
+    override fun read(buf: ByteBuffer): ChatPreview {
+        return ChatPreview(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterOptionalTypeChatTick.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChatPreview) = (
+            FfiConverterString.allocationSize(value.`chat`) +
+            FfiConverterOptionalString.allocationSize(value.`lastText`) +
+            FfiConverterOptionalLong.allocationSize(value.`lastTs`) +
+            FfiConverterUInt.allocationSize(value.`unread`) +
+            FfiConverterOptionalTypeChatTick.allocationSize(value.`lastTick`)
+    )
+
+    override fun write(value: ChatPreview, buf: ByteBuffer) {
+            FfiConverterString.write(value.`chat`, buf)
+            FfiConverterOptionalString.write(value.`lastText`, buf)
+            FfiConverterOptionalLong.write(value.`lastTs`, buf)
+            FfiConverterUInt.write(value.`unread`, buf)
+            FfiConverterOptionalTypeChatTick.write(value.`lastTick`, buf)
+    }
+}
+
+
+
+data class ChatReactionView (
+    var `emoji`: kotlin.String
+    , 
+    var `author`: ProfileView
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatReactionView: FfiConverterRustBuffer<ChatReactionView> {
+    override fun read(buf: ByteBuffer): ChatReactionView {
+        return ChatReactionView(
+            FfiConverterString.read(buf),
+            FfiConverterTypeProfileView.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChatReactionView) = (
+            FfiConverterString.allocationSize(value.`emoji`) +
+            FfiConverterTypeProfileView.allocationSize(value.`author`)
+    )
+
+    override fun write(value: ChatReactionView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`emoji`, buf)
+            FfiConverterTypeProfileView.write(value.`author`, buf)
+    }
+}
+
+
+
+/**
+ * What a reply points at.
+ */
+data class ChatReplyView (
+    var `id`: kotlin.String
+    , 
+    /**
+     * `None` when the original is not on this phone.
+     */
+    var `author`: ProfileView?
+    , 
+    /**
+     * A one-line summary ("Photo", "Voice message", the text…).
+     */
+    var `text`: kotlin.String?
+    , 
+    var `removed`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatReplyView: FfiConverterRustBuffer<ChatReplyView> {
+    override fun read(buf: ByteBuffer): ChatReplyView {
+        return ChatReplyView(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalTypeProfileView.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChatReplyView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterOptionalTypeProfileView.allocationSize(value.`author`) +
+            FfiConverterOptionalString.allocationSize(value.`text`) +
+            FfiConverterBoolean.allocationSize(value.`removed`)
+    )
+
+    override fun write(value: ChatReplyView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterOptionalTypeProfileView.write(value.`author`, buf)
+            FfiConverterOptionalString.write(value.`text`, buf)
+            FfiConverterBoolean.write(value.`removed`, buf)
+    }
+}
+
+
+
+data class ChatSendInput (
+    var `text`: kotlin.String
+    , 
+    var `replyTo`: kotlin.String?
+    , 
+    var `media`: List<ChatMediaInput>
+    , 
+    /**
+     * A post id to embed (the whole signed post goes along).
+     */
+    var `sharedPostId`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatSendInput: FfiConverterRustBuffer<ChatSendInput> {
+    override fun read(buf: ByteBuffer): ChatSendInput {
+        return ChatSendInput(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceTypeChatMediaInput.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChatSendInput) = (
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterOptionalString.allocationSize(value.`replyTo`) +
+            FfiConverterSequenceTypeChatMediaInput.allocationSize(value.`media`) +
+            FfiConverterOptionalString.allocationSize(value.`sharedPostId`)
+    )
+
+    override fun write(value: ChatSendInput, buf: ByteBuffer) {
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterOptionalString.write(value.`replyTo`, buf)
+            FfiConverterSequenceTypeChatMediaInput.write(value.`media`, buf)
+            FfiConverterOptionalString.write(value.`sharedPostId`, buf)
     }
 }
 
@@ -4264,6 +5235,147 @@ public object FfiConverterTypeInviteInfo: FfiConverterRustBuffer<InviteInfo> {
 
 
 
+data class LiveGroupCall (
+    /**
+     * The call's session (24 hex); dial members with `call_start_session` to join.
+     */
+    var `session`: kotlin.String
+    , 
+    var `video`: kotlin.Boolean
+    , 
+    /**
+     * Feed ids of the members in the call (never mine).
+     */
+    var `participants`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLiveGroupCall: FfiConverterRustBuffer<LiveGroupCall> {
+    override fun read(buf: ByteBuffer): LiveGroupCall {
+        return LiveGroupCall(
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: LiveGroupCall) = (
+            FfiConverterString.allocationSize(value.`session`) +
+            FfiConverterBoolean.allocationSize(value.`video`) +
+            FfiConverterSequenceString.allocationSize(value.`participants`)
+    )
+
+    override fun write(value: LiveGroupCall, buf: ByteBuffer) {
+            FfiConverterString.write(value.`session`, buf)
+            FfiConverterBoolean.write(value.`video`, buf)
+            FfiConverterSequenceString.write(value.`participants`, buf)
+    }
+}
+
+
+
+/**
+ * Snapshot for the "How reachable am I" screen.
+ */
+data class NetworkHealth (
+    /**
+     * Connected to a relay or any peer.
+     */
+    var `online`: kotlin.Boolean
+    , 
+    /**
+     * Live sync connections (friends, pubs, anyone).
+     */
+    var `peers`: kotlin.UInt
+    , 
+    /**
+     * Accounts I follow (hop 1).
+     */
+    var `following`: kotlin.UInt
+    , 
+    /**
+     * Friends of friends (hop 2): followed by someone I follow, not by me.
+     */
+    var `friendsOfFriends`: kotlin.UInt
+    , 
+    var `pubs`: List<PubHealth>
+    , 
+    /**
+     * Seq of my newest post or reply; None if I never posted.
+     */
+    var `latestPostSeq`: kotlin.ULong?
+    , 
+    /**
+     * Unix ms of that post.
+     */
+    var `latestPostTs`: kotlin.Long?
+    , 
+    /**
+     * Pubs known to hold that post (live connections and recorded syncs).
+     */
+    var `latestPostPubs`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNetworkHealth: FfiConverterRustBuffer<NetworkHealth> {
+    override fun read(buf: ByteBuffer): NetworkHealth {
+        return NetworkHealth(
+            FfiConverterBoolean.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterSequenceTypePubHealth.read(buf),
+            FfiConverterOptionalULong.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NetworkHealth) = (
+            FfiConverterBoolean.allocationSize(value.`online`) +
+            FfiConverterUInt.allocationSize(value.`peers`) +
+            FfiConverterUInt.allocationSize(value.`following`) +
+            FfiConverterUInt.allocationSize(value.`friendsOfFriends`) +
+            FfiConverterSequenceTypePubHealth.allocationSize(value.`pubs`) +
+            FfiConverterOptionalULong.allocationSize(value.`latestPostSeq`) +
+            FfiConverterOptionalLong.allocationSize(value.`latestPostTs`) +
+            FfiConverterUInt.allocationSize(value.`latestPostPubs`)
+    )
+
+    override fun write(value: NetworkHealth, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`online`, buf)
+            FfiConverterUInt.write(value.`peers`, buf)
+            FfiConverterUInt.write(value.`following`, buf)
+            FfiConverterUInt.write(value.`friendsOfFriends`, buf)
+            FfiConverterSequenceTypePubHealth.write(value.`pubs`, buf)
+            FfiConverterOptionalULong.write(value.`latestPostSeq`, buf)
+            FfiConverterOptionalLong.write(value.`latestPostTs`, buf)
+            FfiConverterUInt.write(value.`latestPostPubs`, buf)
+    }
+}
+
+
+
 /**
  * `pubs`: invite codes of pub servers to use as sync peers/caches.
  * `relay_mode`: "full relay" (charging + Wi-Fi): more connections, serves more.
@@ -4515,6 +5627,85 @@ public object FfiConverterTypeNotificationView: FfiConverterRustBuffer<Notificat
 
 
 
+/**
+ * A poll on a post. Counts include every vote this phone holds (votes are
+ * public feed messages); each voter's latest vote before `closes_at` counts.
+ */
+data class PollView (
+    var `question`: kotlin.String
+    , 
+    /**
+     * 2 to 4 options.
+     */
+    var `options`: List<kotlin.String>
+    , 
+    /**
+     * Votes per option, in option order.
+     */
+    var `counts`: List<kotlin.UInt>
+    , 
+    var `totalVotes`: kotlin.UInt
+    , 
+    /**
+     * Unix ms.
+     */
+    var `closesAt`: kotlin.Long
+    , 
+    var `ended`: kotlin.Boolean
+    , 
+    /**
+     * The option I voted for, if any.
+     */
+    var `myVote`: kotlin.UByte?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePollView: FfiConverterRustBuffer<PollView> {
+    override fun read(buf: ByteBuffer): PollView {
+        return PollView(
+            FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalUByte.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PollView) = (
+            FfiConverterString.allocationSize(value.`question`) +
+            FfiConverterSequenceString.allocationSize(value.`options`) +
+            FfiConverterSequenceUInt.allocationSize(value.`counts`) +
+            FfiConverterUInt.allocationSize(value.`totalVotes`) +
+            FfiConverterLong.allocationSize(value.`closesAt`) +
+            FfiConverterBoolean.allocationSize(value.`ended`) +
+            FfiConverterOptionalUByte.allocationSize(value.`myVote`)
+    )
+
+    override fun write(value: PollView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`question`, buf)
+            FfiConverterSequenceString.write(value.`options`, buf)
+            FfiConverterSequenceUInt.write(value.`counts`, buf)
+            FfiConverterUInt.write(value.`totalVotes`, buf)
+            FfiConverterLong.write(value.`closesAt`, buf)
+            FfiConverterBoolean.write(value.`ended`, buf)
+            FfiConverterOptionalUByte.write(value.`myVote`, buf)
+    }
+}
+
+
+
 data class PostView (
     var `id`: kotlin.String
     , 
@@ -4575,6 +5766,12 @@ data class PostView (
      * For replies: id of the thread's root post.
      */
     var `root`: kotlin.String?
+    , 
+    /**
+     * Set when the post is a poll (0.4). Its `question` replaces `text`,
+     * which holds the plain-text version older apps show. // feed
+     */
+    var `poll`: PollView?
     
 ){
     
@@ -4609,6 +5806,7 @@ public object FfiConverterTypePostView: FfiConverterRustBuffer<PostView> {
             FfiConverterSequenceTypeImageView.read(buf),
             FfiConverterOptionalTypeQuotedPost.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalTypePollView.read(buf),
         )
     }
 
@@ -4630,7 +5828,8 @@ public object FfiConverterTypePostView: FfiConverterRustBuffer<PostView> {
             FfiConverterLong.allocationSize(value.`sortTs`) +
             FfiConverterSequenceTypeImageView.allocationSize(value.`images`) +
             FfiConverterOptionalTypeQuotedPost.allocationSize(value.`parent`) +
-            FfiConverterOptionalString.allocationSize(value.`root`)
+            FfiConverterOptionalString.allocationSize(value.`root`) +
+            FfiConverterOptionalTypePollView.allocationSize(value.`poll`)
     )
 
     override fun write(value: PostView, buf: ByteBuffer) {
@@ -4652,6 +5851,7 @@ public object FfiConverterTypePostView: FfiConverterRustBuffer<PostView> {
             FfiConverterSequenceTypeImageView.write(value.`images`, buf)
             FfiConverterOptionalTypeQuotedPost.write(value.`parent`, buf)
             FfiConverterOptionalString.write(value.`root`, buf)
+            FfiConverterOptionalTypePollView.write(value.`poll`, buf)
     }
 }
 
@@ -4765,6 +5965,82 @@ public object FfiConverterTypeProfileView: FfiConverterRustBuffer<ProfileView> {
 
 
 /**
+ * One pub, as seen from this phone.
+ */
+data class PubHealth (
+    var `feed`: kotlin.String
+    , 
+    /**
+     * Display name from the pub's profile, if known.
+     */
+    var `name`: kotlin.String?
+    , 
+    /**
+     * Chosen automatically from the directory (not configured).
+     */
+    var `auto`: kotlin.Boolean
+    , 
+    /**
+     * A sync connection to it is open right now.
+     */
+    var `connected`: kotlin.Boolean
+    , 
+    /**
+     * Unix ms of the last finished sync, if there ever was one.
+     */
+    var `lastSyncMs`: kotlin.Long?
+    , 
+    /**
+     * Highest seq of my feed the pub is known to hold (0 = none).
+     */
+    var `mySeq`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePubHealth: FfiConverterRustBuffer<PubHealth> {
+    override fun read(buf: ByteBuffer): PubHealth {
+        return PubHealth(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PubHealth) = (
+            FfiConverterString.allocationSize(value.`feed`) +
+            FfiConverterOptionalString.allocationSize(value.`name`) +
+            FfiConverterBoolean.allocationSize(value.`auto`) +
+            FfiConverterBoolean.allocationSize(value.`connected`) +
+            FfiConverterOptionalLong.allocationSize(value.`lastSyncMs`) +
+            FfiConverterULong.allocationSize(value.`mySeq`)
+    )
+
+    override fun write(value: PubHealth, buf: ByteBuffer) {
+            FfiConverterString.write(value.`feed`, buf)
+            FfiConverterOptionalString.write(value.`name`, buf)
+            FfiConverterBoolean.write(value.`auto`, buf)
+            FfiConverterBoolean.write(value.`connected`, buf)
+            FfiConverterOptionalLong.write(value.`lastSyncMs`, buf)
+            FfiConverterULong.write(value.`mySeq`, buf)
+    }
+}
+
+
+
+/**
  * A pub this node uses.
  */
 data class PubInfo (
@@ -4829,6 +6105,11 @@ data class QuotedPost (
     var `text`: kotlin.String?
     , 
     var `ts`: kotlin.Long
+    , 
+    /**
+     * The quoted post's images (0..4), so a quote shows them too.
+     */
+    var `images`: List<ImageView>
     
 ){
     
@@ -4849,6 +6130,7 @@ public object FfiConverterTypeQuotedPost: FfiConverterRustBuffer<QuotedPost> {
             FfiConverterTypeProfileView.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterSequenceTypeImageView.read(buf),
         )
     }
 
@@ -4856,7 +6138,8 @@ public object FfiConverterTypeQuotedPost: FfiConverterRustBuffer<QuotedPost> {
             FfiConverterString.allocationSize(value.`id`) +
             FfiConverterTypeProfileView.allocationSize(value.`author`) +
             FfiConverterOptionalString.allocationSize(value.`text`) +
-            FfiConverterLong.allocationSize(value.`ts`)
+            FfiConverterLong.allocationSize(value.`ts`) +
+            FfiConverterSequenceTypeImageView.allocationSize(value.`images`)
     )
 
     override fun write(value: QuotedPost, buf: ByteBuffer) {
@@ -4864,6 +6147,7 @@ public object FfiConverterTypeQuotedPost: FfiConverterRustBuffer<QuotedPost> {
             FfiConverterTypeProfileView.write(value.`author`, buf)
             FfiConverterOptionalString.write(value.`text`, buf)
             FfiConverterLong.write(value.`ts`, buf)
+            FfiConverterSequenceTypeImageView.write(value.`images`, buf)
     }
 }
 
@@ -4954,6 +6238,79 @@ public object FfiConverterTypeSearchResults: FfiConverterRustBuffer<SearchResult
     override fun write(value: SearchResults, buf: ByteBuffer) {
             FfiConverterSequenceTypeProfileView.write(value.`people`, buf)
             FfiConverterSequenceTypePostView.write(value.`posts`, buf)
+    }
+}
+
+
+
+/**
+ * A post sent in a chat.
+ */
+data class SharedPostView (
+    var `id`: kotlin.String
+    , 
+    var `author`: ProfileView
+    , 
+    var `text`: kotlin.String
+    , 
+    var `ts`: kotlin.Long
+    , 
+    var `imageCount`: kotlin.UInt
+    , 
+    /**
+     * The author is me, someone I follow, or within 2 hops. When false the
+     * card says "From outside your network" and offers no reply or like.
+     */
+    var `inNetwork`: kotlin.Boolean
+    , 
+    /**
+     * The post is in my store, so `thread(id)` works.
+     */
+    var `held`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSharedPostView: FfiConverterRustBuffer<SharedPostView> {
+    override fun read(buf: ByteBuffer): SharedPostView {
+        return SharedPostView(
+            FfiConverterString.read(buf),
+            FfiConverterTypeProfileView.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SharedPostView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterTypeProfileView.allocationSize(value.`author`) +
+            FfiConverterString.allocationSize(value.`text`) +
+            FfiConverterLong.allocationSize(value.`ts`) +
+            FfiConverterUInt.allocationSize(value.`imageCount`) +
+            FfiConverterBoolean.allocationSize(value.`inNetwork`) +
+            FfiConverterBoolean.allocationSize(value.`held`)
+    )
+
+    override fun write(value: SharedPostView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterTypeProfileView.write(value.`author`, buf)
+            FfiConverterString.write(value.`text`, buf)
+            FfiConverterLong.write(value.`ts`, buf)
+            FfiConverterUInt.write(value.`imageCount`, buf)
+            FfiConverterBoolean.write(value.`inNetwork`, buf)
+            FfiConverterBoolean.write(value.`held`, buf)
     }
 }
 
@@ -5188,6 +6545,57 @@ public object FfiConverterTypeCallState : FfiConverterRustBuffer<CallState>{
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * Delivery state of one of my messages.
+ */
+
+enum class ChatTick {
+    
+    /**
+     * Only on this phone so far.
+     */
+    PENDING,
+    /**
+     * A pub (or another peer) has it.
+     */
+    SENT,
+    /**
+     * The recipient's phone has it (every member's, in a group).
+     */
+    DELIVERED,
+    /**
+     * The recipient opened the chat (private chats, read receipts on).
+     */
+    SEEN;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatTick: FfiConverterRustBuffer<ChatTick> {
+    override fun read(buf: ByteBuffer) = try {
+        ChatTick.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ChatTick) = 4UL
+
+    override fun write(value: ChatTick, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 
@@ -6002,6 +7410,102 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeChatReplyView: FfiConverterRustBuffer<ChatReplyView?> {
+    override fun read(buf: ByteBuffer): ChatReplyView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeChatReplyView.read(buf)
+    }
+
+    override fun allocationSize(value: ChatReplyView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeChatReplyView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ChatReplyView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeChatReplyView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeLiveGroupCall: FfiConverterRustBuffer<LiveGroupCall?> {
+    override fun read(buf: ByteBuffer): LiveGroupCall? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeLiveGroupCall.read(buf)
+    }
+
+    override fun allocationSize(value: LiveGroupCall?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeLiveGroupCall.allocationSize(value)
+        }
+    }
+
+    override fun write(value: LiveGroupCall?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeLiveGroupCall.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypePollView: FfiConverterRustBuffer<PollView?> {
+    override fun read(buf: ByteBuffer): PollView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePollView.read(buf)
+    }
+
+    override fun allocationSize(value: PollView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePollView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PollView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePollView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypePostView: FfiConverterRustBuffer<PostView?> {
     override fun read(buf: ByteBuffer): PostView? {
         if (buf.get().toInt() == 0) {
@@ -6098,6 +7602,70 @@ public object FfiConverterOptionalTypeQuotedPost: FfiConverterRustBuffer<QuotedP
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeSharedPostView: FfiConverterRustBuffer<SharedPostView?> {
+    override fun read(buf: ByteBuffer): SharedPostView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeSharedPostView.read(buf)
+    }
+
+    override fun allocationSize(value: SharedPostView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeSharedPostView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: SharedPostView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeSharedPostView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeChatTick: FfiConverterRustBuffer<ChatTick?> {
+    override fun read(buf: ByteBuffer): ChatTick? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeChatTick.read(buf)
+    }
+
+    override fun allocationSize(value: ChatTick?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeChatTick.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ChatTick?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeChatTick.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceShort: FfiConverterRustBuffer<List<kotlin.Short>> {
     override fun read(buf: ByteBuffer): List<kotlin.Short> {
         val len = buf.getInt()
@@ -6116,6 +7684,34 @@ public object FfiConverterSequenceShort: FfiConverterRustBuffer<List<kotlin.Shor
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterShort.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceUInt: FfiConverterRustBuffer<List<kotlin.UInt>> {
+    override fun read(buf: ByteBuffer): List<kotlin.UInt> {
+        val len = buf.getInt()
+        return List<kotlin.UInt>(len) {
+            FfiConverterUInt.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.UInt>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterUInt.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.UInt>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterUInt.write(it, buf)
         }
     }
 }
@@ -6154,6 +7750,90 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeChatItemView: FfiConverterRustBuffer<List<ChatItemView>> {
+    override fun read(buf: ByteBuffer): List<ChatItemView> {
+        val len = buf.getInt()
+        return List<ChatItemView>(len) {
+            FfiConverterTypeChatItemView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ChatItemView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeChatItemView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ChatItemView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeChatItemView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeChatMediaInput: FfiConverterRustBuffer<List<ChatMediaInput>> {
+    override fun read(buf: ByteBuffer): List<ChatMediaInput> {
+        val len = buf.getInt()
+        return List<ChatMediaInput>(len) {
+            FfiConverterTypeChatMediaInput.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ChatMediaInput>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeChatMediaInput.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ChatMediaInput>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeChatMediaInput.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeChatMediaView: FfiConverterRustBuffer<List<ChatMediaView>> {
+    override fun read(buf: ByteBuffer): List<ChatMediaView> {
+        val len = buf.getInt()
+        return List<ChatMediaView>(len) {
+            FfiConverterTypeChatMediaView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ChatMediaView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeChatMediaView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ChatMediaView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeChatMediaView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeChatMessageView: FfiConverterRustBuffer<List<ChatMessageView>> {
     override fun read(buf: ByteBuffer): List<ChatMessageView> {
         val len = buf.getInt()
@@ -6172,6 +7852,62 @@ public object FfiConverterSequenceTypeChatMessageView: FfiConverterRustBuffer<Li
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeChatMessageView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeChatPreview: FfiConverterRustBuffer<List<ChatPreview>> {
+    override fun read(buf: ByteBuffer): List<ChatPreview> {
+        val len = buf.getInt()
+        return List<ChatPreview>(len) {
+            FfiConverterTypeChatPreview.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ChatPreview>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeChatPreview.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ChatPreview>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeChatPreview.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeChatReactionView: FfiConverterRustBuffer<List<ChatReactionView>> {
+    override fun read(buf: ByteBuffer): List<ChatReactionView> {
+        val len = buf.getInt()
+        return List<ChatReactionView>(len) {
+            FfiConverterTypeChatReactionView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ChatReactionView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeChatReactionView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ChatReactionView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeChatReactionView.write(it, buf)
         }
     }
 }
@@ -6452,6 +8188,34 @@ public object FfiConverterSequenceTypeProfileView: FfiConverterRustBuffer<List<P
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeProfileView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypePubHealth: FfiConverterRustBuffer<List<PubHealth>> {
+    override fun read(buf: ByteBuffer): List<PubHealth> {
+        val len = buf.getInt()
+        return List<PubHealth>(len) {
+            FfiConverterTypePubHealth.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PubHealth>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePubHealth.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PubHealth>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePubHealth.write(it, buf)
         }
     }
 }

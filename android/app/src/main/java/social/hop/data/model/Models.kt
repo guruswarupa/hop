@@ -79,6 +79,8 @@ data class QuotedPost(
     /** Null when the post was deleted (tombstone). */
     val text: String?,
     val ts: Long,
+    /** The quoted post's images, shown in the quote card. */
+    val images: List<PostImage> = emptyList(),
 )
 
 data class Post(
@@ -111,6 +113,8 @@ data class Post(
     val parent: QuotedPost? = null,
     /** Thread root id, for replies. */
     val root: MsgId? = null,
+    /** 0.4: set when the post is a poll. */
+    val poll: Poll? = null, // feed
 ) {
     /** Pagination cursor: pass the smallest value of a page as `beforeTs`. */
     val cursorTs: Long get() = sortTs ?: repostTs ?: ts
@@ -346,3 +350,15 @@ object Limits {
     const val CALL_FRAME_SAMPLES = 960
     const val CALL_SAMPLE_RATE = 48_000
 }
+
+// calls: a group call running without me (0.4) ------------------------------------------
+
+/**
+ * A group call that other members say is running. [participants] are feed ids of the members
+ * in it (never mine). Join by dialling each of them in [session].
+ */
+data class LiveGroupCall(
+    val session: String,
+    val video: Boolean,
+    val participants: List<FeedId>,
+)

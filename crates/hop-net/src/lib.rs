@@ -12,6 +12,7 @@ mod blob;
 pub mod call;
 mod conn;
 mod dialer;
+pub mod presence;
 mod shared;
 
 use std::net::SocketAddr;
@@ -165,6 +166,8 @@ pub enum NetEvent {
     BlobReady { hash: [u8; 32] },
     /// A call changed state.
     Call(CallInfo),
+    /// chat: `peer` has seen my messages up to `seq` of my feed (ephemeral).
+    Seen { peer: PublicKey, seq: u64 },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -200,6 +203,8 @@ impl Net {
                 hop_proto::wire::ALPN.to_vec(),
                 hop_proto::blob::ALPN.to_vec(),
                 hop_proto::call::ALPN.to_vec(),
+                // calls: group-call presence (0.4)
+                hop_proto::call::PRESENCE_ALPN.to_vec(),
             ])
             .address_lookup(lookup.clone());
         builder = match &cfg.relay {
@@ -308,6 +313,12 @@ impl Net {
         self.shared.group_sent(members, raw);
     }
 
+    /// chat: tells `author` (ephemerally) that I have seen their messages up
+    /// to `seq` of their feed. Delivered now or on the next connection.
+    pub fn send_seen(&self, author: PublicKey, seq: u64) {
+        self.shared.send_seen(author, seq);
+    }
+
     /// Download a blob from whoever has it (`hints`: likely holders).
     /// `NetEvent::BlobReady` follows on success.
     pub fn fetch_blob(&self, hash: [u8; 32], max_size: u32, hints: Vec<PublicKey>) {
@@ -382,6 +393,17 @@ impl Net {
 
     pub fn call_stats(&self, id: &str) -> Result<CallStatsSnapshot, String> {
         self.shared.call_stats(&call_id(id)?)
+    }
+
+    /// Asks the other members of group `gid` whether a call is running in it (blocks for up to
+    /// [`presence::PRESENCE_TIMEOUT`] plus a dial). See [`presence`].
+    /// The future owns what it needs, so the caller can let go of the `Net` while it runs.
+    pub fn call_probe_group(
+        &self,
+        gid: hop_proto::group::GroupId,
+    ) -> impl std::future::Future<Output = Option<presence::LiveSession>> + Send + use<> {
+        let shared = self.shared.clone();
+        async move { shared.probe_group_call(gid).await }
     }
 
     /// My current addresses, for invites.

@@ -194,8 +194,14 @@ jobs:
     # Every check must pass. Pubs is judged by its "ok" output rather than its
     # result: one of its two macOS builds may be cancelled when GitHub has no
     # runner for it, while the other supplies the archives (pub-build.yml).
+    # always(), not !cancelled(): a cancelled macOS job inside Pubs counts as
+    # cancelled for the jobs that need it, which skipped Release even though
+    # the Intel fallback built the archives. The checks below still require
+    # every needed job to have succeeded. Trade-off: cancelling the run by hand
+    # does not stop a Release that is ready to start; cancel before Pubs ends,
+    # or delete the draft release afterwards.
     if: >-
-      ${{ !cancelled() && needs.plan.outputs.mode != 'none'
+      ${{ always() && needs.plan.outputs.mode != 'none'
           && needs.plan.result == 'success' && needs.rust.result == 'success'
           && needs.android.result == 'success' && needs.scripts.result == 'success'
           && needs.pubs.outputs.ok == 'true' }}
@@ -286,6 +292,13 @@ jobs:
           chmod 600 "$dir/release.jks" "$dir/keystore.properties"
           echo "HOP_KEYSTORE_PROPERTIES=$dir/keystore.properties" >> "$GITHUB_ENV"
 
+      # Credits in Settings -> About & support. A failed lookup keeps the
+      # committed list rather than failing the release.
+      - name: Contributors (contributors.sh)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/contributors.sh || echo "::warning::contributors.sh failed; the APK keeps the committed contributors.json"
+
       # SKIP_CORE=1: the core above, instead of building it again. The
       # bindings are the committed ones, which the Android job checked match
       # this core.
@@ -333,6 +346,9 @@ jobs:
           fi
           mkdir -p dist
           cp "$apk" "dist/hop-$VERSION.apk"
+          # For F-Droid's update check (fdroid/social.hop.yml, UpdateCheckData):
+          # the code can't be derived from the tag by a regex.
+          printf 'versionName=%s\nversionCode=%s\n' "$VERSION" "$code" > dist/version.txt
 
       - uses: actions/download-artifact@v4
         with:
@@ -349,11 +365,11 @@ jobs:
           (cd pub && sha256sum -c SHA256SUMS)
           cp pub/*.tar.gz pub/*.zip dist/
           scripts/make-sums.sh dist
-          expected="$(printf '%s\n' "hop-$VERSION.apk" SHA256SUMS \
+          expected="$(printf '%s\n' "hop-$VERSION.apk" SHA256SUMS version.txt \
             "hop-pub-$VERSION-"{linux-arm64,linux-armv7,linux-x86_64,macos-arm64,macos-x86_64}.tar.gz \
             "hop-pub-$VERSION-windows-x86_64.zip" | LC_ALL=C sort)"
           [[ "$(ls -1 dist | LC_ALL=C sort)" == "$expected" ]] || { echo "::error::unexpected asset set"; ls -l dist; exit 1; }
-          [[ "$(wc -l < dist/SHA256SUMS)" -eq 7 ]] || { echo "::error::SHA256SUMS should list 7 files"; exit 1; }
+          [[ "$(wc -l < dist/SHA256SUMS)" -eq 8 ]] || { echo "::error::SHA256SUMS should list 8 files"; exit 1; }
           (cd dist && sha256sum -c SHA256SUMS)
           tar -xzf "dist/hop-pub-$VERSION-linux-x86_64.tar.gz" -C "$RUNNER_TEMP"
           [[ "$("$RUNNER_TEMP/hop-pub-$VERSION-linux-x86_64/hop-pub" --version)" == "hop-pub $VERSION" ]]

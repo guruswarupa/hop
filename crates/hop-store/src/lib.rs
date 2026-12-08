@@ -5,9 +5,11 @@
 //! so a failure leaves the store unchanged. The store never panics on input.
 
 pub mod blobs;
+mod chat;
 mod graph;
 mod groups;
 mod ingest;
+pub mod polls; // feed
 mod schema;
 mod views;
 
@@ -20,8 +22,10 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use ingest::{apply, head_tx, index_content, record_fork};
 
 pub use blobs::BlobStore;
+pub use chat::{Ack, ChatEntry, ChatKey, EntryKind, ResolvedItem, Tick, resolve, tick};
 pub use graph::Hops;
 pub use groups::{GroupEvent, GroupState};
+pub use polls::{PollRow, PollVoteRow}; // feed
 pub use rusqlite;
 
 #[derive(Debug, thiserror::Error)]
@@ -74,6 +78,9 @@ pub struct Ingested {
     pub group: Option<[u8; 16]>,
     /// That message made me a member of the group.
     pub group_joined: bool,
+    /// chat: attachments of a new 0.4 chat message from someone else:
+    /// (blake3 hash of the encrypted blob, size).
+    pub chat_media: Vec<([u8; 32], u32)>,
 }
 
 /// Notification kinds (stored as integers).
@@ -240,6 +247,7 @@ impl Store {
         };
         store.migrate()?;
         store.reindex_extensions()?;
+        store.reindex_chat()?;
         store.conn.execute_batch(
             "CREATE TEMP TABLE IF NOT EXISTS scope (feed BLOB PRIMARY KEY) WITHOUT ROWID;",
         )?;
@@ -275,7 +283,9 @@ impl Store {
     /// Messages stored as opaque `Dm` content by an older version (0.1 kept
     /// 0.2 extension content it could not read) are indexed once now.
     fn reindex_extensions(&mut self) -> Result<()> {
-        const KEY: &str = "reindexed_ext_v2";
+        // v4 (feed): 0.4 polls. Running again is harmless: only rows still
+        // stored as opaque `Dm` are read.
+        const KEY: &str = "reindexed_ext_v4";
         if self.meta_get(KEY)?.is_some() {
             return Ok(());
         }
@@ -310,6 +320,7 @@ impl Store {
                 profile_changed: false,
                 group: None,
                 group_joined: false,
+                chat_media: Vec::new(),
             };
             index_content(
                 &tx,
@@ -333,6 +344,70 @@ impl Store {
         tx.commit()?;
         if n > 0 {
             tracing::info!("indexed {n} messages with 0.2 content stored by an older version");
+        }
+        Ok(())
+    }
+
+    /// chat: 0.4 chat envelopes stored by 0.3 (which kept them as unreadable
+    /// DMs and group messages) are indexed once now.
+    fn reindex_chat(&mut self) -> Result<()> {
+        const KEY: &str = "reindexed_chat_v4";
+        if self.meta_get(KEY)?.is_some() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        let rows: Vec<(Vec<u8>, i64)> = {
+            let mut st = tx.prepare(
+                "SELECT raw, received_at FROM messages WHERE kind IN (?1, ?2)
+                 AND id NOT IN (SELECT id FROM chat_items) ORDER BY author, seq",
+            )?;
+            st.query_map(
+                params![
+                    ContentKind::Dm as u8 as i64,
+                    ContentKind::GroupMsg as u8 as i64
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?
+            .collect::<rusqlite::Result<_>>()?
+        };
+        let mut n = 0;
+        for (raw, received_at) in rows {
+            let Ok(msg) = Message::decode(&raw) else {
+                continue;
+            };
+            let mut out = Ingested {
+                author: msg.author,
+                seq: msg.seq,
+                id: msg.id,
+                kind: msg.content.kind(),
+                new: true,
+                graph_changed: false,
+                notified: false,
+                dm_with: None,
+                images: Vec::new(),
+                profile_changed: false,
+                group: None,
+                group_joined: false,
+                chat_media: Vec::new(),
+            };
+            if ingest::index_chat(
+                &tx,
+                &self.me,
+                self.my_pk,
+                &msg,
+                msg.ts.min(received_at),
+                &mut out,
+            )? {
+                n += 1;
+            }
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+            params![KEY, &b"1"[..]],
+        )?;
+        tx.commit()?;
+        if n > 0 {
+            tracing::info!("indexed {n} chat messages stored by an older version");
         }
         Ok(())
     }
@@ -533,6 +608,8 @@ impl Store {
             "DELETE FROM blocks WHERE author = ?1",
             "DELETE FROM profiles WHERE feed = ?1",
             "DELETE FROM feeds WHERE feed = ?1",
+            "DELETE FROM polls WHERE author = ?1",     // feed
+            "DELETE FROM poll_votes WHERE voter = ?1", // feed
         ] {
             tx.execute(sql, [f])?;
         }

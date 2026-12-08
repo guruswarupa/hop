@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
@@ -217,7 +218,9 @@ fun HopTopBar(
                     Spacer(Modifier.width(12.dp))
                 }
                 Box(Modifier.weight(1f), contentAlignment = if (centered) Alignment.Center else Alignment.CenterStart) {
-                    if (titleContent != null) {
+                    if (centered) {
+                        // Centred titles sit over the whole bar (below), not in the space the buttons leave.
+                    } else if (titleContent != null) {
                         titleContent()
                     } else if (title != null) {
                         Text(
@@ -233,6 +236,21 @@ fun HopTopBar(
                 actions()
                 Spacer(Modifier.width(4.dp))
             }
+            if (centered) {
+                Box(Modifier.align(Alignment.Center)) {
+                    if (titleContent != null) {
+                        titleContent()
+                    } else if (title != null) {
+                        Text(
+                            title,
+                            style = HopTheme.type.headline.copy(fontSize = androidx.compose.ui.unit.TextUnit(17f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                            color = c.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
         if (showDivider) Hairline()
     }
@@ -245,6 +263,8 @@ fun HopTabs(
     selected: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** Optional test tag for each tab, in order. */
+    tags: List<String>? = null,
 ) {
     val c = HopTheme.colors
     Column(modifier.fillMaxWidth().background(c.background)) {
@@ -257,7 +277,8 @@ fun HopTabs(
                     Modifier
                         .weight(1f)
                         .height(46.dp)
-                        .clickable(remember { MutableInteractionSource() }, null, role = Role.Tab) { onSelect(i) },
+                        .clickable(remember { MutableInteractionSource() }, null, role = Role.Tab) { onSelect(i) }
+                        .then(tags?.getOrNull(i)?.let { Modifier.testTag(it) } ?: Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(

@@ -27,7 +27,8 @@ import social.hop.service.SyncController
  */
 class AppContainer(
     val context: Context?,
-    val backend: HopBackend,
+    /** The real backend; the UI reads it through [backend] (feed: local moderation). */
+    backend: HopBackend,
     val prefs: Prefs,
     /** True when [backend] is the in-memory demo network. */
     val isDemo: Boolean,
@@ -42,11 +43,25 @@ class AppContainer(
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    // feed: appearance, bookmarks, drafts, muted words and blocks, kept on this phone.
+    val feedLocal: social.hop.data.feed.FeedLocalStore =
+        context?.let { social.hop.data.feed.FeedLocalStore.persistent(it, scope) } ?: social.hop.data.feed.FeedLocalStore()
+
+    /** Everything the UI reads, with blocked accounts and muted words filtered out (feed). */
+    val backend: HopBackend = social.hop.data.feed.FilteredBackend(backend, feedLocal)
+
+    /** The backend without local filtering (e.g. to reach FakeBackend's test hooks). */
+    val rawBackend: HopBackend get() = (backend as social.hop.data.feed.FilteredBackend).inner
+
     /** Replies already seen in the feed (they load folded). */
     val seen: SeenStore = seenStore ?: context?.let { DataStoreSeenStore(it, scope) } ?: MemorySeenStore()
 
     /** Decoded post images and the full-screen viewer. */
     val images = ImageStore(backend, scope).also { it.start() }
+    // links: link cards' metadata and pictures, and display names for @mentions.
+    val links = social.hop.links.LinkPreviews(context, prefs, scope)
+    val mentions = social.hop.links.MentionDirectory(this.backend, scope, clock).also { it.start() }
+
     val session = Session(backend, prefs) { applyMediaSettings(); syncDefaultPubs() }
 
     /** Default pubs (baked list, refreshed daily from GitHub). Not in demo mode. */
@@ -88,7 +103,7 @@ class AppContainer(
         runCatching { backend.setAutoDownloadNetwork(s.autoDownloadNetwork) }
         network?.let { runCatching { backend.setNetworkMetered(it.metered.value) } }
     }
-    /** In-app updates from GitHub Releases. */
+    /** In-app updates from GitHub Releases (never checked in F-Droid builds: BuildConfig.UPDATER). */
     val updates: social.hop.update.UpdateManager = run {
         val store = updateStore ?: context?.let { social.hop.update.PrefsUpdateStore(it) } ?: social.hop.update.MemoryUpdateStore()
         val feed = social.hop.BuildConfig.UPDATE_FEED_URL
@@ -96,7 +111,7 @@ class AppContainer(
             ?: if (feed.isNotEmpty()) social.hop.update.UrlReleaseSource(feed)
             else social.hop.update.GitHubReleaseSource(social.hop.update.UpdateManager.REPO, store, clock)
         social.hop.update.UpdateManager(context, source, store, scope, social.hop.BuildConfig.VERSION_NAME, clock).also {
-            if (context != null || releaseSource != null) it.checkIfDue()
+            if (social.hop.BuildConfig.UPDATER && (context != null || releaseSource != null)) it.checkIfDue()
         }
     }
 
@@ -119,6 +134,19 @@ class AppContainer(
      * Onboarding or the invite screen picks it up and pre-fills it.
      */
     val pendingInvite = MutableStateFlow<String?>(null)
+
+    // chat: per-chat mute and pin, kept on this phone.
+    val chatPrefs: social.hop.data.ChatPrefs by lazy {
+        context?.let { social.hop.data.DataStoreChatPrefs(it, scope) } ?: social.hop.data.MemoryChatPrefs()
+    }
+
+    // ---- growth -------------------------------------------------------------
+
+    /** Text or pictures shared into Hop, waiting on the share screen (held through onboarding). */
+    val shareInbox = MutableStateFlow<social.hop.share.SharePayload?>(null) // growth
+
+    /** A share the person chose to post: the composer picks it up once. */
+    val shareDraft = MutableStateFlow<social.hop.share.SharePayload?>(null) // growth
 }
 
 /** Opens the node exactly once per process, whoever asks first (UI, worker, service). */

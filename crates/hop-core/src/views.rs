@@ -6,7 +6,7 @@ use hop_proto::{MsgId, PublicKey, names};
 use hop_store::{BlobStore, Hops, PostRow, Store};
 
 use crate::HopError;
-use crate::types::{ImageView, PostView, ProfileView, QuotedPost};
+use crate::types::{ImageView, PollView, PostView, ProfileView, QuotedPost};
 
 pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -83,21 +83,7 @@ impl<'a> Ctx<'a> {
             Some(p) => self.quoted(p)?,
             None => None,
         };
-        let images = if row.deleted {
-            Vec::new()
-        } else {
-            self.store.post_images(&row.id)?
-        };
-        let images = images
-            .into_iter()
-            .map(|m| ImageView {
-                hash: hex(&m.hash),
-                width: m.width,
-                height: m.height,
-                available: self.blobs.has(&m.hash),
-                preview: m.preview,
-            })
-            .collect();
+        let images = self.images(row)?;
         Ok(PostView {
             id: row.id.to_msg_id(),
             author: self.profile(&row.author)?,
@@ -123,7 +109,55 @@ impl<'a> Ctx<'a> {
             images,
             parent,
             root: row.root.or(row.reply_to).map(|r| r.to_msg_id()),
+            poll: if row.deleted {
+                None
+            } else {
+                self.poll(&row.id)? // feed
+            },
         })
+    }
+
+    // feed: the poll on a post, counted without blocked voters.
+    pub fn poll(&self, post: &MsgId) -> Result<Option<PollView>, HopError> {
+        let Some(p) = self.store.poll(post)? else {
+            return Ok(None);
+        };
+        let votes: Vec<_> = self
+            .store
+            .poll_votes(post)?
+            .into_iter()
+            .filter(|v| !self.blocked.contains(&v.voter))
+            .collect();
+        let current = hop_store::polls::current_votes(p.options.len(), p.closes_at, &votes);
+        let counts = hop_store::polls::tally(p.options.len(), p.closes_at, &votes);
+        Ok(Some(PollView {
+            question: p.question,
+            total_votes: counts.iter().sum(),
+            counts,
+            options: p.options,
+            closes_at: p.closes_at,
+            ended: hop_proto::now_ms() > p.closes_at,
+            my_vote: current.get(&self.me).copied(),
+        }))
+    }
+
+    /// A post's images (none once deleted), with whether each blob is here yet.
+    fn images(&self, row: &PostRow) -> Result<Vec<ImageView>, HopError> {
+        if row.deleted {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .store
+            .post_images(&row.id)?
+            .into_iter()
+            .map(|m| ImageView {
+                hash: hex(&m.hash),
+                width: m.width,
+                height: m.height,
+                available: self.blobs.has(&m.hash),
+                preview: m.preview,
+            })
+            .collect())
     }
 
     fn quoted(&self, id: &MsgId) -> Result<Option<QuotedPost>, HopError> {
@@ -138,6 +172,7 @@ impl<'a> Ctx<'a> {
             author: self.profile(&q.author)?,
             text: if q.deleted { None } else { q.text.clone() },
             ts: q.ts,
+            images: self.images(&q)?,
         }))
     }
 

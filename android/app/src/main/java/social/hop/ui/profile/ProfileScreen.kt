@@ -70,6 +70,7 @@ import social.hop.ui.components.HopIconButton
 import social.hop.ui.components.HopIcons
 import social.hop.ui.components.HopMenu
 import social.hop.ui.components.HopMenuItem
+import social.hop.ui.components.HopSheet
 import social.hop.ui.components.HopTabs
 import social.hop.ui.components.HopTopBar
 import social.hop.ui.components.PillButton
@@ -118,7 +119,8 @@ class ProfileViewModel(container: AppContainer, private val feedArg: String?) : 
                 val me = backend.me()
                 val f = feed ?: me.feed
                 feed = f
-                val p = if (f == me.feed) me else backend.profile(f)
+                val p = (if (f == me.feed) me else backend.profile(f))
+                    .let { it.copy(blocked = it.blocked || container.feedLocal.isBlocked(it.feed)) } // feed: local blocks
                 val status = runCatching { backend.status() }.getOrNull()
                 val network = status?.let { (it.feeds - me.followingCount - 1).coerceAtLeast(0) } ?: 0
                 ProfileState(profile = p, me = me, networkSize = network, loading = false)
@@ -144,12 +146,23 @@ class ProfileViewModel(container: AppContainer, private val feedArg: String?) : 
         }
     }
 
+    // feed: blocking is local (no public Block message): unfollow, then hide them
+    // everywhere and refuse their messages and calls. Unblocking also lifts a
+    // block published by an older version of Hop.
     fun toggleBlock() {
         val p = _state.value.profile ?: return
         viewModelScope.launch {
-            runCatching { if (p.blocked) backend.unblock(p.feed) else backend.block(p.feed) }
+            runCatching {
+                if (p.blocked) {
+                    container.feedLocal.unblock(p.feed)
+                    if (backend.profile(p.feed).blocked) backend.unblock(p.feed)
+                } else {
+                    container.feedLocal.block(p.feed)
+                    if (p.iFollow) backend.unfollow(p.feed)
+                }
+            }
                 .onSuccess {
-                    container.toast(if (p.blocked) "Unblocked ${p.name}" else "Blocked. Your phone stops carrying their posts.")
+                    container.toast(if (p.blocked) "Unblocked ${p.name}" else "Blocked. You won't see ${p.name} anywhere, and their messages and calls won't reach you.")
                     load(silent = true)
                 }
                 .onFailure { e -> container.toast(e.friendly()) }
@@ -252,7 +265,7 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
             title = { Text("Block ${p?.name}?", style = HopTheme.type.title, color = c.text) },
             text = {
                 Text(
-                    "Your phone will stop carrying their posts and you won't see them anywhere. They aren't told.",
+                    "You'll unfollow them, and you won't see their posts, replies or notifications. Their messages and calls won't reach you. This stays on your phone; they aren't told.",
                     style = HopTheme.type.callout, color = c.secondary,
                 )
             },
@@ -280,6 +293,9 @@ private fun ProfileHeader(
     onFollowers: () -> Unit,
 ) {
     val c = HopTheme.colors
+    val haptics = rememberHaptics()
+    var reachSheet by remember { mutableStateOf(false) }
+    if (reachSheet && me != null) ReachSheet(p, me, networkSize, onDismiss = { reachSheet = false })
     Column(Modifier.fillMaxWidth()) {
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.page).padding(top = 8.dp, bottom = Space.l)) {
         Row(verticalAlignment = Alignment.Top) {
@@ -333,34 +349,20 @@ private fun ProfileHeader(
         Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
             Count(p.followingCount, "Following", onFollowing)
             Count(p.followersCount, if (p.followersCount == 1) "Follower" else "Followers", onFollowers)
-            if (!p.isMe) HopBadge(p.hop)
+            if (me != null && !p.blocked && (p.isMe || p.hop != null)) {
+                HopBadge(
+                    p.hop ?: 0,
+                    label = if (p.isMe) "Your reach" else null,
+                    onClick = { haptics.select(); reachSheet = true },
+                    modifier = Modifier.testTag("hops-chip"),
+                )
+            } else if (!p.isMe) {
+                HopBadge(p.hop)
+            }
         }
         if (p.blocked) {
             Spacer(Modifier.height(Space.m))
             Text("You blocked this person. Their posts aren't stored or shown.", style = HopTheme.type.callout, color = c.secondary)
-        }
-        if (me != null && !p.blocked && (p.isMe || p.hop != null)) {
-            Spacer(Modifier.height(Space.l))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, c.hairline, RoundedCornerShape(16.dp))
-                    .padding(Space.l),
-            ) {
-                ReachDiagram(
-                    centerSeed = me.avatarSeed,
-                    hop1 = me.followingCount,
-                    hop2 = networkSize,
-                    highlightHop = if (p.isMe) null else p.hop,
-                    highlightSeed = if (p.isMe) null else p.avatarSeed,
-                    diagramSize = 96.dp,
-                    caption = when {
-                        p.isMe -> "Your posts travel this far, phone to phone."
-                        p.hop == 1 -> "${p.name.substringBefore(' ')}'s posts come straight from their phone to yours."
-                        else -> "A friend's phone carries ${p.name.substringBefore(' ')}'s posts to yours."
-                    },
-                )
-            }
         }
     }
     Hairline()
@@ -380,4 +382,36 @@ private fun Count(n: Int, label: String, onClick: () -> Unit) {
         color = HopTheme.colors.secondary,
         modifier = Modifier.clickable(remember { MutableInteractionSource() }, null, onClick = onClick).padding(vertical = 4.dp),
     )
+}
+
+/** What the hops chip opens: the reach diagram with where this person sits, and why. */
+@Composable
+private fun ReachSheet(p: Profile, me: Profile, networkSize: Int, onDismiss: () -> Unit) {
+    val c = HopTheme.colors
+    val first = p.name.substringBefore(' ')
+    HopSheet(onDismiss, tag = "hops-sheet") {
+        Text(
+            when {
+                p.isMe -> "Your reach"
+                p.hop == 1 -> "1 hop away"
+                else -> "${p.hop} hops away"
+            },
+            style = HopTheme.type.title,
+            color = c.text,
+        )
+        Spacer(Modifier.height(Space.l))
+        ReachDiagram(
+            centerSeed = me.avatarSeed,
+            hop1 = me.followingCount,
+            hop2 = networkSize,
+            highlightHop = if (p.isMe) null else p.hop,
+            highlightSeed = if (p.isMe) null else p.avatarSeed,
+            diagramSize = 112.dp,
+            caption = when {
+                p.isMe -> "Your posts travel this far, phone to phone."
+                p.hop == 1 -> "$first's posts come straight from their phone to yours."
+                else -> "A friend's phone carries $first's posts to yours."
+            },
+        )
+    }
 }

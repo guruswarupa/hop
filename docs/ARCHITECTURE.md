@@ -277,6 +277,8 @@ fn call_stats(call_id) -> CallStats { rtt_ms: u32, loss_pct: f32, jitter_ms: f32
 // Group calls (a mesh of 1:1 calls sharing a session)
 fn call_new_session(group_id: String) -> String    // 24 hex: first 8 bytes of the group id ‖ 4 random bytes; I must be a member
 fn call_start_session(feed: String, video: bool, session: String) -> String /* call_id */
+fn call_probe_group(group_id: String) -> Option<LiveGroupCall>   // 0.4: asks the other members (hop/callq/1, ≤ ~6 s)
+  LiveGroupCall { session: String, video: bool, participants: Vec<String> /* feeds in the call, never mine */ }
 
 HopEvent gains:
   ProfilesChanged { feeds: Vec<String> }
@@ -286,7 +288,9 @@ HopEvent gains:
 CallState = Outgoing | Ringing | Incoming | Connecting | Active | Ended { reason: String }
   // Kotlin: sealed class CallState (Ended is a data class); the event is HopEvent.CallState with `state: uniffi.hop.CallState`
   // reasons: "hangup" (I ended), "ended" (peer ended), "declined", "busy", "no answer" (caller, 45 s),
-  //          "missed" (callee: caller gave up or 45 s), "unreachable", "refused", "connection lost"
+  //          "missed" (callee: caller gave up or 45 s), "unreachable", "refused", "connection lost",
+  //          "not following" (0.4, both sides: a 1:1 call between people who don't follow each other;
+  //          the callee gets only this Ended event, never Incoming)
 ```
 
 Calls: one live call per node (a second `call_start` fails; offers during a call
@@ -294,7 +298,10 @@ get Busy), except that the legs of one group call (same session) may be live
 together. A group-call leg, outgoing or incoming, is only allowed with someone
 who, like me, is a current member of the group the session names, in a group of
 at most 4; anything else fails with `Invalid` or is refused without ringing. `call_start` fails with `Invalid` for feeds outside my replication set
-or blocked; incoming calls from such feeds are refused without ringing. Media
+or blocked; incoming calls from such feeds are refused without ringing. An incoming
+one-to-one call (no session) also needs mutual follows (I follow the caller and the
+caller follows me); otherwise it is refused without ringing and ends "not following"
+on both sides (group-call legs are exempt: membership is the check). Media
 flows once the state is `Active`; audio/video sent before is dropped. The media
 listener is called from a dedicated thread per call.
 
@@ -315,6 +322,48 @@ Implementation notes and deviations from the original 0.2 draft:
   messages are counted in `GroupView.unread`, like DMs.
 - Pubs (`hop-pub`) fetch and serve every image of the feeds they replicate,
   with their own cache limit (`--image-cache-mb`, default 2048).
+
+### Chat (0.4)
+
+A chat id is the peer's feed id (`@…`) for a private chat or the group id (32
+hex chars). Groups and private chats share one timeline API; the 0.3 calls
+(`messages`, `send_message`, `group_messages`, …) still work.
+
+```
+fn chat_messages(chat: String, limit: u32) -> Vec<ChatItemView>   // oldest first, resolved; marks read (+ Seen)
+fn chat_send(chat: String, input: ChatSendInput { text, reply_to, media: Vec<ChatMediaInput>, shared_post_id })
+    -> ChatItemView                                                // plain text goes out in the 0.3 format
+fn chat_react(chat, message_id, emoji)    // "" removes; one per person
+fn chat_edit(chat, message_id, text)      fn chat_unsend(chat, message_id)
+fn chat_media(hash) -> Option<Vec<u8>>    // decrypted, if on this phone
+fn fetch_chat_media(hash)                 // ImageReady { hash } follows
+fn chat_previews() -> Vec<ChatPreview { chat, last_text, last_ts, unread, last_tick }>
+fn set_read_receipts(on: bool)  fn read_receipts() -> bool       // default off
+fn voice_note_max_ms() -> u32   fn chat_media_max_bytes() -> u32
+
+ChatItemView { id, author, from_me, ts, text?, event?, reply: Option<ChatReplyView>,
+               media: Vec<ChatMediaView>, shared_post: Option<SharedPostView { …, in_network, held }>,
+               edited, removed, reactions: Vec<ChatReactionView { emoji, author }>,
+               tick: Option<ChatTick { Pending | Sent | Delivered | Seen }> }
+```
+
+Ticks change without a new message: `MessagesChanged` / `GroupsChanged` fire
+when a peer's acknowledged position of my feed moves. See PROTOCOL.md
+"0.4 chat bodies". Records live in `hop-core/src/chat.rs` (not `types.rs`).
+
+### Polls (0.4)
+
+```
+fn post_poll(question: String, options: Vec<String>, duration_secs: u32) -> PostView  // 2..=4 options, 5 min..=7 days
+fn vote_poll(post_id: String, choice: u8) -> PostView                                // latest vote counts; refused once ended
+PostView.poll: Option<PollView { question, options: Vec<String>, counts: Vec<u32>, total_votes: u32,
+                                 closes_at: i64 /* unix ms */, ended: bool, my_vote: Option<u8> }>
+```
+
+A poll is a plain post (readable on every version) plus a `Poll` extension
+message; votes are `PollVote` extension messages. When `poll` is set, show
+`poll.question` instead of `text` (the plain-text version). See PROTOCOL.md
+"0.4 polls" for the wire format and why older apps and pubs keep replicating.
 
 ### Pubs (0.2)
 
@@ -340,10 +389,32 @@ Default pubs come from `pubs.json` at the repository root
 refreshed at most daily from GitHub (app: `DefaultPubs`, with ETag; CLI and
 `hop-pub`: cached in the data dir, `HOP_PUBS_URL` overrides the URL). The app
 joins every default pub when an identity is created and on each start adds
-newly listed ones; a default the user removed stays removed. Settings → Pubs
+newly listed ones; a default the user removed stays removed. Settings → Network & data → Pubs
 shows Default, Auto and Added-by-you pubs. `hop-pub` joins the default pubs
 unless `--no-default-pubs`. See PROTOCOL.md "Pubs" for joins, pinning and the
 directory.
+
+### Network health (0.4)
+
+```
+// HopNode
+fn network_health() -> NetworkHealth {
+    online: bool, peers: u32,
+    following: u32,              // hop 1
+    friends_of_friends: u32,     // hop 2 (pub follow edges ignored, as everywhere)
+    pubs: Vec<PubHealth { feed, name: Option<String>, auto: bool, connected: bool,
+                          last_sync_ms: Option<i64>,  // last finished sync round with that pub
+                          my_seq: u64 }>,             // highest seq of my feed the pub is known to hold
+    latest_post_seq: Option<u64>, latest_post_ts: Option<i64>,  // my newest post or reply
+    latest_post_pubs: u32,       // pubs holding it (live connection or last recorded sync)
+}
+```
+
+Cheap enough to poll every few seconds: one hop-graph query, two indexed post
+lookups and one meta row per pub. When a pub finishes answering a Hello
+(`NetEvent::SyncDone`) the core records the time and the seq of my feed it
+holds in `meta` (`pub_sync:<feed id>`, 16 bytes), rewriting an unchanged
+record at most once a minute. The app shows it in Settings → Network & data → How reachable am I.
 
 Counts (likes, replies, reposts) are computed from the feeds this node holds, so
 they are local views, as in any decentralized network.
@@ -365,3 +436,35 @@ Logging: on Android the core sends `tracing` output to logcat under the tag `hop
 - `HopService`: foreground service (`specialUse`) runs the node. Modes: Full relay
   (charging + Wi-Fi), Light sync (WorkManager every 15 min), Always on (opt-in).
 - minSdk 26, targetSdk 35, ABIs arm64-v8a + x86_64 (emulator).
+
+### Settings (`ui/settings`)
+
+The top-level screen is the profile (opens Account), a search box, and short groups of
+categories; each category is its own screen at `settings/{section}`
+(`SettingsRoutes.SECTION`). Technical details live only under Advanced, so the other
+screens stay in plain language.
+
+```
+Settings
+├── Account            profile (name, photo, @handle) · Edit profile · Backup words
+├── Privacy & safety   Read receipts · [Link previews] · Who can call you · Muted words · Blocked accounts
+├── Notifications      Notifications permission (13+) · Incoming calls full screen (14+) · Muted chats
+├── Appearance         Theme (System / Light / Dark) · Colours (palette)
+├── Network & data     Sync mode · Run in the background · Pubs (list, add, community pubs)
+│                      · How reachable am I · Storage
+├── Bookmarks, Drafts  open their lists directly
+├── About & support    Version and updates · How Hop works · Credits (contributors) · GitHub · Host a pub · Licences
+└── Advanced           This node (status, peers, feeds, messages, relay) · Node id · Developer (debug builds)
+```
+
+- Every row is built from `SettingsComponents.kt` (`SettingsHeader`, `SettingsNavRow`,
+  `SettingsSwitchRow`, `SettingsChoiceRow`, `SettingsActionRow`, `SettingsValueRow`,
+  `SettingsDestructiveRow`, `SettingsFootnote`, `SettingsWarningCard`): one padding, one
+  type scale, hairlines between groups.
+- `SettingsIndex` lists the categories and every row with search keywords; the search box
+  filters it (`SettingsIndexTest`). A new row gets an index entry in the same change.
+- The backup words sit behind a warning card, are masked and blurred until tapped, and the
+  screen is `FLAG_SECURE` while they are shown.
+- Credits come from `assets/contributors.json`, written by `scripts/contributors.sh` (bots
+  and AI assistants removed) and refreshed by the release job before each build. Nothing
+  is fetched at runtime.

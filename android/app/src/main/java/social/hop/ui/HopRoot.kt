@@ -22,6 +22,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -147,7 +150,14 @@ fun HopRoot(
     /** Forces reduced motion; UI tests pass true so looping animations never block idling. */
     reducedMotion: Boolean? = null,
 ) {
-    HopTheme(reducedMotion = reducedMotion) {
+    // feed: Settings > Appearance, applied at once.
+    val look by container.feedLocal.state.collectAsStateWithLifecycle()
+    val dark = when (look.themeMode) {
+        social.hop.ui.theme.ThemeMode.System -> androidx.compose.foundation.isSystemInDarkTheme()
+        social.hop.ui.theme.ThemeMode.Light -> false
+        social.hop.ui.theme.ThemeMode.Dark -> true
+    }
+    HopTheme(darkTheme = dark, reducedMotion = reducedMotion, palette = look.palette) {
         CompositionLocalProvider(LocalAppContainer provides container) {
             val controller = rememberNavController()
             val navigator = remember(controller) { Navigator(controller) }
@@ -206,12 +216,14 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
     val callMinimized by container.calls.minimized.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().background(c.background).semantics { testTagsAsResourceId = true }) {
         Column(Modifier.fillMaxSize()) {
-            AnimatedVisibility(call != null && callMinimized && call?.ended == false, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            val callBarShown = call != null && callMinimized && call?.ended == false
+            AnimatedVisibility(callBarShown, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 val last = remember { mutableStateOf(call) }
                 if (call != null) last.value = call
                 last.value?.let { social.hop.ui.call.ReturnToCallBar(it) { container.calls.minimized.value = false } }
             }
-            SharedTransitionLayout(Modifier.weight(1f)) {
+            // The call bar already pads for the status bar; screens below must not pad again.
+            SharedTransitionLayout(Modifier.weight(1f).then(if (callBarShown) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
                 CompositionLocalProvider(LocalSharedScope provides this) {
                     NavHost(
                         navController = nav.controller,
@@ -293,8 +305,9 @@ private fun NavGraphBuilder.graph() {
         listOf(
             navArgument("replyTo") { type = NavType.StringType; nullable = true; defaultValue = null },
             navArgument("quote") { type = NavType.StringType; nullable = true; defaultValue = null },
+            navArgument("draft") { type = NavType.StringType; nullable = true; defaultValue = null }, // feed
         ),
-    ) { ComposeScreen(it.arguments?.getString("replyTo"), it.arguments?.getString("quote")) }
+    ) { ComposeScreen(it.arguments?.getString("replyTo"), it.arguments?.getString("quote"), it.arguments?.getString("draft")) }
     screen(Routes.FOLLOWS, listOf(navArgument("feed") { type = NavType.StringType }, navArgument("which") { type = NavType.StringType })) {
         FollowsScreen(it.arguments!!.getString("feed")!!, it.arguments!!.getString("which")!!)
     }
@@ -304,6 +317,11 @@ private fun NavGraphBuilder.graph() {
     }
     screen(Routes.INVITE) { InviteScreen() }
     screen(Routes.SETTINGS) { SettingsScreen() }
+    // settings: one category of Settings, and everyone in Credits.
+    screen(social.hop.ui.settings.SettingsRoutes.SECTION, listOf(navArgument("section") { type = NavType.StringType })) { // settings
+        social.hop.ui.settings.SettingsSectionScreen(it.arguments?.getString("section"))
+    }
+    screen(social.hop.ui.settings.SettingsRoutes.CONTRIBUTORS) { social.hop.ui.settings.ContributorsScreen() } // settings
     screen(Routes.EDIT_PROFILE) { EditProfileScreen() }
     screen(Routes.NEW_MESSAGE) { NewMessageScreen() }
     screen(Routes.GUIDELINES) { GuidelinesScreen() }
@@ -312,6 +330,20 @@ private fun NavGraphBuilder.graph() {
     screen(Routes.GROUP, listOf(navArgument("id") { type = NavType.StringType })) { social.hop.ui.messages.GroupChatScreen(it.arguments!!.getString("id")!!) }
     screen(Routes.GROUP_INFO, listOf(navArgument("id") { type = NavType.StringType })) { social.hop.ui.messages.GroupInfoScreen(it.arguments!!.getString("id")!!) }
     screen(Routes.GROUP_ADD, listOf(navArgument("id") { type = NavType.StringType })) { social.hop.ui.messages.GroupAddScreen(it.arguments!!.getString("id")!!) }
+    // chat
+    screen(Routes.SHARE_TO_CHAT, listOf(navArgument("post") { type = NavType.StringType })) { social.hop.ui.messages.ShareToChatScreen(it.arguments!!.getString("post")!!) }
+
+    screen(GrowthRoutes.SHARE) { social.hop.ui.share.ShareScreen() } // growth
+    screen(GrowthRoutes.NETWORK) { social.hop.ui.network.NetworkScreen() } // growth
+    // feed
+    screen(Routes.BOOKMARKS) { social.hop.ui.feed.BookmarksScreen() }
+    screen(Routes.DRAFTS) { social.hop.ui.feed.DraftsScreen() }
+    screen(Routes.MUTED_WORDS) { social.hop.ui.feed.MutedWordsScreen() }
+    screen(Routes.BLOCKED) { social.hop.ui.feed.BlockedScreen() }
+    // links
+    screen(Routes.BROWSER, listOf(navArgument("url") { type = NavType.StringType; nullable = true; defaultValue = null })) {
+        social.hop.ui.browser.BrowserScreen(it.arguments?.getString("url").orEmpty())
+    }
 }
 
 private fun NavGraphBuilder.screen(

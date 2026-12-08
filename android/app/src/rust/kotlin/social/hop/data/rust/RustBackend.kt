@@ -213,6 +213,8 @@ class RustBackend(
     override suspend fun callSetMuted(callId: String, muted: Boolean) = call { RustV02.callSetMuted(this, callId, muted) }
     override suspend fun callSetCamera(callId: String, on: Boolean) = call { RustV02.callSetCamera(this, callId, on) }
     override suspend fun callStats(callId: String): CallStats = call { RustV02.callStats(this, callId) }
+    // calls
+    override suspend fun callProbeGroup(groupId: String): social.hop.data.model.LiveGroupCall? = call { RustV02.callProbeGroup(this, groupId) }
 
     // Media frames: called from the audio/codec threads, so no dispatcher hop; errors are dropped.
     override fun callSendAudio(callId: String, pcm: ShortArray) {
@@ -262,6 +264,45 @@ class RustBackend(
     override suspend fun removePub(feed: FeedId) = call { removePub(feed) }
     override suspend fun setAutoPubs(on: Boolean) = call { setAutoPubs(on) }
     override suspend fun autoPubsEnabled(): Boolean = call { autoPubsEnabled() }
+
+    // chat ---- 0.4 chat (mapped in RustChat; older bindings fall back to the 0.3 text API) ----
+
+    override suspend fun chatMessages(chat: String, limit: Int): List<social.hop.data.model.ChatItem> =
+        if (RustChat.AVAILABLE) call { RustChat.messages(this, chat, limit) } else super.chatMessages(chat, limit)
+
+    override suspend fun chatSend(chat: String, input: social.hop.data.model.ChatSend): social.hop.data.model.ChatItem =
+        if (RustChat.AVAILABLE) call { RustChat.send(this, chat, input) } else super.chatSend(chat, input)
+
+    override suspend fun chatReact(chat: String, messageId: String, emoji: String) = call { RustChat.react(this, chat, messageId, emoji) }
+    override suspend fun chatEdit(chat: String, messageId: String, text: String) = call { RustChat.edit(this, chat, messageId, text) }
+    override suspend fun chatUnsend(chat: String, messageId: String) = call { RustChat.unsend(this, chat, messageId) }
+    override suspend fun chatMedia(hash: String): ByteArray? = call { RustChat.media(this, hash) }
+    override suspend fun fetchChatMedia(hash: String) = call { RustChat.fetchMedia(this, hash) }
+    override suspend fun chatPreviews(): List<social.hop.data.model.ChatPreview> = call { RustChat.previews(this) }
+    override suspend fun setReadReceipts(on: Boolean) = call { RustChat.setReadReceipts(this, on) }
+    override suspend fun readReceipts(): Boolean = call { RustChat.readReceipts(this) }
+
+    // ---- growth: network health --------------------------------------------
+
+    override suspend fun networkHealth(): social.hop.data.model.NetworkHealth = call { // growth
+        val h = networkHealth()
+        social.hop.data.model.NetworkHealth(
+            online = h.online,
+            peers = h.peers.toInt(),
+            following = h.following.toInt(),
+            friendsOfFriends = h.friendsOfFriends.toInt(),
+            pubs = h.pubs.map {
+                social.hop.data.model.PubHealth(it.feed, it.name, it.auto, it.connected, it.lastSyncMs, it.mySeq.toLong())
+            },
+            latestPostSeq = h.latestPostSeq?.toLong(),
+            latestPostTs = h.latestPostTs,
+            latestPostPubs = h.latestPostPubs.toInt(),
+        )
+    }
+    // ---- 0.4: polls (feed; mapped in RustFeed) ----
+    override suspend fun postPoll(question: String, options: List<String>, durationSecs: Int): Post =
+        call { RustFeed.postPoll(this, question, options, durationSecs) }
+    override suspend fun votePoll(postId: MsgId, choice: Int): Post = call { RustFeed.votePoll(this, postId, choice) }
 
     // ---- plumbing --------------------------------------------------------
 
@@ -315,7 +356,7 @@ internal fun ProfileView.toApp() = Profile(
     blocked = blocked,
 ).let { RustV02.profileExtras(it, this) }
 
-internal fun CoreQuoted.toApp() = QuotedPost(id = id, author = author.toApp(), text = text, ts = ts)
+internal fun CoreQuoted.toApp() = RustV02.quotedExtras(QuotedPost(id = id, author = author.toApp(), text = text, ts = ts), this)
 
 internal fun PostView.toApp() = Post(
     id = id,

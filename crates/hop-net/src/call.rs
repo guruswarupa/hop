@@ -4,6 +4,7 @@
 //! caller                                    callee
 //!   connect(hop/call/1), open bi ──Offer──►  (refused unless caller is in
 //!                                ◄─Ringing─   the replication set, not blocked;
+//!                                             a 1:1 offer also needs mutual follows;
 //!                                             Busy if already in a call)
 //!                         (user accepts) ◄─Accept{video}─
 //!   Ping ─►  ◄─ Pong          both: Connecting → Active on first ping/pong
@@ -52,7 +53,13 @@ const KEYFRAME_REQUEST_GAP: Duration = Duration::from_millis(500);
 /// from two directions while the mesh forms.
 const MAX_CALLS_INBOUND_PENDING: usize = 8;
 /// Most people in one group call, counting yourself (the app's limit too).
-const MAX_GROUP_CALL: usize = 4;
+pub(crate) const MAX_GROUP_CALL: usize = 4;
+/// End reason (both sides) of a one-to-one call refused because the two people don't follow
+/// each other. The callee closes the connection with [`CLOSE_NOT_FOLLOWING`] and this reason;
+/// builds older than 0.4 don't look at the code and end the call "refused".
+pub const NOT_FOLLOWING: &str = "not following";
+/// Connection close code for [`NOT_FOLLOWING`] (3 is "refused", 5 "busy").
+const CLOSE_NOT_FOLLOWING: u32 = 6;
 
 /// Where call media goes (implemented by the app layer).
 pub trait MediaSink: Send + Sync {
@@ -217,6 +224,8 @@ pub(crate) struct Call {
 pub(crate) struct Calls {
     map: Mutex<HashMap<CallId, Arc<Call>>>,
     sink: RwLock<Option<Arc<dyn MediaSink>>>,
+    /// Presence questions being answered right now (bounded; see `presence`).
+    pub(crate) presence_inflight: std::sync::atomic::AtomicUsize,
 }
 
 impl Call {
@@ -446,9 +455,67 @@ impl Shared {
         }
     }
 
+    /// What this node can tell `asker` about a live call in the group whose id starts with
+    /// `prefix` (the presence protocol). Only a member of that group, like me, learns anything.
+    /// Participants: me, if I am in the call (any leg I placed or picked up), everyone on a leg
+    /// that is up or coming up, and anyone ringing me (they are in it).
+    pub(crate) fn live_session(
+        &self,
+        prefix: &[u8; SESSION_GROUP_BYTES],
+        asker: &PublicKey,
+    ) -> hop_proto::call::SessionAnswer {
+        use hop_proto::call::SessionAnswer;
+        let legs: Vec<(String, PublicKey, CallPhase, bool)> = lock(&self.calls.map)
+            .values()
+            .filter_map(|c| {
+                let s = c.session.as_ref()?;
+                if session_group_prefix(s).as_ref() != Some(prefix) {
+                    return None;
+                }
+                let info = lock(&c.info);
+                (!matches!(info.phase, CallPhase::Ended(_)))
+                    .then(|| (s.clone(), c.peer, info.phase.clone(), info.video))
+            })
+            .collect();
+        // Live legs always share one session (see `busy_for`).
+        let Some(session) = legs.first().map(|l| l.0.clone()) else {
+            return SessionAnswer::none();
+        };
+        if !self.session_allows(&session, asker) {
+            return SessionAnswer::none();
+        }
+        let mut participants: Vec<[u8; 32]> = Vec::new();
+        if legs.iter().any(|l| l.2 != CallPhase::Incoming) {
+            participants.push(self.me.0);
+        }
+        for (_, peer, phase, _) in &legs {
+            let in_call = matches!(
+                phase,
+                CallPhase::Active | CallPhase::Connecting | CallPhase::Incoming
+            );
+            if in_call && !participants.contains(&peer.0) {
+                participants.push(peer.0);
+            }
+        }
+        participants.truncate(hop_proto::call::MAX_PARTICIPANTS);
+        SessionAnswer {
+            video: legs.iter().any(|l| l.3),
+            session: Some(session),
+            participants,
+        }
+    }
+
     /// Calls are only allowed with feeds in my replication set that I have not blocked.
     pub(crate) fn may_call(&self, peer: &PublicKey) -> bool {
         *peer != self.me && self.wants_feed(peer) && !self.store().is_blocked(peer).unwrap_or(true)
+    }
+
+    /// A one-to-one call needs both of us to follow the other. Group-call legs don't: members
+    /// chose to be in the group, and [`Shared::session_allows`] checks membership instead.
+    pub(crate) fn takes_calls_from(&self, peer: &PublicKey) -> bool {
+        let store = self.store();
+        store.follows(&self.me, peer).unwrap_or(false)
+            && store.follows(peer, &self.me).unwrap_or(false)
     }
 
     fn update_call(&self, call: &Call, f: impl FnOnce(&mut CallInfo)) {
@@ -837,10 +904,14 @@ impl Shared {
                 Ok(Some(Signal::End { .. })) => return self.end_call(&call, "ended", None),
                 Ok(Some(_)) => {}
                 Ok(None) | Err(_) => {
-                    let reason = if conn.close_reason().is_some() {
-                        "refused"
-                    } else {
-                        "connection lost"
+                    let reason = match conn.close_reason() {
+                        Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
+                            if c.error_code == CLOSE_NOT_FOLLOWING.into() =>
+                        {
+                            NOT_FOLLOWING
+                        }
+                        Some(_) => "refused",
+                        None => "connection lost",
                     };
                     return self.end_call(&call, reason, None);
                 }
@@ -889,6 +960,24 @@ impl Shared {
             // past the busy check that lets legs of one group call in together.
             tracing::info!(peer = ?remote, "group call offer from outside the group refused");
             conn.close(3u32.into(), b"refused");
+            return;
+        }
+        if session.is_none() && !self.takes_calls_from(&remote) {
+            // In my network but not a mutual follow: never ring. The app hears of it (an Ended
+            // event that was never Incoming) so it can note the missed call; the caller ends
+            // "not following" (0.4) or "refused" (older builds), never left hanging.
+            tracing::info!(peer = ?remote, "call from someone who is not a mutual follow refused");
+            self.emit(NetEvent::Call(CallInfo {
+                call_id: call_id_str(&id),
+                peer: remote,
+                phase: CallPhase::Ended(NOT_FOLLOWING.into()),
+                video,
+                remote_muted: false,
+                remote_camera_on: false,
+                outgoing: false,
+                session: None,
+            }));
+            conn.close(CLOSE_NOT_FOLLOWING.into(), NOT_FOLLOWING.as_bytes());
             return;
         }
         if self.busy_for(session.as_deref()) || self.call(&id).is_some() {

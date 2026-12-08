@@ -14,7 +14,7 @@ object Routes {
     const val ME = "me"
     const val THREAD = "thread/{id}?key={key}"
     const val PROFILE = "profile/{feed}?key={key}"
-    const val COMPOSE = "compose?replyTo={replyTo}&quote={quote}"
+    const val COMPOSE = "compose?replyTo={replyTo}&quote={quote}&draft={draft}" // feed: draft
     const val FOLLOWS = "follows/{feed}/{which}"
     const val CHAT = "chat/{feed}"
     const val SEARCH = "search?q={q}"
@@ -29,13 +29,22 @@ object Routes {
     const val GROUP_INFO = "groupInfo/{id}"
     const val GROUP_ADD = "groupAdd/{id}"
     const val CALL = "call"
+    // feed
+    const val BOOKMARKS = "bookmarks"
+    const val DRAFTS = "drafts"
+    const val MUTED_WORDS = "mutedWords"
+    const val BLOCKED = "blocked"
 
     val tabs = setOf(HOME, DISCOVER, NOTIFICATIONS, MESSAGES, ME)
 
     fun thread(id: String, key: String? = null) = "thread/${Uri.encode(id)}" + (key?.let { "?key=${Uri.encode(it)}" } ?: "")
     fun profile(feed: String, key: String? = null) = "profile/${Uri.encode(feed)}" + (key?.let { "?key=${Uri.encode(it)}" } ?: "")
-    fun compose(replyTo: String? = null, quote: String? = null): String {
-        val params = listOfNotNull(replyTo?.let { "replyTo=${Uri.encode(it)}" }, quote?.let { "quote=${Uri.encode(it)}" })
+    fun compose(replyTo: String? = null, quote: String? = null, draft: String? = null): String {
+        val params = listOfNotNull(
+            replyTo?.let { "replyTo=${Uri.encode(it)}" },
+            quote?.let { "quote=${Uri.encode(it)}" },
+            draft?.let { "draft=${Uri.encode(it)}" }, // feed
+        )
         return "compose" + if (params.isEmpty()) "" else "?" + params.joinToString("&")
     }
     fun follows(feed: String, which: String) = "follows/${Uri.encode(feed)}/$which"
@@ -44,6 +53,14 @@ object Routes {
     fun group(id: String) = "group/${Uri.encode(id)}"
     fun groupInfo(id: String) = "groupInfo/${Uri.encode(id)}"
     fun groupAdd(id: String) = "groupAdd/${Uri.encode(id)}"
+
+    // chat: pick a chat to send a post to.
+    const val SHARE_TO_CHAT = "shareToChat/{post}"
+    fun shareToChat(post: String) = "shareToChat/${Uri.encode(post)}"
+
+    // links: the sandboxed in-app browser for links in posts and chats.
+    const val BROWSER = "browser?url={url}"
+    fun browser(url: String) = "browser?url=${Uri.encode(url)}"
 }
 
 /** Typed navigation helpers over the NavController. */
@@ -77,6 +94,7 @@ class Navigator(val controller: NavHostController) {
     fun chat(feed: String) = go(Routes.chat(feed))
     fun search(q: String) = go(Routes.search(q))
     fun group(id: String) = go(Routes.group(id))
+    fun browser(url: String) = controller.navigate(Routes.browser(url)) // links
 
     fun toMain() {
         controller.navigate(Routes.HOME) {
@@ -92,3 +110,14 @@ class Navigator(val controller: NavHostController) {
 }
 
 val LocalNavigator = staticCompositionLocalOf<Navigator> { error("No navigator") }
+
+// ---- growth -----------------------------------------------------------------
+
+/** Routes added in 0.4 for sharing into Hop and network health. Registered in HopRoot. */
+object GrowthRoutes { // growth
+    /** Content shared from another app: post it or send it in a chat. */
+    const val SHARE = "share"
+
+    /** "How reachable am I", from Settings. */
+    const val NETWORK = "network"
+}

@@ -83,10 +83,15 @@ internal object RustV02 {
 
     fun profileExtras(p: Profile, v: ProfileView): Profile = p.copy(avatarImage = v.avatarImage)
 
+    fun quotedExtras(q: social.hop.data.model.QuotedPost, v: uniffi.hop.QuotedPost): social.hop.data.model.QuotedPost = q.copy(
+        images = v.images.map { PostImage(it.hash, it.width.toInt(), it.height.toInt(), it.preview, it.available) },
+    )
+
     fun postExtras(p: Post, v: PostView): Post = p.copy(
         images = v.images.map { PostImage(it.hash, it.width.toInt(), it.height.toInt(), it.preview, it.available) },
         parent = v.parent?.toApp(),
         root = v.root,
+        poll = RustFeed.poll(v), // feed
     )
 
     // ---- profile photo ---------------------------------------------------------
@@ -185,6 +190,10 @@ internal object RustV02 {
             direct = it.direct,
         )
     }
+
+    // calls: group-call presence (0.4)
+    fun callProbeGroup(n: HopNode, groupId: String): social.hop.data.model.LiveGroupCall? =
+        n.callProbeGroup(groupId)?.let { social.hop.data.model.LiveGroupCall(it.session, it.video, it.participants) }
 
     fun callSendAudio(n: HopNode, callId: String, pcm: ShortArray) = n.callSendAudio(callId, pcm.asList())
     fun callSendVideo(n: HopNode, callId: String, frame: ByteArray, keyframe: Boolean, tsUs: Long) =

@@ -65,6 +65,7 @@ import social.hop.ui.components.HopMenuItem
 import social.hop.ui.components.HopTopBar
 import social.hop.ui.components.PostActions
 import social.hop.ui.components.PostBody
+import social.hop.ui.components.wantsLinkCard
 import social.hop.ui.components.PostRow
 import social.hop.ui.components.QuoteCard
 import social.hop.ui.components.shared
@@ -197,7 +198,8 @@ private fun FocalPost(post: Post, actions: PostActions, sharedKey: String?, conn
             if (post.replyToHandle != null && !connectAbove) {
                 Text("Replying to @${post.replyToHandle}", style = HopTheme.type.caption, color = c.secondary, modifier = Modifier.padding(bottom = 4.dp))
             }
-            if (post.text != "" || post.images.isEmpty()) PostBody(post.text, actions.mention, large = true)
+            if (post.text != "" || post.images.isEmpty()) PostBody(post.poll?.question ?: post.text, actions.mention, large = true, linkCard = post.wantsLinkCard) // feed; links: card
+            post.poll?.let { social.hop.ui.feed.PollCard(post, it) } // feed
             if (post.images.isNotEmpty() && post.text != null) {
                 Spacer(Modifier.height(Space.m))
                 social.hop.ui.components.PostImages(post.images, postId = post.id)
@@ -239,6 +241,7 @@ private fun FocalPost(post: Post, actions: PostActions, sharedKey: String?, conn
                 Modifier.testTag("focal-like"),
             ) { haptics.tick(); actions.like(post) }
             BigAction(HopIcons.Share, "Share", c.secondary) { actions.share(post) }
+            social.hop.ui.feed.BookmarkAction(post, size = 22.dp, touch = 48.dp) // feed
         }
         Hairline()
     }

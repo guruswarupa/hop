@@ -35,6 +35,8 @@ class CallNotifications(private val context: Context) {
             )
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
+            // Who is calling shows on the lock screen, as for any phone call.
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
             // No setSilent(true): NotificationCompat implements it with a "silent" group and
@@ -71,6 +73,31 @@ class CallNotifications(private val context: Context) {
             .setContentIntent(PendingIntent.getActivity(context, 31, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .build()
         post(call.callId.hashCode(), n)
+    }
+
+    /**
+     * Someone who isn't a mutual follow tried to call: a quiet note (no sound, low priority) that
+     * opens their profile, where Follow back is.
+     */
+    fun triedToCall(caller: Profile) {
+        if (!allowed()) return
+        createChannels(context)
+        val intent = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(MainActivity.EXTRA_ROUTE, social.hop.ui.Routes.profile(caller.feed))
+        val n = NotificationCompat.Builder(context, CHANNEL_MISSED)
+            .setSmallIcon(R.drawable.ic_stat_hop)
+            .setColor(ACCENT)
+            .setContentTitle(caller.name)
+            .setContentText(CallGate.triedToCall(caller))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(CallGate.triedToCall(caller)))
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
+            .setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(context, 32, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .build()
+        post(("tried-" + caller.feed).hashCode(), n)
     }
 
     /** Callers check [allowed] first; the permission can still be revoked in between. */

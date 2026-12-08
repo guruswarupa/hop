@@ -49,6 +49,7 @@ internal object RustV02 {
 
     fun profileExtras(p: Profile, v: ProfileView): Profile = p
     fun postExtras(p: Post, v: PostView): Post = p
+    fun quotedExtras(q: social.hop.data.model.QuotedPost, v: uniffi.hop.QuotedPost): social.hop.data.model.QuotedPost = q
 
     fun setAvatar(n: HopNode, image: ByteArray?): Unit = old()
     fun postWithImages(n: HopNode, text: String, replyTo: String?, quote: String?, images: List<ImageInput>): Post =
@@ -76,6 +77,7 @@ internal object RustV02 {
     fun callSetMuted(n: HopNode, callId: String, muted: Boolean): Unit = old()
     fun callSetCamera(n: HopNode, callId: String, on: Boolean): Unit = old()
     fun callStats(n: HopNode, callId: String): CallStats = old()
+    fun callProbeGroup(n: HopNode, groupId: String): social.hop.data.model.LiveGroupCall? = null
     fun callSendAudio(n: HopNode, callId: String, pcm: ShortArray) = Unit
     fun callSendVideo(n: HopNode, callId: String, frame: ByteArray, keyframe: Boolean, tsUs: Long) = Unit
     fun callRequestKeyframe(n: HopNode, callId: String) = Unit
