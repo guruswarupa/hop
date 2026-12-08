@@ -1,0 +1,205 @@
+package social.hop.ui
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import social.hop.AppContainer
+import social.hop.data.AppSettings
+import social.hop.data.MemoryPrefs
+import social.hop.data.fake.FakeBackend
+import social.hop.ui.compose.ComposeViewModel
+import social.hop.ui.discover.DiscoverViewModel
+import social.hop.ui.home.HomeViewModel
+import social.hop.ui.messages.ChatViewModel
+import social.hop.ui.notifications.NotificationsViewModel
+import social.hop.ui.onboarding.OnboardingStep
+import social.hop.ui.onboarding.OnboardingViewModel
+import social.hop.ui.profile.ProfileViewModel
+import social.hop.ui.thread.ThreadViewModel
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+    private lateinit var backend: FakeBackend
+    private lateinit var container: AppContainer
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+        backend = FakeBackend({ 1_765_190_000_000L }, dispatcher = dispatcher, startOnboarded = true)
+        container = AppContainer(null, backend, MemoryPrefs(AppSettings(onboardingDone = true)), isDemo = true, clock = { 1_765_190_000_000L })
+    }
+
+    @After
+    fun tearDown() = Dispatchers.resetMain()
+
+    @Test
+    fun homeLoadsBothTabsAndPaginates() = runTest(dispatcher) {
+        val vm = HomeViewModel(container)
+        advanceUntilIdle()
+        val first = vm.following.state.value
+        assertFalse(first.loading)
+        assertEquals(20, first.items.size)
+        assertTrue(vm.network.state.value.items.isNotEmpty())
+        vm.following.loadMore()
+        advanceUntilIdle()
+        val more = vm.following.state.value
+        assertTrue(more.items.size > 20)
+        assertEquals(more.items.size, more.items.map { it.rowKey }.toSet().size)
+    }
+
+    @Test
+    fun likeIsOptimisticAndPersists() = runTest(dispatcher) {
+        val vm = HomeViewModel(container)
+        advanceUntilIdle()
+        val post = vm.following.state.value.items.first { !it.likedByMe }
+        vm.toggleLike(post)
+        // Optimistic: visible before the backend has run.
+        val local = vm.following.state.value.items.first { it.id == post.id }
+        assertTrue(local.likedByMe)
+        assertEquals(post.likeCount + 1, local.likeCount)
+        advanceUntilIdle()
+        assertTrue(backend.thread(post.id).post.likedByMe)
+        vm.toggleLike(local)
+        advanceUntilIdle()
+        assertFalse(backend.thread(post.id).post.likedByMe)
+    }
+
+    @Test
+    fun composeSendsAndMarksJustPosted() = runTest(dispatcher) {
+        val vm = ComposeViewModel(container, null, null)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.canSend)
+        vm.onText("x".repeat(501))
+        assertFalse(vm.state.value.canSend)
+        vm.onText("First post on Hop")
+        assertTrue(vm.state.value.canSend)
+        vm.send()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.sent)
+        val id = container.justPosted.value
+        assertNotNull(id)
+        assertEquals("First post on Hop", backend.homeTimeline(1).first().text)
+        val home = HomeViewModel(container)
+        advanceUntilIdle()
+        assertEquals(id, home.following.state.value.items.first().id)
+        home.trailFinished()
+        assertNull(container.justPosted.value)
+    }
+
+    @Test
+    fun replyShowsInThread() = runTest(dispatcher) {
+        val target = backend.homeTimeline(5).first { it.repostedBy == null }
+        val compose = ComposeViewModel(container, target.id, null)
+        advanceUntilIdle()
+        assertEquals(target.id, compose.state.value.replyTo?.id)
+        compose.onText("Nice one")
+        compose.send()
+        advanceUntilIdle()
+        val thread = ThreadViewModel(container, target.id)
+        advanceUntilIdle()
+        assertTrue(thread.state.value.thread!!.replies.any { it.text == "Nice one" })
+    }
+
+    @Test
+    fun threadLikeUpdatesFocalPost() = runTest(dispatcher) {
+        val target = backend.homeTimeline(5).first { !it.likedByMe }
+        val vm = ThreadViewModel(container, target.id)
+        advanceUntilIdle()
+        vm.toggleLike(vm.state.value.thread!!.post)
+        assertTrue(vm.state.value.thread!!.post.likedByMe)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.thread!!.post.likedByMe)
+    }
+
+    @Test
+    fun discoverFollowsSuggestion() = runTest(dispatcher) {
+        val vm = DiscoverViewModel(container, null)
+        advanceUntilIdle()
+        val s = vm.state.value.suggestions
+        assertTrue(s.isNotEmpty())
+        assertTrue(s.first().via.isNotEmpty())
+        vm.follow(s.first().person)
+        assertTrue(vm.state.value.suggestions.first().person.iFollow)
+        advanceUntilIdle()
+        assertEquals(1, backend.profile(s.first().person.feed).hop)
+    }
+
+    @Test
+    fun discoverSearchDebounces() = runTest(dispatcher) {
+        val vm = DiscoverViewModel(container, null)
+        advanceUntilIdle()
+        vm.onQuery("tram")
+        advanceUntilIdle()
+        assertTrue(vm.state.value.results!!.posts.isNotEmpty())
+        vm.onQuery("")
+        advanceUntilIdle()
+        assertNull(vm.state.value.results)
+    }
+
+    @Test
+    fun chatSendsMessage() = runTest(dispatcher) {
+        val maya = backend.feedOf("maya")
+        val vm = ChatViewModel(container, maya)
+        advanceUntilIdle()
+        val before = vm.state.value.messages.size
+        vm.onDraft("See you Sunday")
+        vm.send()
+        assertEquals("", vm.state.value.draft)
+        advanceUntilIdle()
+        assertEquals(before + 1, vm.state.value.all.size)
+        assertEquals("See you Sunday", vm.state.value.all.last().text)
+        assertTrue(vm.state.value.all.last().fromMe)
+    }
+
+    @Test
+    fun profileFollowToggle() = runTest(dispatcher) {
+        val kenji = backend.feedOf("kenji")
+        val vm = ProfileViewModel(container, kenji)
+        advanceUntilIdle()
+        assertEquals(2, vm.state.value.profile!!.hop)
+        vm.toggleFollow()
+        assertTrue(vm.state.value.profile!!.iFollow)
+        advanceUntilIdle()
+        assertEquals(1, vm.state.value.profile!!.hop)
+        assertTrue(vm.posts.state.value.items.isNotEmpty())
+    }
+
+    @Test
+    fun notificationsMarkedReadButStillHighlighted() = runTest(dispatcher) {
+        val vm = NotificationsViewModel(container)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.items.isNotEmpty())
+        assertTrue(backend.notifications(100).all { it.read })
+    }
+
+    @Test
+    fun onboardingCreateThenSkip() = runTest(dispatcher) {
+        val fresh = FakeBackend({ 1_765_190_000_000L }, dispatcher = dispatcher)
+        val prefs = MemoryPrefs()
+        val c = AppContainer(null, fresh, prefs, isDemo = true)
+        val vm = OnboardingViewModel(c)
+        vm.create()
+        advanceUntilIdle()
+        assertEquals(OnboardingStep.Reveal, vm.state.value.step)
+        assertNotNull(vm.state.value.me)
+        vm.go(OnboardingStep.Invite)
+        vm.accept(vm.demoInvite())
+        advanceUntilIdle()
+        assertTrue(vm.state.value.done)
+        assertTrue(prefs.current().onboardingDone)
+        assertNotNull(vm.state.value.inviter)
+    }
+}
