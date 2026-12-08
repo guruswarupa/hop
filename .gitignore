@@ -9,3 +9,4 @@ android/.idea
 android/app/src/main/jniLibs
 *.keystore
 !android/debug-shared.keystore
+__pycache__/
