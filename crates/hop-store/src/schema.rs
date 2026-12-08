@@ -1,9 +1,10 @@
 //! Schema migrations. Each entry is applied once, in order, inside a transaction,
 //! and recorded in `schema_migrations`. Never edit an applied migration: append.
 
-pub const MIGRATIONS: &[(i64, &str)] = &[(
-    1,
-    r#"
+pub const MIGRATIONS: &[(i64, &str)] = &[
+    (
+        1,
+        r#"
 CREATE TABLE feeds (
     feed      BLOB PRIMARY KEY,
     head_seq  INTEGER NOT NULL,
@@ -154,4 +155,37 @@ CREATE TABLE meta (
     value BLOB NOT NULL
 ) WITHOUT ROWID;
 "#,
-)];
+    ),
+    (
+        2,
+        r#"
+ALTER TABLE profiles ADD COLUMN avatar BLOB;
+ALTER TABLE profiles ADD COLUMN avatar_seq INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE post_images (
+    post    BLOB NOT NULL,
+    idx     INTEGER NOT NULL,
+    hash    BLOB NOT NULL,
+    size    INTEGER NOT NULL,
+    width   INTEGER NOT NULL,
+    height  INTEGER NOT NULL,
+    mime    INTEGER NOT NULL,
+    preview BLOB NOT NULL,
+    PRIMARY KEY (post, idx)
+) WITHOUT ROWID;
+CREATE INDEX post_images_hash ON post_images (hash);
+
+CREATE TABLE group_events (
+    id       BLOB PRIMARY KEY,
+    group_id BLOB NOT NULL,
+    author   BLOB NOT NULL,
+    seq      INTEGER NOT NULL,
+    ts       INTEGER NOT NULL,
+    sort_ts  INTEGER NOT NULL,
+    body     BLOB NOT NULL,
+    read     INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX group_events_gid ON group_events (group_id, ts);
+"#,
+    ),
+];

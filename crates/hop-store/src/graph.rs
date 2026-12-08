@@ -135,8 +135,8 @@ impl Store {
         Ok(Hops { map })
     }
 
-    /// Everything this node replicates: hops 0..=2, pubs, DM correspondents;
-    /// minus blocked feeds. Ordered by priority and capped at `cap`.
+    /// Everything this node replicates: hops 0..=2, pubs, DM correspondents,
+    /// members of my group chats; minus blocked feeds. Ordered by priority and capped at `cap`.
     pub fn replication_set(&self, cap: usize) -> Result<Vec<PublicKey>> {
         let hops = self.hops()?;
         let blocked = self.blocked_by_me()?;
@@ -147,6 +147,7 @@ impl Store {
             .into_iter()
             .chain(self.pubs()?.into_iter().map(|(p, _)| p))
             .chain(self.correspondents()?)
+            .chain(self.group_member_feeds()?)
             .chain(hops.at(2));
         for pk in extra {
             if !blocked.contains(&pk) && seen.insert(pk) {

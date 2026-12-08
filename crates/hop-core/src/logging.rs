@@ -50,7 +50,8 @@ mod imp {
 
     pub fn init() {
         use tracing_subscriber::EnvFilter;
-        let filter = EnvFilter::new("info,iroh=warn,noq=warn,iroh_relay=warn,netwatch=warn,portmapper=warn");
+        let filter =
+            EnvFilter::new("info,iroh=warn,noq=warn,iroh_relay=warn,netwatch=warn,portmapper=warn");
         let _ = tracing_subscriber::fmt()
             .with_env_filter(filter)
             .with_ansi(false)

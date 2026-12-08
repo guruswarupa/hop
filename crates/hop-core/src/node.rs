@@ -260,6 +260,7 @@ impl HopNode {
                 display_name: Some(name),
                 bio: Some("An always-on Hop peer that caches feeds for its members.".into()),
                 is_pub: true,
+                avatar: None,
             })?;
         }
         Ok(())
@@ -403,13 +404,20 @@ impl HopNode {
             match addr {
                 None => return Default::default(),
                 Some(a) if a.relay_url.is_some() || Instant::now() >= deadline => return a,
-                Some(a) if self.inner.opts.net.as_ref().is_some_and(|c| {
-                    c.relay == hop_net::RelayChoice::Disabled
-                }) => return a,
+                Some(a)
+                    if self
+                        .inner
+                        .opts
+                        .net
+                        .as_ref()
+                        .is_some_and(|c| c.relay == hop_net::RelayChoice::Disabled) =>
+                {
+                    return a;
+                }
                 // The Sleep must be created inside the runtime, hence the async block.
-                Some(_) => self.block_on(async {
-                    tokio::time::sleep(Duration::from_millis(100)).await
-                }),
+                Some(_) => {
+                    self.block_on(async { tokio::time::sleep(Duration::from_millis(100)).await })
+                }
             }
         }
     }
@@ -637,12 +645,7 @@ impl HopNode {
             ),
             None => None,
         };
-        let msg = self.publish(Content::Post {
-            text: text.trim().to_string(),
-            reply_to,
-            root,
-            quote,
-        })?;
+        let msg = self.publish(Content::post(text.trim(), reply_to, root, quote))?;
         let store = self.store();
         let row = store.post(&msg.id)?.ok_or(HopError::NotFound)?;
         Ctx::new(&store)?.post(&row, None)
@@ -769,6 +772,7 @@ impl HopNode {
             display_name: clean(display_name),
             bio: clean(bio),
             is_pub: self.inner.opts.is_pub,
+            avatar: None,
         })?;
         Ok(())
     }

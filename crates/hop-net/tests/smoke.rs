@@ -37,12 +37,7 @@ async fn two_nodes_sync_and_push() {
     let m = sb
         .lock()
         .unwrap()
-        .publish(Content::Post {
-            text: "old".into(),
-            reply_to: None,
-            root: None,
-            quote: None,
-        })
+        .publish(Content::post("old", None, None, None))
         .unwrap();
     nb.announce(&m, false);
     let f = sa
@@ -65,12 +60,7 @@ async fn two_nodes_sync_and_push() {
     let m2 = sb
         .lock()
         .unwrap()
-        .publish(Content::Post {
-            text: "new".into(),
-            reply_to: None,
-            root: None,
-            quote: None,
-        })
+        .publish(Content::post("new", None, None, None))
         .unwrap();
     nb.announce(&m2, false);
     assert!(

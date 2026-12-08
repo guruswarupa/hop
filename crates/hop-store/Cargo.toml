@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 hop-proto.workspace = true
+postcard.workspace = true
+blake3.workspace = true
 rusqlite.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

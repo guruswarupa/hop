@@ -315,7 +315,7 @@ pub fn run(args: &SimArgs) -> Result<()> {
     // Phase 1: random follow graph + posts.
     let phase = sim.begin();
     let mut posts: Vec<Vec<String>> = vec![Vec::new(); n];
-    for i in 0..n {
+    for (i, mine) in posts.iter_mut().enumerate() {
         let k = 1 + rng.below(2 * args.follows.max(1) - 1);
         while sim.model.follows[i].len() < k.min(n - 1) {
             let j = rng.below(n);
@@ -328,7 +328,7 @@ pub fn run(args: &SimArgs) -> Result<()> {
         }
         for p in 0..args.posts {
             let v = sim.nodes[i].post(format!("post {p} from node {i}"), None, None)?;
-            posts[i].push(v.id);
+            mine.push(v.id);
         }
     }
     let edges: usize = sim.model.follows.iter().map(|f| f.len()).sum();

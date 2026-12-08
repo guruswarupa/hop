@@ -1,0 +1,263 @@
+//! 1:1 calls (ALPN `hop/call/1`).
+//!
+//! One QUIC connection per call. The caller opens one bi-stream for
+//! signalling: `u32 BE length ‖ postcard(Signal)`, each ≤ [`MAX_SIGNAL`].
+//! Audio travels as QUIC datagrams ([`AudioPacket`]), video as one
+//! unidirectional stream per encoded frame ([`VideoHeader`] + payload).
+
+use serde::{Deserialize, Serialize};
+
+use crate::ProtoError;
+
+pub const ALPN: &[u8] = b"hop/call/1";
+pub const MAX_SIGNAL: usize = 4096;
+pub const MAX_CODECS: usize = 8;
+pub const MAX_CODEC_NAME: usize = 32;
+/// Largest Opus packet (RFC 6716).
+pub const MAX_OPUS_PACKET: usize = 1275;
+/// Largest encoded video frame accepted.
+pub const MAX_VIDEO_FRAME: usize = 1024 * 1024;
+pub const AUDIO_MAGIC: u8 = 0xA1;
+pub const VIDEO_MAGIC: u8 = 0xB1;
+pub const VIDEO_HEADER_LEN: usize = 1 + 4 + 1 + 8 + 4;
+/// Audio: 48 kHz mono, 20 ms frames.
+pub const SAMPLE_RATE: u32 = 48_000;
+pub const FRAME_SAMPLES: usize = 960;
+
+pub type CallId = [u8; 16];
+
+/// Why a call ended (in `Signal::End`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EndReason {
+    Hangup,
+    Timeout,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Signal {
+    Offer {
+        call_id: CallId,
+        video: bool,
+        codecs: Vec<String>,
+    },
+    Ringing,
+    Accept {
+        video: bool,
+    },
+    Decline,
+    Busy,
+    End {
+        reason: EndReason,
+    },
+    MediaState {
+        muted: bool,
+        camera_on: bool,
+    },
+    Ping {
+        t_us: u64,
+    },
+    Pong {
+        t_us: u64,
+    },
+    KeyframeRequest,
+    /// Receiver feedback, about once a second.
+    Report {
+        /// Audio packets received / expected since the last report.
+        audio_received: u32,
+        audio_expected: u32,
+        jitter_us: u32,
+        /// Video frames received / lost since the last report.
+        video_frames: u32,
+        video_lost: u32,
+        /// Bytes of media received since the last report.
+        recv_bytes: u32,
+        interval_ms: u32,
+    },
+}
+
+impl Signal {
+    pub fn encode(&self) -> Result<Vec<u8>, ProtoError> {
+        let body = postcard::to_allocvec(self).map_err(|e| ProtoError::Encoding(e.to_string()))?;
+        if body.len() > MAX_SIGNAL {
+            return Err(ProtoError::TooLarge);
+        }
+        let mut out = (body.len() as u32).to_be_bytes().to_vec();
+        out.extend(body);
+        Ok(out)
+    }
+
+    /// Decodes a frame body (without the 4-byte length prefix).
+    pub fn decode(body: &[u8]) -> Result<Signal, ProtoError> {
+        if body.len() > MAX_SIGNAL {
+            return Err(ProtoError::TooLarge);
+        }
+        let (s, rest): (Signal, &[u8]) =
+            postcard::take_from_bytes(body).map_err(|e| ProtoError::Encoding(e.to_string()))?;
+        if !rest.is_empty() {
+            return Err(ProtoError::Encoding("trailing bytes".into()));
+        }
+        if let Signal::Offer { codecs, .. } = &s
+            && (codecs.len() > MAX_CODECS || codecs.iter().any(|c| c.len() > MAX_CODEC_NAME))
+        {
+            return Err(ProtoError::Invalid("bad codec list".into()));
+        }
+        Ok(s)
+    }
+}
+
+/// `AUDIO_MAGIC ‖ seq u32 BE ‖ opus packet`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioPacket {
+    pub seq: u32,
+    pub payload: Vec<u8>,
+}
+
+impl AudioPacket {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(5 + self.payload.len());
+        out.push(AUDIO_MAGIC);
+        out.extend_from_slice(&self.seq.to_be_bytes());
+        out.extend_from_slice(&self.payload);
+        out
+    }
+
+    pub fn decode(b: &[u8]) -> Result<AudioPacket, ProtoError> {
+        if b.len() < 6 || b[0] != AUDIO_MAGIC {
+            return Err(ProtoError::Encoding("bad audio packet".into()));
+        }
+        if b.len() - 5 > MAX_OPUS_PACKET {
+            return Err(ProtoError::TooLarge);
+        }
+        let seq = u32::from_be_bytes([b[1], b[2], b[3], b[4]]);
+        Ok(AudioPacket {
+            seq,
+            payload: b[5..].to_vec(),
+        })
+    }
+}
+
+/// Header at the start of each video uni-stream:
+/// `VIDEO_MAGIC ‖ frame_seq u32 ‖ flags u8 (bit 0 = keyframe) ‖ ts_us i64 ‖ len u32`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoHeader {
+    pub seq: u32,
+    pub keyframe: bool,
+    pub ts_us: i64,
+    pub len: u32,
+}
+
+impl VideoHeader {
+    pub fn encode(&self) -> [u8; VIDEO_HEADER_LEN] {
+        let mut out = [0u8; VIDEO_HEADER_LEN];
+        out[0] = VIDEO_MAGIC;
+        out[1..5].copy_from_slice(&self.seq.to_be_bytes());
+        out[5] = self.keyframe as u8;
+        out[6..14].copy_from_slice(&self.ts_us.to_be_bytes());
+        out[14..18].copy_from_slice(&self.len.to_be_bytes());
+        out
+    }
+
+    pub fn decode(b: &[u8]) -> Result<VideoHeader, ProtoError> {
+        if b.len() != VIDEO_HEADER_LEN || b[0] != VIDEO_MAGIC || b[5] > 1 {
+            return Err(ProtoError::Encoding("bad video header".into()));
+        }
+        let mut ts = [0u8; 8];
+        ts.copy_from_slice(&b[6..14]);
+        let len = u32::from_be_bytes([b[14], b[15], b[16], b[17]]);
+        if len == 0 || len as usize > MAX_VIDEO_FRAME {
+            return Err(ProtoError::Invalid("bad video frame length".into()));
+        }
+        Ok(VideoHeader {
+            seq: u32::from_be_bytes([b[1], b[2], b[3], b[4]]),
+            keyframe: b[5] == 1,
+            ts_us: i64::from_be_bytes(ts),
+            len,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn roundtrips() {
+        let sigs = vec![
+            Signal::Offer {
+                call_id: [1; 16],
+                video: true,
+                codecs: vec!["opus".into(), "h264".into()],
+            },
+            Signal::Ringing,
+            Signal::Accept { video: false },
+            Signal::Decline,
+            Signal::Busy,
+            Signal::End {
+                reason: EndReason::Timeout,
+            },
+            Signal::MediaState {
+                muted: true,
+                camera_on: false,
+            },
+            Signal::Ping { t_us: 5 },
+            Signal::Pong { t_us: 5 },
+            Signal::KeyframeRequest,
+            Signal::Report {
+                audio_received: 49,
+                audio_expected: 50,
+                jitter_us: 3000,
+                video_frames: 24,
+                video_lost: 0,
+                recv_bytes: 100_000,
+                interval_ms: 1000,
+            },
+        ];
+        for s in sigs {
+            let e = s.encode().unwrap();
+            assert_eq!(Signal::decode(&e[4..]).unwrap(), s);
+        }
+        let a = AudioPacket {
+            seq: u32::MAX,
+            payload: vec![1, 2, 3],
+        };
+        assert_eq!(AudioPacket::decode(&a.encode()).unwrap(), a);
+        assert!(AudioPacket::decode(&[AUDIO_MAGIC, 0, 0, 0, 1]).is_err());
+        let big = AudioPacket {
+            seq: 1,
+            payload: vec![0; MAX_OPUS_PACKET + 1],
+        };
+        assert!(AudioPacket::decode(&big.encode()).is_err());
+        let v = VideoHeader {
+            seq: 7,
+            keyframe: true,
+            ts_us: -3,
+            len: 1000,
+        };
+        assert_eq!(VideoHeader::decode(&v.encode()).unwrap(), v);
+        let bad = VideoHeader {
+            len: MAX_VIDEO_FRAME as u32 + 1,
+            ..v
+        };
+        assert!(VideoHeader::decode(&bad.encode()).is_err());
+        let many = Signal::Offer {
+            call_id: [0; 16],
+            video: false,
+            codecs: vec!["x".into(); 9],
+        };
+        assert!(Signal::decode(&many.encode().unwrap()[4..]).is_err());
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(3000))]
+        #[test]
+        fn decoders_never_panic(bytes in proptest::collection::vec(any::<u8>(), 0..1500)) {
+            let _ = Signal::decode(&bytes);
+            let _ = AudioPacket::decode(&bytes);
+            if bytes.len() >= VIDEO_HEADER_LEN {
+                let _ = VideoHeader::decode(&bytes[..VIDEO_HEADER_LEN]);
+            }
+        }
+    }
+}

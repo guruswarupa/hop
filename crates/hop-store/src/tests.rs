@@ -3,12 +3,7 @@ use hop_proto::{Content, Identity, Message, dm};
 use proptest::prelude::*;
 
 fn post(text: &str) -> Content {
-    Content::Post {
-        text: text.into(),
-        reply_to: None,
-        root: None,
-        quote: None,
-    }
+    Content::post(text, None, None, None)
 }
 
 fn store() -> (Identity, Store) {
@@ -50,11 +45,11 @@ fn migrations_idempotent_and_persistent() {
     let id = Identity::generate();
     {
         let mut s = Store::open(&path, id.clone()).unwrap();
-        assert_eq!(s.schema_version().unwrap(), 1);
+        assert_eq!(s.schema_version().unwrap(), 2);
         s.publish(post("persist me")).unwrap();
     }
     let s = Store::open(&path, id.clone()).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 1);
+    assert_eq!(s.schema_version().unwrap(), 2);
     assert_eq!(s.head(&id.public()).unwrap().unwrap().0, 1);
     assert_eq!(s.posts_by(&id.public(), false, 10, None).unwrap().len(), 1);
 }
@@ -212,6 +207,7 @@ fn pub_follow_edges_ignored() {
                     display_name: Some("pub".into()),
                     bio: None,
                     is_pub: true,
+                    avatar: None,
                 })
                 .raw,
         )
@@ -241,12 +237,7 @@ fn likes_replies_reposts_notifications_and_thread() {
     let mine = s.publish(post("my post")).unwrap();
     s.ingest(&b.next(Content::Like { target: mine.id }).raw)
         .unwrap();
-    let reply = b.next(Content::Post {
-        text: "nice".into(),
-        reply_to: Some(mine.id),
-        root: Some(mine.id),
-        quote: None,
-    });
+    let reply = b.next(Content::post("nice", Some(mine.id), Some(mine.id), None));
     s.ingest(&reply.raw).unwrap();
     s.ingest(&b.next(Content::Repost { target: mine.id }).raw)
         .unwrap();
@@ -370,6 +361,7 @@ fn profiles_search_and_invites() {
             display_name: Some("Ada 100%".into()),
             bio: Some("math".into()),
             is_pub: false,
+            avatar: None,
         })
         .raw,
     )
@@ -494,4 +486,234 @@ proptest! {
         prop_assert!(pending.is_empty());
         prop_assert_eq!(s.head(&b.pk()).unwrap().unwrap().0, 12);
     }
+}
+
+// ---------------------------------------------------------------- 0.2
+
+fn webp(tag: u8) -> Vec<u8> {
+    let mut v = b"RIFF\0\0\0\0WEBPVP8 ".to_vec();
+    v.extend([tag; 64]);
+    v
+}
+
+fn profile(name: &str, avatar: Option<hop_proto::AvatarField>) -> Content {
+    Content::Profile {
+        display_name: Some(name.into()),
+        bio: None,
+        is_pub: false,
+        avatar,
+    }
+}
+
+#[test]
+fn avatar_set_kept_and_cleared() {
+    use hop_proto::AvatarField;
+    let (_, mut s) = store();
+    let mut b = Author::new();
+    let r = s
+        .ingest(&b.next(profile("B", Some(AvatarField::Set(webp(1))))).raw)
+        .unwrap();
+    assert!(r.profile_changed);
+    assert_eq!(s.profile(&b.pk()).unwrap().avatar, Some(webp(1)));
+    // A name-only update (0.1-style, avatar absent) keeps the photo.
+    s.ingest(&b.next(profile("B2", None)).raw).unwrap();
+    let p = s.profile(&b.pk()).unwrap();
+    assert_eq!(p.display_name.as_deref(), Some("B2"));
+    assert_eq!(p.avatar, Some(webp(1)));
+    s.ingest(&b.next(profile("B2", Some(AvatarField::Set(webp(2))))).raw)
+        .unwrap();
+    assert_eq!(s.profile(&b.pk()).unwrap().avatar, Some(webp(2)));
+    s.ingest(&b.next(profile("B3", Some(AvatarField::Clear))).raw)
+        .unwrap();
+    assert_eq!(s.profile(&b.pk()).unwrap().avatar, None);
+}
+
+fn image_meta(tag: u8) -> hop_proto::ImageMeta {
+    hop_proto::ImageMeta {
+        hash: [tag; 32],
+        size: 1000 + tag as u32,
+        width: 640,
+        height: 480,
+        mime: 0,
+        preview: vec![tag; 10],
+    }
+}
+
+#[test]
+fn images_indexed_and_pruned() {
+    let (_, mut s) = store();
+    let mut b = Author::new();
+    let m = b.next(Content::Post {
+        text: "two pics".into(),
+        reply_to: None,
+        root: None,
+        quote: None,
+        images: vec![image_meta(1), image_meta(2)],
+    });
+    let r = s.ingest(&m.raw).unwrap();
+    assert_eq!(r.images, vec![([1; 32], 1001), ([2; 32], 1002)]);
+    assert_eq!(
+        s.post_images(&m.id).unwrap(),
+        vec![image_meta(1), image_meta(2)]
+    );
+    assert_eq!(s.image_size(&[2; 32]).unwrap(), Some(1002));
+    assert_eq!(s.image_authors(&[1; 32]).unwrap(), vec![b.pk()]);
+    assert_eq!(s.recent_images_by(&[b.pk()], 10).unwrap().len(), 2);
+    assert!(s.recent_images_by(&[], 10).unwrap().is_empty());
+    s.prune_feed(&b.pk()).unwrap();
+    assert!(s.post_images(&m.id).unwrap().is_empty());
+}
+
+#[test]
+fn reply_authors_newest_first() {
+    let (_, mut s) = store();
+    let mine = s.publish(post("root")).unwrap();
+    let mut authors = Vec::new();
+    for i in 0..4 {
+        let mut a = Author::new();
+        let r = a.next(Content::post(
+            format!("reply {i}"),
+            Some(mine.id),
+            Some(mine.id),
+            None,
+        ));
+        s.ingest(&r.raw).unwrap();
+        authors.push(a.pk());
+    }
+    let got = s.reply_authors(&mine.id, 10).unwrap();
+    assert_eq!(got.len(), 4);
+    assert!(got.windows(2).all(|w| w[0].1 >= w[1].1));
+}
+
+/// Ingests the same group messages into each member's store and checks
+/// membership, visibility and that removed members and outsiders read
+/// nothing after their removal.
+#[test]
+fn group_lifecycle_through_ingest() {
+    use hop_proto::group::{self, GroupBody, GroupPlain};
+    let mut admin = Author::new();
+    let mut b = Author::new();
+    let c = Author::new();
+    let outsider = Identity::generate();
+    let mut sa = Store::open_in_memory(admin.id.clone()).unwrap();
+    let mut sb = Store::open_in_memory(b.id.clone()).unwrap();
+    let mut sc = Store::open_in_memory(c.id.clone()).unwrap();
+    let mut so = Store::open_in_memory(outsider.clone()).unwrap();
+    let salt = [9u8; 16];
+    let gid = group::group_id(&admin.pk(), &salt);
+    let plain = |from: &Author, body: GroupBody| GroupPlain {
+        from: from.pk(),
+        group_id: gid,
+        epoch: 0,
+        body,
+    };
+    let send = |from: &mut Author, to: &[PublicKey], body: GroupBody| {
+        let p = plain(from, body);
+        let env = group::seal(&from.id, to, &p).unwrap();
+        from.next(Content::GroupMsg { envelope: env })
+    };
+    let everyone = [admin.pk(), b.pk(), c.pk()];
+    let m1 = send(
+        &mut admin,
+        &everyone,
+        GroupBody::Create {
+            name: "Hikers".into(),
+            salt,
+            members: vec![b.pk(), c.pk()],
+        },
+    );
+    let m2 = send(&mut admin, &everyone, GroupBody::Text("hello all".into()));
+    let m3 = send(&mut b, &everyone, GroupBody::Text("hi from b".into()));
+    let m4 = send(
+        &mut admin,
+        &everyone,
+        GroupBody::RemoveMembers(vec![c.pk()]),
+    );
+    let after = [admin.pk(), b.pk()];
+    let m5 = send(&mut admin, &after, GroupBody::Text("c is gone".into()));
+    let m6 = send(&mut admin, &after, GroupBody::Rename("Hikers 2".into()));
+
+    let feed_admin = [&m1, &m2, &m4, &m5, &m6];
+    for st in [&mut sa, &mut sb, &mut sc, &mut so] {
+        for m in feed_admin {
+            st.ingest(&m.raw).unwrap();
+        }
+        st.ingest(&m3.raw).unwrap();
+    }
+    // B: member, sees everything, joined via the admin's Create.
+    let s = sb.group_state(&gid).unwrap().unwrap();
+    assert_eq!(s.name, "Hikers 2");
+    assert_eq!(s.members, vec![admin.pk(), b.pk()]);
+    let texts = |st: &Store| -> Vec<String> {
+        st.group_timeline(&gid, 100)
+            .unwrap()
+            .into_iter()
+            .filter_map(|e| match e.body {
+                GroupBody::Text(t) => Some(t),
+                _ => None,
+            })
+            .collect()
+    };
+    // Ordered by (ts, author, seq): B's message carries an earlier ts.
+    assert_eq!(texts(&sb), vec!["hi from b", "hello all", "c is gone"]);
+    assert_eq!(sb.group_unread(&gid).unwrap(), 2);
+    sb.mark_group_read(&gid).unwrap();
+    assert_eq!(sb.group_unread(&gid).unwrap(), 0);
+    assert_eq!(sb.group_member_feeds().unwrap(), vec![admin.pk()]);
+    assert!(
+        sb.notifications(10)
+            .unwrap()
+            .iter()
+            .any(|n| n.kind == NotifKind::GroupMessage && n.actor == admin.pk())
+    );
+    // C: removed; cannot read anything after the removal.
+    assert_eq!(texts(&sc), vec!["hi from b", "hello all"]);
+    let sc_state = sc.group_state(&gid).unwrap().unwrap();
+    assert!(!sc_state.members.contains(&c.pk()));
+    assert_eq!(sc_state.name, "Hikers", "rename after removal unreadable");
+    assert!(sc.group_member_feeds().unwrap().is_empty());
+    // Outsider: nothing at all.
+    assert!(so.group_ids().unwrap().is_empty());
+    // Admin's own view and the direct-delivery hint for B.
+    assert_eq!(texts(&sa).len(), 3);
+    let hint = sa.my_group_msg_for(&b.pk()).unwrap().unwrap();
+    assert_eq!(hint, m6.raw);
+    // Replication set includes group members.
+    assert!(sb.replication_set(100).unwrap().contains(&admin.pk()));
+}
+
+#[test]
+fn reindexes_extension_content_stored_by_01() {
+    use hop_proto::AvatarField;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db.sqlite");
+    let me = Identity::generate();
+    let mut b = Author::new();
+    let m1 = b.next(Content::Post {
+        text: "pic".into(),
+        reply_to: None,
+        root: None,
+        quote: None,
+        images: vec![image_meta(3)],
+    });
+    let m2 = b.next(profile("B", Some(AvatarField::Set(webp(5)))));
+    {
+        let mut s = Store::open(&path, me.clone()).unwrap();
+        s.ingest(&m1.raw).unwrap();
+        s.ingest(&m2.raw).unwrap();
+        // Make it look like a 0.1 store: opaque Dm rows, no 0.2 indexes.
+        s.conn
+            .execute_batch(
+                "UPDATE messages SET kind = 10; DELETE FROM posts; DELETE FROM post_images;
+                 DELETE FROM profiles; DELETE FROM meta WHERE key = 'reindexed_ext_v2';",
+            )
+            .unwrap();
+    }
+    let s = Store::open(&path, me).unwrap();
+    assert_eq!(s.post_images(&m1.id).unwrap(), vec![image_meta(3)]);
+    assert_eq!(
+        s.post(&m1.id).unwrap().unwrap().text.as_deref(),
+        Some("pic")
+    );
+    assert_eq!(s.profile(&b.pk()).unwrap().avatar, Some(webp(5)));
 }

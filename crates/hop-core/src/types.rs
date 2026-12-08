@@ -135,6 +135,8 @@ pub enum NotificationKind {
     Follow,
     Quote,
     InviteAccepted,
+    /// Someone added me to a group chat.
+    GroupMessage,
 }
 
 impl From<hop_store::NotifKind> for NotificationKind {
@@ -148,6 +150,7 @@ impl From<hop_store::NotifKind> for NotificationKind {
             K::Follow => NotificationKind::Follow,
             K::Quote => NotificationKind::Quote,
             K::InviteAccepted => NotificationKind::InviteAccepted,
+            K::GroupMessage => NotificationKind::GroupMessage,
         }
     }
 }
