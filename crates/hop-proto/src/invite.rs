@@ -57,12 +57,22 @@ impl Invite {
         let body = code
             .strip_prefix(INVITE_PREFIX)
             .or_else(|| code.strip_prefix("HOP1."))
-            .ok_or_else(|| ProtoError::Invalid("not a hop invite".into()))?;
-        let bytes = base32_decode(body)?;
-        let (inv, rest): (Invite, &[u8]) = postcard::take_from_bytes(&bytes)
-            .map_err(|e| ProtoError::Invalid(format!("bad invite: {e}")))?;
+            .ok_or_else(|| {
+                ProtoError::Invalid("that isn't a Hop invite. Invite codes start with hop1.".into())
+            })?;
+        // Truncated or mangled codes are the common failure (a partial copy):
+        // say so in words a person can act on.
+        let damaged = || {
+            ProtoError::Invalid(
+                "this invite code is incomplete or damaged. Copy the whole code and try again"
+                    .into(),
+            )
+        };
+        let bytes = base32_decode(body).map_err(|_| damaged())?;
+        let (inv, rest): (Invite, &[u8]) =
+            postcard::take_from_bytes(&bytes).map_err(|_| damaged())?;
         if !rest.is_empty() {
-            return Err(ProtoError::Invalid("bad invite: trailing bytes".into()));
+            return Err(damaged());
         }
         if inv.addr.direct.len() > MAX_DIRECT
             || inv
@@ -80,6 +90,24 @@ impl Invite {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn truncated_code_gets_a_human_error() {
+        let code = Invite {
+            inviter: PublicKey([7; 32]),
+            addr: InviteAddr {
+                relay_url: Some("https://relay.example/".into()),
+                direct: vec!["192.0.2.1:7777".parse().unwrap()],
+            },
+            nonce: [1; 16],
+            flags: 0,
+        }
+        .encode();
+        for cut in [10, 30, code.len() - 3] {
+            let err = Invite::decode(&code[..cut]).unwrap_err().to_string();
+            assert!(err.contains("incomplete or damaged"), "{cut}: {err}");
+        }
+    }
     use crate::keys::Identity;
     use proptest::prelude::*;
 

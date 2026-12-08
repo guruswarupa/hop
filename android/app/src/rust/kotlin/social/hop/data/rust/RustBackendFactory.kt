@@ -8,5 +8,8 @@ import social.hop.data.HopBackend
 object RustBackendFactory {
     const val AVAILABLE = true
 
-    fun create(context: Context): HopBackend = RustBackend(File(context.filesDir, "hop"))
+    fun create(context: Context): HopBackend {
+        HopAndroid.init(context)
+        return RustBackend(File(context.filesDir, "hop"))
+    }
 }

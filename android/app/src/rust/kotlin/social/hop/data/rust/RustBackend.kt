@@ -108,6 +108,17 @@ class RustBackend(
         }
     }
 
+    /** Stops networking and releases the node (tests; the app keeps one node per process). */
+    suspend fun close() = openLock.withLock {
+        withContext(io) {
+            node?.let { n ->
+                runCatching { n.stop() }
+                n.close()
+            }
+            node = null
+        }
+    }
+
     override suspend fun start() = call { start() }
     override suspend fun stop() = call { stop() }
     override suspend fun me(): Profile = call { me().toApp() }

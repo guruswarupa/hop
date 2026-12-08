@@ -34,8 +34,10 @@ APK="$(ls "$OUT"/*.apk | head -n1)"
 [[ -f "$APK" ]] || { echo "no APK produced in $OUT" >&2; exit 1; }
 
 echo "==> verifying $APK"
-unzip -l "$APK" | grep -q "lib/arm64-v8a/libhop_core.so" || { echo "APK lacks arm64-v8a core" >&2; exit 1; }
-unzip -l "$APK" | grep -q "lib/x86_64/libhop_core.so" || { echo "APK lacks x86_64 core" >&2; exit 1; }
+CONTENTS="$(unzip -l "$APK")"
+for abi in arm64-v8a x86_64; do
+  grep -q "lib/$abi/libhop_core.so" <<<"$CONTENTS" || { echo "APK lacks the $abi core" >&2; exit 1; }
+done
 
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 APKSIGNER="$(ls -d "$SDK"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)"

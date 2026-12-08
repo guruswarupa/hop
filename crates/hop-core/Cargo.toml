@@ -19,6 +19,8 @@ thiserror.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 tracing-subscriber.workspace = true
+jni-sys = "0.4"
+
 
 [dev-dependencies]
 tempfile.workspace = true

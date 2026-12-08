@@ -109,6 +109,8 @@ androidComponents {
     onVariants { variant ->
         val dirs = if (hopCorePresent) listOf("src/rust/kotlin", "src/uniffi/kotlin") else listOf("src/rustStub/kotlin")
         dirs.forEach { variant.sources.kotlin?.addStaticSourceDirectory(it) }
+        // Instrumented tests over two real nodes need the core too.
+        if (hopCorePresent) variant.androidTest?.sources?.kotlin?.addStaticSourceDirectory("src/androidTestRust/kotlin")
     }
 }
 

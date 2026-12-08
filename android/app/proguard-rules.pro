@@ -19,3 +19,15 @@
 # Keep line numbers in crash reports, hide the source file names.
 -keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
 -renamesourcefileattribute SourceFile
+
+# ---- WorkManager / Room ------------------------------------------------------
+# R8 full mode drops no-arg constructors that are only reached by reflection:
+# Room instantiates WorkDatabase_Impl reflectively, and WorkManager's default
+# WorkerFactory and InputMerger factory create our workers and mergers by name.
+# Without these, the release build crashed right after onboarding when the
+# periodic sync job was enqueued (NoSuchMethodException: WorkDatabase_Impl.<init>).
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class * extends androidx.work.InputMerger { public <init>(); }

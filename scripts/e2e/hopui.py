@@ -99,10 +99,14 @@ class Device:
         time.sleep(0.6)
         return n
 
-    def type(self, text):
-        # `input text` needs spaces as %s and shell metacharacters escaped.
-        esc = re.sub(r"([\\'\"`$&|;<>()!?*#~])", r"\\\1", text).replace(" ", "%s")
-        self.shell(f"input text {esc}")
+    def type(self, text, chunk=24):
+        # `input text` needs spaces as %s and shell metacharacters escaped. Long
+        # strings typed in one go lose characters, so send short chunks.
+        for i in range(0, len(text), chunk):
+            part = text[i:i + chunk]
+            esc = re.sub(r"([\\'\"`$&|;<>()!?*#~])", r"\\\1", part).replace(" ", "%s")
+            self.shell(f"input text {esc}")
+            time.sleep(0.15)
         time.sleep(0.4)
 
     def key(self, code):
@@ -133,7 +137,7 @@ class Device:
         self.adb("uninstall", PKG, check=False)
 
     def launch(self):
-        self.shell(f"monkey -p {PKG} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1", check=False)
+        self.shell(f"am start -W -n {PKG}/.MainActivity >/dev/null 2>&1", check=False)
         time.sleep(1.5)
 
     def force_stop(self):

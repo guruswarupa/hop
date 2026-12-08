@@ -3,6 +3,8 @@
 //! The node owns its tokio runtime; every exported method is blocking from
 //! the caller's point of view (call it from `Dispatchers.IO` on Android).
 
+#[cfg(target_os = "android")]
+mod android;
 mod logging;
 mod node;
 mod types;
