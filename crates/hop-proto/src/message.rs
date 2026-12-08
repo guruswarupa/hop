@@ -173,7 +173,15 @@ pub enum Content {
     GroupMsg {
         envelope: Vec<u8>,
     },
+    /// Published by a pub: the pubs among its members (feeds it follows
+    /// whose profile says `is_pub`). Phones use it to find extra pubs.
+    PubDirectory {
+        pubs: Vec<PublicKey>,
+    },
 }
+
+/// Most pubs a `PubDirectory` lists.
+pub const MAX_DIRECTORY_PUBS: usize = 64;
 
 /// The 0.1 content enum, frozen: this is what is encoded and signed.
 /// Variant order is part of the wire format: never reorder, never add.
@@ -243,6 +251,9 @@ enum Ext {
     Group {
         envelope: Vec<u8>,
     },
+    PubDirectory {
+        pubs: Vec<PublicKey>,
+    },
 }
 
 /// Stable small integer for indexing (`messages.kind` column).
@@ -262,6 +273,7 @@ pub enum ContentKind {
     Dm = 10,
     Invite = 11,
     GroupMsg = 12,
+    PubDirectory = 13,
 }
 
 fn chars(s: &str) -> usize {
@@ -370,6 +382,7 @@ impl Content {
             Content::Dm { .. } => ContentKind::Dm,
             Content::Invite { .. } => ContentKind::Invite,
             Content::GroupMsg { .. } => ContentKind::GroupMsg,
+            Content::PubDirectory { .. } => ContentKind::PubDirectory,
         }
     }
 
@@ -419,6 +432,16 @@ impl Content {
                     return Err(ProtoError::Invalid(
                         "profile photo must be a WebP, JPEG or PNG of at most 4096 bytes".into(),
                     ));
+                }
+                Ok(())
+            }
+            Content::PubDirectory { pubs } => {
+                if pubs.len() > MAX_DIRECTORY_PUBS {
+                    return Err(ProtoError::Invalid("pub directory too long".into()));
+                }
+                let mut seen = std::collections::HashSet::new();
+                if !pubs.iter().all(|p| seen.insert(*p)) {
+                    return Err(ProtoError::Invalid("duplicate pub in directory".into()));
                 }
                 Ok(())
             }
@@ -493,6 +516,9 @@ impl Content {
             Content::Invite { nonce } => WireContent::Invite { nonce },
             Content::GroupMsg { envelope } => WireContent::Dm {
                 envelope: ext_envelope(&Ext::Group { envelope })?,
+            },
+            Content::PubDirectory { pubs } => WireContent::Dm {
+                envelope: ext_envelope(&Ext::PubDirectory { pubs })?,
             },
         })
     }
@@ -577,6 +603,7 @@ impl Content {
                 avatar,
             },
             Ext::Group { envelope } => Content::GroupMsg { envelope },
+            Ext::PubDirectory { pubs } => Content::PubDirectory { pubs },
         };
         c.validate().ok()?;
         match c.to_wire() {
@@ -927,6 +954,25 @@ mod tests {
             Content::GroupMsg {
                 envelope: vec![1, 2, 3]
             }
+        );
+        let dir = Content::PubDirectory {
+            pubs: vec![PublicKey([1; 32]), PublicKey([2; 32])],
+        };
+        let d = Message::create(&id, 1, None, 1, dir.clone()).unwrap();
+        let back = Message::decode(&d.raw).unwrap();
+        assert_eq!(back.content, dir);
+        assert_eq!(back.content.kind(), ContentKind::PubDirectory);
+        assert!(
+            Message::create(
+                &id,
+                1,
+                None,
+                1,
+                Content::PubDirectory {
+                    pubs: vec![PublicKey([1; 32]), PublicKey([1; 32])]
+                }
+            )
+            .is_err()
         );
     }
 

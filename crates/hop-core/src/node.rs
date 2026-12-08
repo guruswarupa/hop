@@ -25,7 +25,6 @@ use crate::views::Ctx;
 const IDENTITY_FILE: &str = "identity.key";
 const DB_FILE: &str = "hop.db";
 const META_RESTORE: &str = "restore_pending";
-const META_PUB_NONCE: &str = "pub_invite_nonce";
 pub(crate) const META_IMAGE_LIMIT: &str = "image_cache_limit";
 pub(crate) const META_AUTO_NETWORK: &str = "auto_download_network";
 const BLOBS_DIR: &str = "blobs";
@@ -46,6 +45,8 @@ pub struct NodeOptions {
     pub pub_name: Option<String>,
     /// Image cache limit override (pubs cache members' images; default 200 MB).
     pub image_cache_limit: Option<u64>,
+    /// How often pub maintenance runs (directory, automatic pubs); 10 min.
+    pub pub_maintenance_every: Option<Duration>,
 }
 
 type Listener = Arc<Mutex<Option<Arc<dyn HopListener>>>>;
@@ -67,11 +68,16 @@ pub(crate) struct Inner {
     pub(crate) metered: Arc<AtomicBool>,
     pub(crate) auto_download_network: Arc<AtomicBool>,
     pub(crate) media: Mutex<Option<Arc<dyn hop_net::MediaSink>>>,
+    pub(crate) pub_health: Mutex<crate::pubs::HealthMap>,
+    pub(crate) pub_task: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Drop for Inner {
     fn drop(&mut self) {
         if let Some(p) = lock(&self.pump).take() {
+            p.abort();
+        }
+        if let Some(p) = lock(&self.pub_task).take() {
             p.abort();
         }
         let net = lock(&self.net).take();
@@ -149,6 +155,26 @@ pub fn has_identity(data_dir: String) -> bool {
     HopNode::has_identity_at(Path::new(&data_dir))
 }
 
+/// What an invite code says about its inviter, checked without a node.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct InviteInfo {
+    /// Feed id (`@…`) of the inviter.
+    pub inviter: String,
+    /// The inviter is a pub (always-on peer).
+    pub is_pub: bool,
+}
+
+/// Validates an invite code (e.g. a default pub from a downloaded list).
+/// Kotlin: `uniffi.hop.parseInvite(code)`.
+#[uniffi::export]
+pub fn parse_invite(code: String) -> Result<InviteInfo, HopError> {
+    let inv = Invite::decode(&code)?;
+    Ok(InviteInfo {
+        inviter: inv.inviter.to_feed_id(),
+        is_pub: inv.is_pub(),
+    })
+}
+
 /// Handle to a Hop node. Cheap to share; all methods are thread-safe.
 #[derive(uniffi::Object)]
 pub struct HopNode {
@@ -170,8 +196,12 @@ impl HopNode {
         crate::logging::init();
         let dir = PathBuf::from(data_dir);
         std::fs::create_dir_all(&dir)?;
+        // A pub started with an existing key but no database (moved to a new
+        // machine with only identity.key) first fetches its own feed back
+        // from its members, so it does not fork its chain.
+        let restoring = opts.is_pub && Self::has_identity_at(&dir);
         let identity = load_or_create_identity(&dir)?;
-        Self::open_identity(&dir, identity, config, opts, false)
+        Self::open_identity(&dir, identity, config, opts, restoring)
     }
 
     pub fn restore_with(
@@ -263,10 +293,15 @@ impl HopNode {
                 metered: Arc::new(AtomicBool::new(true)),
                 auto_download_network: Arc::new(AtomicBool::new(auto_network)),
                 media: Mutex::new(None),
+                pub_health: crate::pubs::new_health(),
+                pub_task: Mutex::new(None),
             }),
         });
-        if node.inner.opts.is_pub {
+        if node.inner.opts.is_pub && !node.is_restoring() {
             node.ensure_pub_profile()?;
+        }
+        if node.is_restoring() {
+            tracing::info!("restoring my feed from peers before publishing");
         }
         Ok(node)
     }
@@ -411,20 +446,43 @@ impl HopNode {
         Ok(self.store().hops()?)
     }
 
-    /// A pub's long-lived, multi-use invite (same nonce across restarts).
+    /// A pub's long-lived, multi-use invite. The nonce is derived from the
+    /// pub's key and, with discovery on, the code carries no addresses (the
+    /// pub is found by its key through DNS discovery and the relays), so the
+    /// code is the same across restarts and machines.
     pub fn pub_invite(&self) -> Result<String, HopError> {
-        let existing = self.store().meta_get(META_PUB_NONCE)?;
-        let nonce: [u8; 16] = match existing.and_then(|v| v.try_into().ok()) {
-            Some(n) => n,
-            None => {
-                let mut n = [0u8; 16];
-                random_bytes(&mut n);
-                self.publish_raw(Content::Invite { nonce: n })?;
-                self.store().meta_set(META_PUB_NONCE, &n)?;
-                n
-            }
+        let nonce = hop_proto::invite::pub_nonce(&self.inner.identity);
+        let addr = if self.net_config().n0_discovery {
+            hop_proto::InviteAddr::default()
+        } else {
+            self.my_addr_settled()
         };
-        Ok(self.invite_code(nonce))
+        Ok(Invite {
+            inviter: self.inner.me,
+            addr,
+            nonce,
+            flags: FLAG_PUB,
+        }
+        .encode())
+    }
+
+    /// Ends a restore (my feed arrived, or nobody had it): publishing is
+    /// allowed again and held-back work runs.
+    fn finish_restore(&self) {
+        if !self.inner.restoring.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        let _ = self.store().meta_delete(META_RESTORE);
+        tracing::info!("restore complete");
+        if let Some(net) = lock(&self.inner.net).as_ref() {
+            net.set_restoring(false);
+        }
+        if self.inner.opts.is_pub
+            && let Err(e) = self.ensure_pub_profile()
+        {
+            tracing::warn!("pub profile: {e}");
+        }
+        self.requeue_images();
     }
 
     /// My current addresses. Right after `start()` the endpoint may not have
@@ -605,11 +663,9 @@ impl HopNode {
                     push(&mut out, HopEvent::StatusChanged);
                 }
                 NetEvent::SyncDone { has_my_feed, .. } => {
-                    if has_my_feed && restoring.swap(false, Ordering::Relaxed) {
-                        let _ = self.store().meta_delete(META_RESTORE);
-                        tracing::info!("restore complete");
+                    if has_my_feed && restoring.load(Ordering::Relaxed) {
+                        self.finish_restore();
                         push(&mut out, HopEvent::TimelineChanged);
-                        self.requeue_images();
                     }
                 }
                 NetEvent::InviteAccepted { .. } => {
@@ -646,8 +702,7 @@ impl HopNode {
         if restoring.load(Ordering::Relaxed)
             && online_since.is_some_and(|t| t.elapsed() > RESTORE_GRACE)
         {
-            restoring.store(false, Ordering::Relaxed);
-            let _ = self.store().meta_delete(META_RESTORE);
+            self.finish_restore();
         }
         out
     }
@@ -756,6 +811,7 @@ impl HopNode {
             .block_on(async move { Net::start(store, blobs, &identity, cfg).await })
             .map_err(|e| HopError::Network { msg: e.to_string() })?;
         net.set_media_sink(lock(&self.inner.media).clone());
+        net.set_restoring(self.is_restoring());
         for code in &self.inner.config.pubs {
             if let Ok(inv) = Invite::decode(code) {
                 net.add_peer_addr(inv.inviter, &inv.addr);
@@ -763,6 +819,10 @@ impl HopNode {
         }
         let pump = self.spawn_pump(&net);
         *lock(&self.inner.pump) = Some(pump);
+        let task = self.spawn_pub_task(self.pub_task_every());
+        if let Some(old) = lock(&self.inner.pub_task).replace(task) {
+            old.abort();
+        }
         let mut guard = lock(&self.inner.net);
         if guard.is_some() {
             // Raced with another start(); keep the first.
@@ -780,6 +840,9 @@ impl HopNode {
     /// Stops networking gracefully. Idempotent.
     pub fn stop(&self) {
         if let Some(p) = lock(&self.inner.pump).take() {
+            p.abort();
+        }
+        if let Some(p) = lock(&self.inner.pub_task).take() {
             p.abort();
         }
         let net = lock(&self.inner.net).take();
@@ -1274,6 +1337,16 @@ impl HopNode {
             text: text.trim().to_string(),
             ts: msg.ts,
         })
+    }
+
+    /// Feed ids of the pubs I use.
+    pub fn pubs(&self) -> Result<Vec<String>, HopError> {
+        Ok(self
+            .store()
+            .pubs()?
+            .into_iter()
+            .map(|(p, _)| p.to_feed_id())
+            .collect())
     }
 
     /// Creates a new invite code (recorded in my feed).
