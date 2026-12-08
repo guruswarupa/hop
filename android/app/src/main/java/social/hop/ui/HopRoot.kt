@@ -138,8 +138,14 @@ class RootViewModel(private val container: AppContainer) : ViewModel() {
 
 /** The whole app UI. Tests render this directly with their own [AppContainer]. */
 @Composable
-fun HopRoot(container: AppContainer, deepLink: String? = null, onDeepLinkHandled: () -> Unit = {}) {
-    HopTheme {
+fun HopRoot(
+    container: AppContainer,
+    deepLink: String? = null,
+    onDeepLinkHandled: () -> Unit = {},
+    /** Forces reduced motion; UI tests pass true so looping animations never block idling. */
+    reducedMotion: Boolean? = null,
+) {
+    HopTheme(reducedMotion = reducedMotion) {
         CompositionLocalProvider(LocalAppContainer provides container) {
             val controller = rememberNavController()
             val navigator = remember(controller) { Navigator(controller) }

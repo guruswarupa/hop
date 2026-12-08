@@ -86,13 +86,18 @@ fun DrawScope.drawHopNodes(
 fun HopLoader(modifier: Modifier = Modifier, width: Dp = 56.dp) {
     val c = HopTheme.colors
     val reduced = HopTheme.reducedMotion
-    val transition = rememberInfiniteTransition(label = "loader")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 2f,
-        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
-        label = "phase",
-    )
+    val phase = if (reduced) {
+        1f
+    } else {
+        val transition = rememberInfiniteTransition(label = "loader")
+        val p by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 2f,
+            animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
+            label = "phase",
+        )
+        p
+    }
     Canvas(modifier.size(width = width, height = width * 0.42f).testTag("hop-loader")) {
         drawHopNodes(if (reduced) 1f else easeHop(phase), 1f, c.tertiary, c.hairline, c.accent, c.text)
     }
@@ -131,10 +136,19 @@ fun HopRefreshBox(
             .filter { it }
             .collect { haptics.threshold() }
     }
-    val transition = rememberInfiniteTransition(label = "refresh")
-    val spin by transition.animateFloat(
-        0f, 2f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart), label = "spin",
-    )
+    // Runs only while refreshing, so an idle feed draws no frames.
+    val spinAnim = remember { Animatable(0f) }
+    LaunchedEffect(refreshing, reduced) {
+        if (refreshing && !reduced) {
+            while (true) {
+                spinAnim.snapTo(0f)
+                spinAnim.animateTo(2f, tween(900, easing = LinearEasing))
+            }
+        } else {
+            spinAnim.snapTo(0f)
+        }
+    }
+    val spin = spinAnim.value
     val held by animateFloatAsState(if (refreshing) 1f else 0f, tween(if (reduced) 0 else 250), label = "held")
     val indicatorHeight = 56.dp
     PullToRefreshBox(
