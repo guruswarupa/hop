@@ -291,6 +291,7 @@ private fun NavGraphBuilder.graph() {
     screen(Routes.EDIT_PROFILE) { EditProfileScreen() }
     screen(Routes.NEW_MESSAGE) { NewMessageScreen() }
     screen(Routes.GUIDELINES) { GuidelinesScreen() }
+    screen(Routes.STORAGE) { social.hop.ui.settings.StorageScreen() }
 }
 
 private fun NavGraphBuilder.screen(
