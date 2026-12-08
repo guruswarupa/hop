@@ -1,0 +1,24 @@
+# Hop pub with Docker Compose:
+#   docker compose up -d
+#   docker compose logs hop-pub | grep hop1.     # the invite code
+# Settings: edit the environment below, then `docker compose up -d` again.
+services:
+  hop-pub:
+    build:
+      context: .
+      dockerfile: crates/hop-pub/Dockerfile
+    image: hop-pub
+    container_name: hop-pub
+    restart: unless-stopped
+    ports:
+      - "7777:7777/udp"   # optional: direct connections (the pub also works through relays)
+    volumes:
+      - hop-pub:/data     # identity.key + database; back up identity.key
+    environment:
+      HOP_PUB_NAME: "Hop pub"
+      RUST_LOG: "info,iroh=warn,noq=warn"
+    # Extra flags, e.g. a private pub:
+    # command: ["--invite-only", "--no-default-pubs"]
+
+volumes:
+  hop-pub:

@@ -1,20 +1,35 @@
+# systemd unit for hop-pub. scripts/install-pub.sh installs this for you;
+# to set it up by hand:
+#   sudo useradd --system --home /var/lib/hop-pub --shell /usr/sbin/nologin hop
+#   sudo install -m 0755 hop-pub hop /usr/local/bin/
+#   sudo install -m 0644 hop-pub.service /etc/systemd/system/
+#   printf 'HOP_PUB_NAME="My pub"\n' | sudo tee /etc/hop-pub.env
+#   sudo systemctl daemon-reload && sudo systemctl enable --now hop-pub
+# Extra flags (e.g. --invite-only, --no-default-pubs) go in HOP_PUB_ARGS in
+# /etc/hop-pub.env.
 [Unit]
 Description=Hop pub (always-on Hop node)
+Documentation=https://github.com/nareshkarthigeyan/hop/blob/main/docs/RUN_A_PUB.md
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=hop
 Group=hop
+Environment=HOP_PUB_LISTEN=0.0.0.0:7777
+Environment=RUST_LOG=info,iroh=warn,noq=warn
+Environment=NO_COLOR=1
 EnvironmentFile=-/etc/hop-pub.env
-ExecStart=/usr/local/bin/hop-pub --data-dir /var/lib/hop-pub
+ExecStart=/usr/local/bin/hop-pub --data-dir /var/lib/hop-pub $HOP_PUB_ARGS
 Restart=always
 RestartSec=5
 StateDirectory=hop-pub
+StateDirectoryMode=0700
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+PrivateDevices=true
 ReadWritePaths=/var/lib/hop-pub
 MemoryMax=512M
 

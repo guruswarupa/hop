@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd job for hop-pub on macOS. scripts/install-pub.sh writes this for you
+  (with your user name filled in). To set it up by hand, replace YOUR_USER,
+  then:
+    sudo install -m 0755 hop-pub hop /usr/local/bin/
+    sudo mkdir -p /usr/local/var/hop-pub /usr/local/var/log
+    sudo chown YOUR_USER /usr/local/var/hop-pub
+    sudo install -m 0644 social.hop.pub.plist /Library/LaunchDaemons/
+    sudo launchctl bootstrap system /Library/LaunchDaemons/social.hop.pub.plist
+  Extra hop-pub flags go in ProgramArguments, one <string> each.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>social.hop.pub</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/hop-pub</string>
+    <string>--data-dir</string>
+    <string>/usr/local/var/hop-pub</string>
+  </array>
+  <key>UserName</key><string>YOUR_USER</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOP_PUB_NAME</key><string>Hop pub</string>
+    <key>HOP_PUB_LISTEN</key><string>0.0.0.0:7777</string>
+    <key>RUST_LOG</key><string>info,iroh=warn,noq=warn</string>
+    <key>NO_COLOR</key><string>1</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>5</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>/usr/local/var/log/hop-pub.log</string>
+  <key>StandardErrorPath</key><string>/usr/local/var/log/hop-pub.log</string>
+</dict>
+</plist>
