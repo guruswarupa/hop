@@ -135,6 +135,62 @@ fn fork_detected_and_feed_frozen() {
 }
 
 #[test]
+fn own_feed_fork_stops_publishing() {
+    // The same identity running on two machines: each publishes its own seq 1.
+    let (me, mut here) = store();
+    let mut there = Store::open_in_memory(me.clone()).unwrap();
+    here.publish(post("here")).unwrap();
+    let other = there.publish(post("there")).unwrap();
+    assert_eq!(here.my_fork().unwrap(), None);
+    assert!(matches!(
+        here.ingest_batch(std::slice::from_ref(&other.raw)).remove(0),
+        Err(StoreError::Rejected(Reject::ForkDetected(1)))
+    ));
+    assert_eq!(here.my_fork().unwrap(), Some(1));
+    assert!(here.publish(post("more")).is_err(), "publishing refused once forked");
+}
+
+#[test]
+fn pub_directory_lists_followed_pubs_only() {
+    let (_, mut s) = store();
+    let p = Identity::generate();
+    let (a, b) = (Identity::generate(), Identity::generate());
+    let f1 = Message::create(&p, 1, None, 1, Content::Follow { feed: a.public() }).unwrap();
+    let d = Message::create(
+        &p,
+        2,
+        Some(f1.id),
+        2,
+        Content::PubDirectory {
+            pubs: vec![a.public(), b.public()],
+        },
+    )
+    .unwrap();
+    s.ingest(&f1.raw).unwrap();
+    s.ingest(&d.raw).unwrap();
+    assert_eq!(s.pub_directory(&p.public()).unwrap(), vec![a.public()]);
+    assert!(s.has_kind(&p.public(), hop_proto::ContentKind::PubDirectory).unwrap());
+    // My own view: follows marked as pubs.
+    let prof = Message::create(
+        &a,
+        1,
+        None,
+        1,
+        Content::Profile {
+            display_name: Some("pub a".into()),
+            bio: None,
+            is_pub: true,
+            avatar: None,
+        },
+    )
+    .unwrap();
+    s.ingest(&prof.raw).unwrap();
+    s.publish(Content::Follow { feed: a.public() }).unwrap();
+    s.publish(Content::Follow { feed: b.public() }).unwrap();
+    assert_eq!(s.my_member_pubs().unwrap(), vec![a.public()]);
+}
+
+#[test]
 fn fork_detected_in_batch() {
     let (_, mut s) = store();
     let b = Identity::generate();

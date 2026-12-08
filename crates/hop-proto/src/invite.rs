@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use serde::{Deserialize, Serialize};
 
 use crate::ProtoError;
-use crate::keys::{PublicKey, base32_decode, base32_encode};
+use crate::keys::{Identity, PublicKey, base32_decode, base32_encode};
 
 pub const INVITE_PREFIX: &str = "hop1.";
 const MAX_CODE_LEN: usize = 2048;
@@ -13,6 +13,16 @@ const MAX_DIRECT: usize = 16;
 const MAX_URL: usize = 256;
 /// Invite flag: the inviter is a pub (always-on cache server).
 pub const FLAG_PUB: u8 = 1;
+
+/// A pub's multi-use invite nonce, derived from its identity so the invite
+/// code is the same on every machine that runs the pub (only the key file
+/// needs to move).
+pub fn pub_nonce(id: &Identity) -> [u8; 16] {
+    let k = blake3::derive_key("hop/pub-invite-nonce/1", id.seed().as_ref());
+    let mut n = [0u8; 16];
+    n.copy_from_slice(&k[..16]);
+    n
+}
 
 /// How to reach the inviter, independent of iroh's types.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,8 +118,15 @@ mod tests {
             assert!(err.contains("incomplete or damaged"), "{cut}: {err}");
         }
     }
-    use crate::keys::Identity;
     use proptest::prelude::*;
+
+    #[test]
+    fn pub_nonce_is_stable_per_identity() {
+        let id = Identity::generate();
+        let again = Identity::from_seed(&id.seed());
+        assert_eq!(pub_nonce(&id), pub_nonce(&again));
+        assert_ne!(pub_nonce(&id), pub_nonce(&Identity::generate()));
+    }
 
     #[test]
     fn roundtrip() {

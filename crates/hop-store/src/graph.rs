@@ -102,6 +102,65 @@ impl Store {
             .collect())
     }
 
+    /// The latest `PubDirectory` published by `feed`, keeping only feeds it
+    /// still follows (the directory may be older than an unfollow).
+    pub fn pub_directory(&self, feed: &PublicKey) -> Result<Vec<PublicKey>> {
+        let raw: Option<Vec<u8>> = self
+            .conn
+            .query_row(
+                "SELECT raw FROM messages WHERE author = ?1 AND kind = ?2
+                 ORDER BY seq DESC LIMIT 1",
+                params![&feed.0[..], hop_proto::ContentKind::PubDirectory as u8],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(raw) = raw else {
+            return Ok(Vec::new());
+        };
+        let pubs = match hop_proto::Message::decode(&raw).map(|m| m.content) {
+            Ok(hop_proto::Content::PubDirectory { pubs }) => pubs,
+            _ => return Ok(Vec::new()),
+        };
+        let follows: HashSet<PublicKey> = self.follows_of(feed)?.into_iter().collect();
+        Ok(pubs
+            .into_iter()
+            .filter(|p| follows.contains(p) && *p != self.my_pk)
+            .collect())
+    }
+
+    /// True if `feed` has a message of `kind` here.
+    pub fn has_kind(&self, feed: &PublicKey, kind: hop_proto::ContentKind) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM messages WHERE author = ?1 AND kind = ?2 LIMIT 1",
+                params![&feed.0[..], kind as u8],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// What my own `PubDirectory` should say now: feeds I follow whose
+    /// profile marks them as pubs.
+    pub fn my_member_pubs(&self) -> Result<Vec<PublicKey>> {
+        let pubs = self.pub_marked_feeds()?;
+        let mut out: Vec<PublicKey> = self
+            .follows_of(&self.my_pk)?
+            .into_iter()
+            .filter(|f| pubs.contains(f))
+            .collect();
+        out.sort();
+        out.truncate(hop_proto::message::MAX_DIRECTORY_PUBS);
+        Ok(out)
+    }
+
+    /// Seq at which my own feed forked (another node published with my
+    /// key), if it did. Publishing is refused from then on.
+    pub fn my_fork(&self) -> Result<Option<u64>> {
+        Ok(self.head(&self.my_pk)?.and_then(|(_, _, f)| f))
+    }
+
     /// Hop distances: 0 = me, 1 = I follow, 2 = they follow. Blocked feeds
     /// (by me) are excluded. Follow edges of feeds marked as pubs are ignored,
     /// so a pub (which follows everyone who accepts its invite) never makes

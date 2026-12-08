@@ -18,9 +18,13 @@ struct Cli {
     /// Data directory (identity + database).
     #[arg(long, env = "HOP_DIR", global = true)]
     data_dir: Option<PathBuf>,
-    /// Pub invite codes to use as sync peers (repeatable).
+    /// Pub invite codes to use as sync peers (repeatable), in addition to the
+    /// default pubs.
     #[arg(long = "pub", global = true)]
     pubs: Vec<String>,
+    /// Don't use the default pubs listed in the repository's pubs.json.
+    #[arg(long, global = true)]
+    no_default_pubs: bool,
     /// LAN only: no public relays and no DNS discovery (mDNS still on).
     #[arg(long, global = true)]
     lan: bool,
@@ -116,10 +120,54 @@ fn options(cli: &Cli) -> NodeOptions {
     }
 }
 
+fn pub_codes(cli: &Cli) -> Vec<String> {
+    let mut pubs = cli.pubs.clone();
+    if !cli.no_default_pubs {
+        let dir = data_dir(cli).unwrap_or_else(|_| PathBuf::from("."));
+        pubs.extend(hop_core::default_pubs_cached(&dir).into_iter().map(|p| p.invite));
+    }
+    pubs.dedup();
+    pubs
+}
+
+/// `2026-12-08 14:03 UTC (5 min ago)`.
+fn human_time(ts_ms: i64) -> String {
+    let secs = ts_ms.div_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(secs);
+    let ago = now - secs;
+    let rel = match ago {
+        i64::MIN..=-60 => "in the future".to_string(),
+        -59..=59 => "just now".to_string(),
+        60..=3599 => format!("{} min ago", ago / 60),
+        3600..=86_399 => format!("{} h ago", ago / 3600),
+        _ => format!("{} d ago", ago / 86_400),
+    };
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02} UTC ({rel})",
+        rem / 3600,
+        (rem % 3600) / 60
+    )
+}
+
 fn open(cli: &Cli) -> Result<Arc<HopNode>> {
     let dir = data_dir(cli)?;
     let config = NodeConfig {
-        pubs: cli.pubs.clone(),
+        pubs: pub_codes(cli),
         relay_mode: true,
     };
     Ok(HopNode::open_with(
@@ -140,8 +188,7 @@ fn print_post(p: &PostView) {
     if let Some(r) = &p.reposted_by {
         println!("  ↻ reposted by {}", name(r));
     }
-    let when = p.ts / 1000;
-    println!("{}  · {}", name(&p.author), when);
+    println!("{}  · {}", name(&p.author), human_time(p.ts));
     if let Some(h) = &p.reply_to_handle {
         println!("  replying to @{h}");
     }
@@ -199,7 +246,9 @@ fn control_command(node: &HopNode, line: &str) -> Result<bool> {
         "help" => println!(
             "commands: post TEXT | reply ID TEXT | like ID | follow FEED | unfollow FEED | \
              block FEED | unblock FEED | name TEXT | invite | accept CODE | dm FEED TEXT | \
-             inbox FEED | timeline | network | hops | status | quit"
+             inbox FEED | timeline | network | hops | status | groups | \
+             gcreate NAME FEED[,FEED…] | gsend GROUP TEXT | gmsgs GROUP | gadd GROUP FEED | \
+             gremove GROUP FEED | grename GROUP NAME | gleave GROUP | pubs | quit"
         ),
         "post" => println!("posted {}", node.post(rest.to_string(), None, None)?.id),
         "reply" => {
@@ -269,6 +318,64 @@ fn control_command(node: &HopNode, line: &str) -> Result<bool> {
                 "status online={} peers={} feeds={} messages={}",
                 s.online, s.peers, s.feeds, s.messages
             );
+        }
+        "groups" => {
+            for g in node.groups()? {
+                let members: Vec<String> = g.members.iter().map(|m| m.feed.clone()).collect();
+                println!(
+                    "group {} member={} unread={} name={} members={}",
+                    g.id,
+                    g.i_am_member,
+                    g.unread,
+                    g.name,
+                    members.join(",")
+                );
+            }
+            println!("end groups");
+        }
+        "gcreate" => {
+            let (name, members) = arg2()?;
+            let members = members.split(',').map(|m| m.trim().to_string()).collect();
+            println!("group {}", node.create_group(name, members)?.id);
+        }
+        "gsend" => {
+            let (g, text) = arg2()?;
+            println!("sent {}", node.send_group_message(g, text)?.id);
+        }
+        "gmsgs" => {
+            for m in node.group_messages(rest.to_string(), 200)? {
+                match (&m.text, &m.event) {
+                    (Some(t), _) => println!("gmsg {} {} {}", m.author.feed, if m.from_me { "me" } else { "them" }, t),
+                    (None, Some(e)) => println!("gevent {e}"),
+                    _ => {}
+                }
+            }
+            println!("end gmsgs");
+        }
+        "gadd" => {
+            let (g, f) = arg2()?;
+            node.group_add(g, vec![f])?;
+            println!("ok gadd");
+        }
+        "gremove" => {
+            let (g, f) = arg2()?;
+            node.group_remove(g, vec![f])?;
+            println!("ok gremove");
+        }
+        "grename" => {
+            let (g, n) = arg2()?;
+            node.group_rename(g, n)?;
+            println!("ok grename");
+        }
+        "gleave" => {
+            node.leave_group(rest.to_string())?;
+            println!("ok gleave");
+        }
+        "pubs" => {
+            for p in node.pubs()? {
+                println!("pub {p} connected={}", node.connected_peers().iter().any(|c| c.to_feed_id() == p));
+            }
+            println!("end pubs");
         }
         "quit" | "exit" => return Ok(false),
         other => bail!("unknown command {other:?} (try help)"),
@@ -427,7 +534,12 @@ fn main() -> Result<()> {
                 }
                 Some(f) => {
                     for m in node.messages(f.clone(), 100)? {
-                        println!("{} {}", if m.from_me { "me:  " } else { "them:" }, m.text);
+                        println!(
+                            "{} {}  · {}",
+                            if m.from_me { "me:  " } else { "them:" },
+                            m.text,
+                            human_time(m.ts)
+                        );
                     }
                 }
             }
@@ -480,4 +592,15 @@ fn main() -> Result<()> {
         Cmd::Sim(_) => bail!("unreachable"),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn human_time_formats_utc() {
+        assert!(human_time(0).starts_with("1970-01-01 00:00 UTC"));
+        assert!(human_time(1_796_738_400_000).starts_with("2026-12-08 14:00 UTC"));
+    }
 }

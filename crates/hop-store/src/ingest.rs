@@ -396,6 +396,8 @@ pub(crate) fn index_content(
                 )?;
             }
         }
+        // Read on demand (`Store::pub_directory`).
+        Content::PubDirectory { .. } => {}
         Content::GroupMsg { envelope } => {
             if let Some(plain) = group::open(me, &author, envelope) {
                 crate::groups::record_event(tx, my_pk, msg, sort_ts, &plain, out)?;

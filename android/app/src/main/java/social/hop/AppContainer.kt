@@ -37,6 +37,8 @@ class AppContainer(
     /** Where app updates are looked up. Null: GitHub Releases in the app, nothing in unit tests. */
     releaseSource: social.hop.update.ReleaseSource? = null,
     updateStore: social.hop.update.UpdateStore? = null,
+    defaultPubsStore: social.hop.data.DefaultPubsStore? = null,
+    pubsFetcher: social.hop.data.PubsFetcher? = null,
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -45,7 +47,28 @@ class AppContainer(
 
     /** Decoded post images and the full-screen viewer. */
     val images = ImageStore(backend, scope).also { it.start() }
-    val session = Session(backend, prefs) { applyMediaSettings() }
+    val session = Session(backend, prefs) { applyMediaSettings(); syncDefaultPubs() }
+
+    /** Default pubs (baked list, refreshed daily from GitHub). Not in demo mode. */
+    val defaultPubs = social.hop.data.DefaultPubs(
+        backend,
+        prefs,
+        defaultPubsStore ?: context?.let { social.hop.data.PrefsDefaultPubsStore(it) } ?: social.hop.data.MemoryDefaultPubsStore(),
+        pubsFetcher ?: if (context != null && !isDemo) social.hop.data.HttpPubsFetcher() else null,
+        clock,
+    )
+
+    /**
+     * Once a node is open (a new identity during onboarding, or any start):
+     * join default pubs not yet joined, then refresh the list if a day old.
+     */
+    fun syncDefaultPubs() {
+        if (isDemo) return
+        scope.launch {
+            runCatching { defaultPubs.apply() }
+            if (runCatching { defaultPubs.refreshIfDue() }.getOrDefault(false)) runCatching { defaultPubs.apply() }
+        }
+    }
 
     /** Metered or not, reported to the core whenever it changes. */
     val network: NetworkMeter? = context?.let { NetworkMeter(it).also { m -> m.start() } }

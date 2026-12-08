@@ -17,6 +17,8 @@ use crate::shared::{Backoff, Shared, add, lock};
 const URGENT_EXTRA: usize = 2;
 /// Minimum ticks between rotations when coverage is missing (vs `rotate_every`).
 const FAST_ROTATE_TICKS: u32 = 4;
+/// Pubs are pinned: redialed with back-off, but never waiting longer than this.
+pub(crate) const PUB_BACKOFF_MAX: Duration = Duration::from_secs(30);
 
 impl Shared {
     pub(crate) async fn accept_loop(self: Arc<Self>) {
@@ -167,7 +169,36 @@ impl Shared {
         lock(&self.backoff).get(pk).is_none_or(|b| b.next <= now)
     }
 
+    /// Pubs I use (pinned connections: outside the outbound limit, never
+    /// rotated out, redialed with a short back-off cap).
+    pub(crate) fn pinned(&self) -> HashSet<PublicKey> {
+        self.store()
+            .pubs()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect()
+    }
+
+    /// Outbound connections that count against `max_outbound` (pubs don't).
+    fn unpinned_outbound(&self, pinned: &HashSet<PublicKey>) -> usize {
+        let dialing = lock(&self.dialing)
+            .iter()
+            .filter(|p| !pinned.contains(*p))
+            .count();
+        let conns = lock(&self.conns)
+            .values()
+            .filter(|p| p.outbound && !pinned.contains(&p.remote))
+            .count();
+        conns + dialing
+    }
+
     fn record_failure(&self, pk: PublicKey) {
+        let cap = if self.pinned().contains(&pk) {
+            self.cfg.backoff_max.min(PUB_BACKOFF_MAX)
+        } else {
+            self.cfg.backoff_max
+        };
         let mut b = lock(&self.backoff);
         let e = b.entry(pk).or_insert(Backoff {
             failures: 0,
@@ -176,7 +207,7 @@ impl Shared {
         e.failures = e.failures.saturating_add(1);
         let base = self.cfg.backoff_min.as_millis() as u64;
         let exp = base.saturating_mul(1u64 << e.failures.min(16));
-        let capped = exp.min(self.cfg.backoff_max.as_millis() as u64);
+        let capped = exp.min(cap.as_millis() as u64);
         // ±25% jitter.
         let jitter = rand::random_range(0..=capped / 2);
         let delay = capped - capped / 4 + jitter;
@@ -196,7 +227,8 @@ impl Shared {
             let now = Instant::now();
             let cov = self.coverage();
             let (candidates, urgent, uncovered) = self.candidates(&cov);
-            let mut outbound = self.outbound_count() + lock(&self.dialing).len();
+            let pubs = self.pinned();
+            let mut outbound = self.unpinned_outbound(&pubs);
             let mut waiting = 0usize;
             let mut waiting_uncovered = 0usize;
             for pk in candidates {
@@ -204,6 +236,12 @@ impl Shared {
                     continue;
                 }
                 if !self.ready(&pk, now) {
+                    continue;
+                }
+                // Pubs are pinned: always dialed, outside the limit.
+                if pubs.contains(&pk) {
+                    lock(&self.dialing).insert(pk);
+                    tokio::spawn(self.clone().dial(pk));
                     continue;
                 }
                 // Explicit requests (DM just sent, invite, follow) may exceed
@@ -227,19 +265,12 @@ impl Shared {
             // Rotation: at capacity with peers waiting, drop an outbound
             // connection so others get a turn — sooner when some feed in our
             // set is not replicated by anyone we are connected to.
-            let over = self.outbound_count() > self.cfg.max_outbound;
+            let over = self.unpinned_outbound(&pubs) > self.cfg.max_outbound;
             let due = last_rotate.elapsed() >= self.cfg.rotate_every
                 || ((waiting_uncovered > 0 || over)
                     && last_rotate.elapsed() >= self.cfg.tick * FAST_ROTATE_TICKS);
             if (waiting > 0 || over) && due {
                 last_rotate = Instant::now();
-                let pubs: HashSet<PublicKey> = self
-                    .store()
-                    .pubs()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(p, _)| p)
-                    .collect();
                 // Prefer the peer whose loss uncovers the fewest feeds, then the oldest.
                 let victim = self
                     .peers()

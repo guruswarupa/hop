@@ -345,14 +345,14 @@ fn media_phase(
     // Images: hop 0..1 holders must auto-download, hop 2 must not.
     let mut images = Vec::new();
     let mut image_bytes = 0u64;
-    for i in 0..n {
+    for (i, node) in sim.nodes.iter().enumerate().take(n) {
         if !rng.percent(args.image_percent) {
             continue;
         }
         let size = 60 * 1024 + rng.below(120 * 1024);
         let data = fake_webp(size, rng);
         image_bytes += size as u64;
-        let p = sim.nodes[i]
+        let p = node
             .post_with_images(
                 format!("picture from {i}"),
                 None,

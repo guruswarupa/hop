@@ -309,6 +309,35 @@ Implementation notes and deviations from the original 0.2 draft:
 - Pubs (`hop-pub`) fetch and serve every image of the feeds they replicate,
   with their own cache limit (`--image-cache-mb`, default 2048).
 
+### Pubs (0.2)
+
+```
+// Free functions (Kotlin: uniffi.hop.*)
+fn parse_invite(code: String) -> InviteInfo { inviter: String, is_pub: bool }
+fn parse_pubs_json(text: String) -> Vec<DefaultPub { name, invite, feed }>   // strict; errors on anything off
+fn baked_default_pubs() -> Vec<DefaultPub>                                    // the repo's pubs.json at build time
+
+// HopNode
+fn join_pub(feed: String)          // open pubs: join by node id
+fn remove_pub(feed: String)        // stop using it; never chosen automatically again
+fn pubs_info() -> Vec<PubInfo { feed, name: Option<String>, auto: bool, connected: bool }>
+fn pubs() -> Vec<String>
+fn pub_directory() -> Vec<String>  // pubs listed by my configured pubs
+fn set_auto_pubs(on: bool)  fn auto_pubs_enabled() -> bool   // default on, persisted
+fn maintain_pubs_now()             // run directory/auto-pub maintenance now (tests)
+fn own_fork() -> Option<u64>       // my feed forked: another machine runs my identity
+```
+
+Default pubs come from `pubs.json` at the repository root
+(`{"version":1,"pubs":[{"name","invite"}]}`), baked into the core and
+refreshed at most daily from GitHub (app: `DefaultPubs`, with ETag; CLI and
+`hop-pub`: cached in the data dir, `HOP_PUBS_URL` overrides the URL). The app
+joins every default pub when an identity is created and on each start adds
+newly listed ones; a default the user removed stays removed. Settings → Pubs
+shows Default, Auto and Added-by-you pubs. `hop-pub` joins the default pubs
+unless `--no-default-pubs`. See PROTOCOL.md "Pubs" for joins, pinning and the
+directory.
+
 Counts (likes, replies, reposts) are computed from the feeds this node holds, so
 they are local views, as in any decentralized network.
 
