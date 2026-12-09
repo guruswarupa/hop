@@ -1,5 +1,6 @@
 package social.hop.ui.profile
 
+import social.hop.ui.tabSwipe
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
@@ -185,7 +186,22 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
     val haptics = rememberHaptics()
     val startCall = social.hop.ui.call.rememberCallStarter()
 
-    Column(Modifier.fillMaxSize().background(c.background)) {
+    // Swiping onto the Profile tab opens Posts; the bar opens the tab you last picked here.
+    val swipeState = social.hop.ui.common.LocalAppContainer.current.tabSwipe
+    androidx.compose.runtime.LaunchedEffect(isTab) {
+        if (isTab) {
+            swipeState.profileTab.collect { t ->
+                if (t != null) {
+                    if (tab != t) {
+                        tab = t
+                        vm.startTab(t)
+                    }
+                    swipeState.profileTab.value = null
+                }
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize().background(c.background).then(if (isTab) Modifier.tabSwipe(Routes.ME) else Modifier)) {
         val p = state.profile
         HopTopBar(
             title = if (list.firstVisibleItemIndex > 0) p?.name else null,
@@ -239,7 +255,7 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
                         )
                     }
                     stickyHeader("tabs") {
-                        HopTabs(listOf("Posts", "Replies", "Likes"), tab, onSelect = { haptics.select(); tab = it; vm.startTab(it) })
+                        HopTabs(listOf("Posts", "Replies", "Likes"), tab, onSelect = { haptics.select(); if (isTab) swipeState.pick(Routes.ME, it); tab = it; vm.startTab(it) })
                     }
                 },
                 empty = {
