@@ -82,8 +82,13 @@ class ViewModelTest {
         val vm = ComposeViewModel(container, null, null)
         advanceUntilIdle()
         assertFalse(vm.state.value.canSend)
+        // Past the limit, the overflow flows into a second post of a thread.
         vm.onText("x".repeat(501))
-        assertFalse(vm.state.value.canSend)
+        assertEquals(500, vm.state.value.text.length)
+        assertEquals(listOf("x"), vm.state.value.more)
+        assertTrue(vm.state.value.canSend)
+        vm.removePart(1)
+        assertTrue(vm.state.value.more.isEmpty())
         vm.onText("First post on Hop")
         assertTrue(vm.state.value.canSend)
         vm.send()
@@ -192,7 +197,14 @@ class ViewModelTest {
         assertTrue(vm.state.value.profile!!.iFollow)
         advanceUntilIdle()
         assertEquals(1, vm.state.value.profile!!.hop)
+        // A profile opens on Posts; Photos load when that tab is selected.
         assertTrue(vm.posts.state.value.items.isNotEmpty())
+        vm.startTab(1)
+        advanceUntilIdle()
+        assertFalse(vm.photos.state.value.loading)
+        // Photos and posts are listed apart.
+        assertTrue(vm.posts.state.value.items.none { it.isPhoto })
+        assertTrue(vm.photos.state.value.items.all { it.isPhoto })
     }
 
     @Test

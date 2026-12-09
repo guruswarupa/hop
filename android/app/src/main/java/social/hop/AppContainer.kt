@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import social.hop.data.HopBackend
@@ -62,6 +64,12 @@ class AppContainer(
     val links = social.hop.links.LinkPreviews(context, prefs, scope)
     /** Pages to open when a sideways swipe arrives at Home or Messages (see ui/SwipeTabs.kt). */
     val tabSwipe = social.hop.ui.TabSwipe()
+    /** Whether photos block screenshots (Settings → Privacy). Off until the person turns it on. */
+    val blockPhotoScreenshots: kotlinx.coroutines.flow.StateFlow<Boolean> =
+        prefs.settings.map { it.blockPhotoScreenshots }.stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, false)
+    /** The photo grid layout the person picked (Portrait until they choose). */
+    val photoGrid: kotlinx.coroutines.flow.StateFlow<social.hop.data.PhotoGridStyle> =
+        prefs.settings.map { it.photoGrid }.stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, social.hop.data.PhotoGridStyle.Portrait)
     val mentions = social.hop.links.MentionDirectory(this.backend, scope, clock).also { it.start() }
 
     val session = Session(backend, prefs) { applyMediaSettings(); syncDefaultPubs() }

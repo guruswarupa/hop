@@ -56,6 +56,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -912,7 +913,9 @@ private fun ChatPhoto(media: ChatMedia, shape: RoundedCornerShape) {
         if (bitmap == null) ThinSpinner(18.dp, Color.White)
     }
     if (open && bitmap != null) {
-        Dialog(onDismissRequest = { open = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Dialog(onDismissRequest = { open = false }, properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+        )) {
             Box(
                 Modifier.fillMaxSize().background(Color.Black).clickable { open = false }.testTag("chat-photo-viewer"),
                 contentAlignment = Alignment.Center,

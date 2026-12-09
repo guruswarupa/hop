@@ -100,9 +100,13 @@ fun FeedThreadRow(
     val motion = if (reduced) snapSpec() else spring<androidx.compose.ui.unit.IntSize>(dampingRatio = 0.9f, stiffness = Spring.StiffnessLow)
     Column(modifier.fillMaxWidth().background(c.background).testTag("thread-${item.parentId}")) {
         val head = item.parentPost
+        // A deleted parent is left out (no "deleted" line) unless Settings → Show deleted posts is on.
+        val showDeleted = social.hop.ui.common.showDeletedPosts()
         if (head != null) {
-            PostRow(head, actions, connectBelow = shownReplies.isNotEmpty() || hasFolded, divider = false, justPosted = head.id == justPosted, onTrailFinished = onTrailFinished)
-        } else {
+            if (!head.deleted || showDeleted) {
+                PostRow(head, actions, connectBelow = shownReplies.isNotEmpty() || hasFolded, divider = false, justPosted = head.id == justPosted, onTrailFinished = onTrailFinished)
+            }
+        } else if (item.parent.text != null || showDeleted) {
             CompactParent(item.parent, connectBelow = true, onClick = { actions.open(item.parent.asPost()) })
         }
         for (reply in item.replies) {
@@ -192,7 +196,7 @@ private fun SummaryRow(item: FeedItem.Thread, summary: ReplySummary?, expanded: 
     LaunchedEffect(item.folded.size) {
         if (reduced) spread.snapTo(0f) else spread.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessLow))
     }
-    val chevron by animateFloatAsState(if (expanded) 90f else 0f, label = "chevron")
+    val chevron by animateFloatAsState(if (expanded) -90f else 0f, label = "chevron")
     val total = maxOf(summary?.count ?: 0, item.replies.size)
     val text = FeedFolding.summaryText(people)
     Row(
@@ -218,6 +222,13 @@ private fun SummaryRow(item: FeedItem.Thread, summary: ReplySummary?, expanded: 
             )
         }
         Spacer(Modifier.width(6.dp))
+        if (expanded) {
+            // Open: the replies are right above, so the row only offers to fold them again.
+            Text("Hide replies", style = HopTheme.type.label, color = c.secondary, modifier = Modifier.padding(top = 4.dp).testTag("fold-text"))
+            Spacer(Modifier.width(6.dp))
+            Icon(HopIcons.Chevron, null, Modifier.padding(top = 4.dp).size(14.dp).rotate(chevron), tint = c.tertiary)
+            return@Row
+        }
         AvatarStack(stackPeople, 22.dp, spread = spread.value, ring = 1.dp, modifier = Modifier.padding(top = 4.dp))
         Spacer(Modifier.width(10.dp))
         Text(

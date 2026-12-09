@@ -39,8 +39,10 @@ data class Draft(
     val quote: MsgId? = null,
     val poll: PollDraft? = null,
     val updatedAt: Long,
+    /** The rest of an auto-thread: posts 2, 3, … each a reply to the one before. */
+    val more: List<String> = emptyList(),
 ) {
-    val isEmpty: Boolean get() = text.isBlank() && (poll == null || poll.options.all { it.isBlank() })
+    val isEmpty: Boolean get() = text.isBlank() && more.all { it.isBlank() } && (poll == null || poll.options.all { it.isBlank() })
 }
 
 object PollDurations {
@@ -63,6 +65,8 @@ data class FeedLocalState(
     val drafts: List<Draft> = emptyList(),
     val mutedWords: List<String> = emptyList(),
     val blocked: Set<FeedId> = emptySet(),
+    /** Off: deleted posts are left out of every list, with no "deleted" placeholder. */
+    val showDeleted: Boolean = false,
 )
 
 /**
@@ -124,6 +128,7 @@ class FeedLocalStore(
     fun block(feed: FeedId) = update { it.copy(blocked = it.blocked + feed) }
     fun unblock(feed: FeedId) = update { it.copy(blocked = it.blocked - feed) }
     fun isBlocked(feed: FeedId) = feed in _state.value.blocked
+    fun setShowDeleted(on: Boolean) = update { it.copy(showDeleted = on) }
 
     companion object {
         const val MAX_DRAFTS = 50
@@ -157,6 +162,7 @@ internal object FeedLocalCodec {
     private val drafts = stringPreferencesKey("drafts")
     private val muted = stringPreferencesKey("muted_words")
     private val blocked = stringSetPreferencesKey("blocked")
+    private val showDeleted = androidx.datastore.preferences.core.booleanPreferencesKey("show_deleted")
 
     fun decode(p: Preferences) = FeedLocalState(
         themeMode = p[themeMode]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.System,
@@ -165,6 +171,7 @@ internal object FeedLocalCodec {
         drafts = p[drafts]?.let { decodeDrafts(it) } ?: emptyList(),
         mutedWords = p[muted]?.let { decodeStrings(it) } ?: emptyList(),
         blocked = p[blocked] ?: emptySet(),
+        showDeleted = p[showDeleted] ?: false,
     )
 
     fun encode(p: MutablePreferences, s: FeedLocalState) {
@@ -174,6 +181,7 @@ internal object FeedLocalCodec {
         p[drafts] = encodeDrafts(s.drafts)
         p[muted] = JSONArray(s.mutedWords).toString()
         p[blocked] = s.blocked
+        p[showDeleted] = s.showDeleted
     }
 
     private fun decodeStrings(json: String): List<String> = runCatching {
@@ -190,6 +198,7 @@ internal object FeedLocalCodec {
                     d.replyTo?.let { put("replyTo", it) }
                     d.quote?.let { put("quote", it) }
                     put("updatedAt", d.updatedAt)
+                    if (d.more.isNotEmpty()) put("more", JSONArray(d.more))
                     d.poll?.let { poll ->
                         put("poll", JSONObject().put("options", JSONArray(poll.options)).put("durationSecs", poll.durationSecs))
                     }
@@ -215,6 +224,7 @@ internal object FeedLocalCodec {
                     quote = o.optString("quote").takeIf { it.isNotEmpty() },
                     poll = poll,
                     updatedAt = o.optLong("updatedAt", 0L),
+                    more = o.optJSONArray("more")?.let { m -> List(m.length()) { m.getString(it) } }.orEmpty(),
                 )
             }.getOrNull()
         }

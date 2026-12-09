@@ -250,4 +250,48 @@ CREATE TABLE feed_acks (
 ) WITHOUT ROWID;
 "#,
     ),
+    // feed: photo archive. `archive_seq` is the seq of the author's latest
+    // archive message for the post (0 = none), so the newest one wins.
+    (
+        5,
+        r#"
+ALTER TABLE posts ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE posts ADD COLUMN archive_seq INTEGER NOT NULL DEFAULT 0;
+"#,
+    ),
+    // feed: photo posts. 1 once the author marked the post as a photo.
+    (
+        6,
+        r#"
+ALTER TABLE posts ADD COLUMN photo INTEGER NOT NULL DEFAULT 0;
+"#,
+    ),
+    // feed: photo albums. `album_seq` is the seq of the author's latest album
+    // message for the post (0 = none), so the newest one wins.
+    (
+        7,
+        r#"
+ALTER TABLE posts ADD COLUMN album TEXT NOT NULL DEFAULT '';
+ALTER TABLE posts ADD COLUMN album_seq INTEGER NOT NULL DEFAULT 0;
+"#,
+    ),
+    // feed: the album others see first on a profile ('' = all photos). `seq`
+    // is the author's latest such message, so the newest one wins.
+    (
+        8,
+        r#"
+CREATE TABLE default_albums (
+    feed  BLOB PRIMARY KEY,
+    seq   INTEGER NOT NULL,
+    album TEXT NOT NULL
+) WITHOUT ROWID;
+"#,
+    ),
+    // feed: quiet photos (on the profile, not in followers' home timelines).
+    (
+        9,
+        r#"
+ALTER TABLE posts ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0;
+"#,
+    ),
 ];

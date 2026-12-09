@@ -10,7 +10,7 @@ package social.hop.ui.settings
 enum class SettingsSection(val key: String, val title: String, val summary: String) {
     Account("account", "Account", "Profile and backup words"),
     Privacy("privacy", "Privacy & safety", "Read receipts, link previews, blocked accounts, muted words"),
-    Notifications("notifications", "Notifications", "Permission, incoming calls, muted chats"),
+    Notifications("notifications", "Notifications", "Permission, calls, sounds, muted chats"),
     Appearance("appearance", "Appearance", "Theme and colours"),
     Network("network", "Network & data", "Sync, pubs, reach, storage"),
     About("about", "About & support", "Version, credits, licences"),
@@ -72,11 +72,14 @@ object SettingsIndex {
         // Privacy & safety
         SettingsEntry("read-receipts", "Read receipts", SettingsSection.Privacy, listOf("seen", "ticks", "chat", "messages")),
         SettingsEntry("link-previews", "Link previews", SettingsSection.Privacy, listOf("links", "youtube", "embed", "preview", "browser")),
+        SettingsEntry("block-screenshots", "Block screenshots of photos", SettingsSection.Privacy, listOf("screenshot", "screen", "capture", "record", "secure", "photos")),
         SettingsEntry("who-can-call", "Who can call you", SettingsSection.Privacy, listOf("calls", "mutual", "follow")),
         SettingsEntry("muted-words", "Muted words", SettingsSection.Privacy, listOf("filter", "hide", "mute")),
+        SettingsEntry("show-deleted", "Show deleted posts", SettingsSection.Privacy, listOf("deleted", "removed", "tombstone", "hide")),
         SettingsEntry("blocked", "Blocked accounts", SettingsSection.Privacy, listOf("block", "people", "unblock")),
         // Notifications
         SettingsEntry("notifications", "Notifications", SettingsSection.Notifications, listOf("permission", "alerts", "messages", "replies", "mentions"), gates = setOf(SettingsGate.Api33)),
+        SettingsEntry("sounds", "Sounds", SettingsSection.Notifications, listOf("ringtone", "ringback", "notification sound", "8-bit", "tone", "ring")),
         SettingsEntry("incoming-calls", "Incoming calls", SettingsSection.Notifications, listOf("full screen", "lock screen", "ring", "calls"), gates = setOf(SettingsGate.Api34)),
         SettingsEntry("muted-chats", "Muted chats", SettingsSection.Notifications, listOf("mute", "silence", "chat", "messages")),
         // Appearance
