@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) deepLink = routeFrom(intent)
         val container = (application as HopApp).container
         handleCall(intent)
+        social.hop.jam.JamNotifications.handle(intent, container) // jam
         // An incoming call shows over the lock screen and wakes the display.
         lifecycleScope.launch {
             container.calls.state.map { it != null && !it.ended }.distinctUntilChanged().collect { inCall ->
@@ -64,6 +65,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleCall(intent)
+        social.hop.jam.JamNotifications.handle(intent, (application as HopApp).container) // jam
         routeFrom(intent)?.let { deepLink = it }
     }
 
@@ -85,6 +87,8 @@ class MainActivity : ComponentActivity() {
         }
         val invite = when {
             intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "hop" -> intent.dataString
+            // The web invite link (…github.io/hop/i/#hop1…) when Android offers Hop to open it.
+            intent.action == Intent.ACTION_VIEW && InviteCodes.isWebLink(intent.dataString) -> intent.dataString
             intent.action == Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
             else -> return null
         }

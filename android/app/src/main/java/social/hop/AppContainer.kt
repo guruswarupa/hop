@@ -129,6 +129,11 @@ class AppContainer(
 
     /** The one call at a time. */
     val calls = social.hop.call.CallManager(context, backend, scope, clock).also { it.start() }
+    /** jam: the one Jam (listen and watch together) at a time. */
+    val jam = social.hop.jam.JamManager(
+        backend, scope, clock,
+        context?.let { social.hop.jam.JamLogStore.FileStore(java.io.File(it.filesDir, "jam_logs.json")) } ?: social.hop.jam.JamLogStore.Memory(),
+    ).also { it.start() }
     val sync: SyncController? = context?.let { SyncController(it, this) }
     val notifier: HopNotifier? = context?.let { HopNotifier(it, this) }
 
@@ -169,6 +174,10 @@ class AppContainer(
     val emojiRecents: social.hop.data.EmojiRecents by lazy {
         context?.let { social.hop.data.SharedPrefsEmojiRecents(it) } ?: social.hop.data.MemoryEmojiRecents()
     }
+
+    /** First-run memory: permission prompts already shown, a pending invite, the Home checklist. */
+    val starter: social.hop.data.StarterPrefs =
+        context?.let { social.hop.data.StarterPrefs.persistent(it) } ?: social.hop.data.StarterPrefs.inMemory()
 
     // chat: per-chat mute and pin, kept on this phone.
     val chatPrefs: social.hop.data.ChatPrefs by lazy {
