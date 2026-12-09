@@ -885,6 +885,22 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_voice_note_max_ms(
     ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_friend_requests(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_friend_requests_sent(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_friends(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_friends_count(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_friends_timeline(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_last_nudge_sent(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_nudge(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_nudge_interval_ms(
+    ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_network_health(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_accept_invite(
@@ -1152,6 +1168,22 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_voice_note_max_ms(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Int
+    external fun uniffi_hop_core_fn_method_hopnode_friend_requests(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_friend_requests_sent(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_friends(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_friends_count(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_friends_timeline(`ptr`: Long,`limit`: Int,`beforeTs`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_last_nudge_sent(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_nudge(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_hop_core_fn_method_hopnode_nudge_interval_ms(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_hop_core_fn_method_hopnode_network_health(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_accept_invite(`ptr`: Long,`code`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1556,6 +1588,30 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_voice_note_max_ms() and 0xFFFF) != 44159) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_friend_requests() and 0xFFFF) != 12421) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_friend_requests_sent() and 0xFFFF) != 14378) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_friends() and 0xFFFF) != 53371) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_friends_count() and 0xFFFF) != 56294) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_friends_timeline() and 0xFFFF) != 37805) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_last_nudge_sent() and 0xFFFF) != 45614) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_nudge() and 0xFFFF) != 5455) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_nudge_interval_ms() and 0xFFFF) != 63266) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_network_health() and 0xFFFF) != 21279) {
@@ -2534,6 +2590,51 @@ public interface HopNodeInterface {
      * Longest voice message this version records, in milliseconds.
      */
     fun `voiceNoteMaxMs`(): kotlin.UInt
+    
+    /**
+     * People who follow me and whom I do not follow (friend requests to
+     * me), newest first. Pubs and blocked feeds are left out.
+     */
+    fun `friendRequests`(): List<ProfileView>
+    
+    /**
+     * People I follow who do not follow me back (my pending requests),
+     * newest first.
+     */
+    fun `friendRequestsSent`(): List<ProfileView>
+    
+    /**
+     * `feed`'s friends (mutual follows), most recent first for mine. Empty
+     * when this phone cannot know them (see `friends_count`).
+     */
+    fun `friends`(`feed`: kotlin.String): List<ProfileView>
+    
+    /**
+     * How many friends `feed` has: known for me and for people I follow,
+     * `None` for anyone else.
+     */
+    fun `friendsCount`(`feed`: kotlin.String): kotlin.UInt?
+    
+    /**
+     * Posts and reposts by me and my friends, newest first (Home → Friends).
+     */
+    fun `friendsTimeline`(`limit`: kotlin.UInt, `beforeTs`: kotlin.Long?): List<PostView>
+    
+    /**
+     * When I last nudged `feed` (Unix ms), if ever.
+     */
+    fun `lastNudgeSent`(`feed`: kotlin.String): kotlin.Long?
+    
+    /**
+     * Nudges a friend: a nudge in our private chat. Friends only, once an
+     * hour per friend. Returns the time it was sent (Unix ms).
+     */
+    fun `nudge`(`feed`: kotlin.String): kotlin.Long
+    
+    /**
+     * Shortest time between two nudges to one friend, in milliseconds.
+     */
+    fun `nudgeIntervalMs`(): kotlin.Long
     
     /**
      * Kotlin: `networkHealth`. How reachable this phone and its posts are.
@@ -3664,6 +3765,152 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_hop_core_fn_method_hopnode_voice_note_max_ms(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * People who follow me and whom I do not follow (friend requests to
+     * me), newest first. Pubs and blocked feeds are left out.
+     */
+    @Throws(HopException::class)override fun `friendRequests`(): List<ProfileView> {
+            return FfiConverterSequenceTypeProfileView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_friend_requests(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * People I follow who do not follow me back (my pending requests),
+     * newest first.
+     */
+    @Throws(HopException::class)override fun `friendRequestsSent`(): List<ProfileView> {
+            return FfiConverterSequenceTypeProfileView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_friend_requests_sent(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * `feed`'s friends (mutual follows), most recent first for mine. Empty
+     * when this phone cannot know them (see `friends_count`).
+     */
+    @Throws(HopException::class)override fun `friends`(`feed`: kotlin.String): List<ProfileView> {
+            return FfiConverterSequenceTypeProfileView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_friends(
+        it,
+        
+        FfiConverterString.lower(`feed`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * How many friends `feed` has: known for me and for people I follow,
+     * `None` for anyone else.
+     */
+    @Throws(HopException::class)override fun `friendsCount`(`feed`: kotlin.String): kotlin.UInt? {
+            return FfiConverterOptionalUInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_friends_count(
+        it,
+        
+        FfiConverterString.lower(`feed`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Posts and reposts by me and my friends, newest first (Home → Friends).
+     */
+    @Throws(HopException::class)override fun `friendsTimeline`(`limit`: kotlin.UInt, `beforeTs`: kotlin.Long?): List<PostView> {
+            return FfiConverterSequenceTypePostView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_friends_timeline(
+        it,
+        
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterOptionalLong.lower(`beforeTs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * When I last nudged `feed` (Unix ms), if ever.
+     */
+    @Throws(HopException::class)override fun `lastNudgeSent`(`feed`: kotlin.String): kotlin.Long? {
+            return FfiConverterOptionalLong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_last_nudge_sent(
+        it,
+        
+        FfiConverterString.lower(`feed`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Nudges a friend: a nudge in our private chat. Friends only, once an
+     * hour per friend. Returns the time it was sent (Unix ms).
+     */
+    @Throws(HopException::class)override fun `nudge`(`feed`: kotlin.String): kotlin.Long {
+            return FfiConverterLong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_nudge(
+        it,
+        
+        FfiConverterString.lower(`feed`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Shortest time between two nudges to one friend, in milliseconds.
+     */override fun `nudgeIntervalMs`(): kotlin.Long {
+            return FfiConverterLong.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_nudge_interval_ms(
         it,
         _status)
 }
@@ -5062,6 +5309,11 @@ data class ChatItemView (
      * receipts off, and in private chats).
      */
     var `seenBy`: kotlin.UInt
+    , 
+    /**
+     * 0.6: a nudge (no text): show "Aria nudged you" / "You nudged Aria".
+     */
+    var `nudge`: kotlin.Boolean
     
 ){
     
@@ -5092,6 +5344,7 @@ public object FfiConverterTypeChatItemView: FfiConverterRustBuffer<ChatItemView>
             FfiConverterSequenceTypeChatReactionView.read(buf),
             FfiConverterOptionalTypeChatTick.read(buf),
             FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -5109,7 +5362,8 @@ public object FfiConverterTypeChatItemView: FfiConverterRustBuffer<ChatItemView>
             FfiConverterBoolean.allocationSize(value.`removed`) +
             FfiConverterSequenceTypeChatReactionView.allocationSize(value.`reactions`) +
             FfiConverterOptionalTypeChatTick.allocationSize(value.`tick`) +
-            FfiConverterUInt.allocationSize(value.`seenBy`)
+            FfiConverterUInt.allocationSize(value.`seenBy`) +
+            FfiConverterBoolean.allocationSize(value.`nudge`)
     )
 
     override fun write(value: ChatItemView, buf: ByteBuffer) {
@@ -5127,6 +5381,7 @@ public object FfiConverterTypeChatItemView: FfiConverterRustBuffer<ChatItemView>
             FfiConverterSequenceTypeChatReactionView.write(value.`reactions`, buf)
             FfiConverterOptionalTypeChatTick.write(value.`tick`, buf)
             FfiConverterUInt.write(value.`seenBy`, buf)
+            FfiConverterBoolean.write(value.`nudge`, buf)
     }
 }
 
@@ -7928,6 +8183,20 @@ sealed class HopEvent {
         companion object
     }
     
+    /**
+     * 0.6: a friend nudged me (`ts`: when they sent it, Unix ms). Emitted
+     * once per nudge as it arrives; the app applies its own quiet period.
+     */
+    data class Nudged(
+        val `fromFeed`: kotlin.String, 
+        val `ts`: kotlin.Long) : HopEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
     data class CallState(
         val `callId`: kotlin.String, 
         val `peer`: kotlin.String, 
@@ -7977,7 +8246,11 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
             7 -> HopEvent.GroupsChanged(
                 FfiConverterString.read(buf),
                 )
-            8 -> HopEvent.CallState(
+            8 -> HopEvent.Nudged(
+                FfiConverterString.read(buf),
+                FfiConverterLong.read(buf),
+                )
+            9 -> HopEvent.CallState(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterTypeCallState.read(buf),
@@ -8037,6 +8310,14 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 + FfiConverterString.allocationSize(value.`groupId`)
             )
         }
+        is HopEvent.Nudged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`fromFeed`)
+                + FfiConverterLong.allocationSize(value.`ts`)
+            )
+        }
         is HopEvent.CallState -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -8086,8 +8367,14 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 FfiConverterString.write(value.`groupId`, buf)
                 Unit
             }
-            is HopEvent.CallState -> {
+            is HopEvent.Nudged -> {
                 buf.putInt(8)
+                FfiConverterString.write(value.`fromFeed`, buf)
+                FfiConverterLong.write(value.`ts`, buf)
+                Unit
+            }
+            is HopEvent.CallState -> {
+                buf.putInt(9)
                 FfiConverterString.write(value.`callId`, buf)
                 FfiConverterString.write(value.`peer`, buf)
                 FfiConverterTypeCallState.write(value.`state`, buf)
@@ -8118,7 +8405,12 @@ enum class NotificationKind {
     /**
      * Someone added me to a group chat.
      */
-    GROUP_MESSAGE;
+    GROUP_MESSAGE,
+    /**
+     * 0.6: a Follow from someone I already followed: they accepted my
+     * friend request (a plain `Follow` reads as a friend request to me).
+     */
+    FRIEND_ACCEPTED;
 
     
 
@@ -8404,6 +8696,38 @@ public object FfiConverterOptionalUByte: FfiConverterRustBuffer<kotlin.UByte?> {
         } else {
             buf.put(1)
             FfiConverterUByte.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalUInt: FfiConverterRustBuffer<kotlin.UInt?> {
+    override fun read(buf: ByteBuffer): kotlin.UInt? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterUInt.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.UInt?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterUInt.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.UInt?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterUInt.write(value, buf)
         }
     }
 }

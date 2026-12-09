@@ -86,6 +86,9 @@ fn likes_replies_threads_notifications() {
     let mut net = Net::new();
     let (a, b) = (net.node(), net.node());
     follow(&a, &b);
+    // B's follow must come after A's (by the clock) to read as accepting A's
+    // friend request; in the same millisecond it reads as a request.
+    std::thread::sleep(Duration::from_millis(5));
     follow(&b, &a);
     let root = a.post("what do you think?".into(), None, None).unwrap();
     assert!(wait_until(T, || b.thread(root.id.clone()).is_ok()).is_some());
@@ -130,13 +133,15 @@ fn likes_replies_threads_notifications() {
                 NotificationKind::Reply,
                 NotificationKind::Repost,
                 NotificationKind::Quote,
-                NotificationKind::Follow,
+                // A followed B first, so B's follow reads as accepting A's
+                // friend request (0.6).
+                NotificationKind::FriendAccepted,
             ]
             .iter()
             .all(|k| kinds.contains(k))
         })
         .is_some(),
-        "A gets like/reply/repost/quote/follow notifications"
+        "A gets like/reply/repost/quote/friend notifications"
     );
     a.mark_notifications_read().unwrap();
     assert!(a.notifications(50).unwrap().iter().all(|n| n.read));
