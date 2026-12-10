@@ -89,8 +89,10 @@ class NudgeRulesTest {
         assertEquals(0, NudgeRules.waitMs(1_000, 1_000 + hour))
         assertEquals("Nudge", NudgeRules.label(0))
         // 42 minutes and a bit rounds up.
-        assertEquals("Nudged · try again in 42 min", NudgeRules.label(41 * 60_000L + 1))
-        assertEquals("Nudged · try again in 1 min", NudgeRules.label(1))
+        assertEquals("Nudged", NudgeRules.label(41 * 60_000L + 1))
+        assertEquals("You can nudge again in 42 min", NudgeRules.waitText(41 * 60_000L + 1))
+        assertEquals(null, NudgeRules.waitText(0))
+        assertEquals("You can nudge again in 1 min", NudgeRules.waitText(1))
     }
 
     @Test
@@ -136,10 +138,13 @@ class FakeBackendFriendsTest {
         b.follow(kenji)
         assertTrue(b.friendRequests().isEmpty())
         assertEquals(count + 1, b.friendsCount(me))
-        // Posts (or reposts) by friends and me only.
-        val home = b.friendsTimeline(50)
+        // Posts (or reposts) by me, friends and people I asked: never by people who only asked me.
+        val home = b.friendsTimeline(200)
         assertTrue(home.isNotEmpty())
-        assertTrue(home.all { (it.repostedBy ?: it.author).let { p -> p.isMe || p.iFollow && p.followsMe } })
+        assertTrue(home.all { (it.repostedBy ?: it.author).let { p -> p.isMe || p.iFollow } })
+        // A request I sent shows their posts while it waits (they may not have seen it yet).
+        val sentFeeds = sent.map { it.feed }.toSet()
+        assertTrue(home.any { it.repostedBy == null && it.author.feed in sentFeeds })
     }
 
     @Test

@@ -139,7 +139,10 @@ interface HopBackend {
     suspend fun groupAdd(groupId: String, members: List<FeedId>)
     suspend fun groupRemove(groupId: String, members: List<FeedId>)
     suspend fun groupRename(groupId: String, name: String)
+    /** Leaves; the chat and its history stay on this phone, read-only, until [deleteGroupChat]. */
     suspend fun leaveGroup(groupId: String)
+    /** Deletes a group I'm no longer in from this phone (0.7). Fails while I'm a member. */
+    suspend fun deleteGroupChat(groupId: String): Unit = needs06()
     suspend fun groups(): List<Group>
     suspend fun groupMessages(groupId: String, limit: Int): List<GroupMessage>
     suspend fun sendGroupMessage(groupId: String, text: String): GroupMessage
@@ -235,6 +238,16 @@ interface HopBackend {
         throw social.hop.data.model.HopException.Invalid("Editing needs a newer version.")
     suspend fun chatUnsend(chat: String, messageId: String): Unit =
         throw social.hop.data.model.HopException.Invalid("Unsending needs a newer version.")
+
+    /**
+     * Forwards a message to other chats (0.7): its text, photos, voice note or shared post go out
+     * as a new message from me, labelled "Forwarded". One result per target, in order.
+     */
+    suspend fun chatForward(chat: String, messageId: String, to: List<String>): List<social.hop.data.model.ChatForwardResult> =
+        throw social.hop.data.model.HopException.Invalid("Forwarding needs a newer Hop core.")
+
+    /** People whose messages every chat view leaves out, on top of core blocks (the local block list). */
+    suspend fun setChatHidden(feeds: Set<FeedId>) {}
 
     /** Decrypted attachment bytes if on this phone. */
     suspend fun chatMedia(hash: String): ByteArray? = null
@@ -375,9 +388,12 @@ interface HopBackend {
     /** My pending requests (I follow them, they don't follow me), newest first. */
     suspend fun friendRequestsSent(): List<Profile> = me().let { m -> following(m.feed).filter { !it.followsMe } }
 
-    /** Home → Friends: posts and reposts by me and my friends, newest first. */
+    /**
+     * Home → Friends: posts and reposts by me, my friends and the people I asked to be friends
+     * (their posts show while the request waits), newest first. Requests to me are left out.
+     */
     suspend fun friendsTimeline(limit: Int, beforeTs: Long? = null): List<Post> =
-        homeTimeline(limit, beforeTs).filter { p -> p.author.isMe || (p.author.iFollow && p.author.followsMe) || p.repostedBy?.let { it.isMe || (it.iFollow && it.followsMe) } == true }
+        homeTimeline(limit, beforeTs).filter { p -> p.author.isMe || p.author.iFollow || p.repostedBy?.let { it.isMe || it.iFollow } == true }
 
     /** Nudges a friend (a nudge in our chat). Friends only, once an hour each. Returns when it was sent. */
     suspend fun nudge(feed: FeedId): Long = throw social.hop.data.model.HopException.Invalid("Nudges need a newer version.")
@@ -416,6 +432,18 @@ interface HopBackend {
 
     /** Leaves; a host hands over unless [endForEveryone]. */
     suspend fun jamLeave(endForEveryone: Boolean) {}
+
+    /** Hosting: who may play, pause, seek, skip and reorder. */
+    suspend fun jamSetControl(mode: social.hop.data.model.JamControlMode): Unit =
+        throw social.hop.data.model.HopException.Invalid("This needs a newer version of Hop")
+
+    /** Hosting: gives [member] control (or takes it back); counts in [social.hop.data.model.JamControlMode.Chosen]. */
+    suspend fun jamGrantControl(member: FeedId, granted: Boolean): Unit =
+        throw social.hop.data.model.HopException.Invalid("This needs a newer version of Hop")
+
+    /** Hosting: hands the host role to [member]; I stay in the Jam. */
+    suspend fun jamMakeHost(member: FeedId): Unit =
+        throw social.hop.data.model.HopException.Invalid("This needs a newer version of Hop")
 
     suspend fun jamCurrent(): social.hop.data.model.Jam? = null
 

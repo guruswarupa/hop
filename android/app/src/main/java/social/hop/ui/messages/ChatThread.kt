@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -60,6 +61,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.layout.positionOnScreen
@@ -127,6 +129,7 @@ import social.hop.media.VoicePlayer
 import social.hop.media.VoiceRecorder
 import social.hop.ui.common.LocalAppContainer
 import social.hop.ui.LocalNavigator
+import social.hop.ui.Routes
 import social.hop.ui.avatar.Avatar
 import social.hop.ui.common.friendly
 import social.hop.ui.common.rememberImagePickers
@@ -204,6 +207,9 @@ data class ChatThreadState(
     /** jam: saved Jam chats in this conversation. */
     val jamLogs: List<social.hop.jam.JamLog> = emptyList(),
 ) {
+    /** Key of the newest row: when it changes, the list scrolls to it. */
+    val newestKey: String? get() = rows.lastOrNull()?.key
+
     /** My newest message, where a group shows "Seen by N". */
     val lastMineId: String? get() = items.lastOrNull { it.fromMe && it.event == null && !it.removed }?.id
 
@@ -235,6 +241,8 @@ internal const val HEART = "❤️"
 class ChatThreadViewModel(private val container: AppContainer, val chat: String) : ViewModel() {
     private val _state = MutableStateFlow(ChatThreadState())
     val state = _state.asStateFlow()
+    /** One load at a time; see [ChatRefresh] for why. */
+    private val reloads = SerialReload(viewModelScope) { loadNow() }
     /** Ask the screen to scroll a message into view. */
     val scrollTo = MutableSharedFlow<String>(extraBufferCapacity = 4)
     private var me: Profile? = null
@@ -251,13 +259,7 @@ class ChatThreadViewModel(private val container: AppContainer, val chat: String)
         viewModelScope.launch { container.jam.logs.forChat(chat).collect { l -> _state.update { it.copy(jamLogs = l) } } }
         viewModelScope.launch {
             container.backend.events.collect { e ->
-                val mine = when (e) {
-                    is HopEvent.MessagesChanged -> e.withFeed == chat
-                    is HopEvent.GroupsChanged -> e.groupId == chat
-                    is HopEvent.ProfilesChanged -> true
-                    is HopEvent.ImageReady -> _state.value.items.any { i -> i.media.any { it.hash == e.hash } }
-                    else -> false
-                }
+                val mine = ChatRefresh.concerns(chat, e) { _state.value.items.flatMapTo(HashSet()) { i -> i.media.map { it.hash } } }
                 if (mine) {
                     load()
                     _state.value.info?.let { loadInfo(it.item) }
@@ -272,21 +274,22 @@ class ChatThreadViewModel(private val container: AppContainer, val chat: String)
     /** Count of messages from others last loaded: when it grows, the chat was just read. */
     private var fromOthers = -1
 
-    fun load() {
-        viewModelScope.launch {
-            if (me == null) me = runCatching { container.backend.me() }.getOrNull()
-            runCatching { container.backend.chatMessages(chat, 500) }
-                .onSuccess { m ->
-                    _state.update { it.copy(items = m, loading = false, error = null) }
-                    // Opening the chat marked it read: unread badges refresh (debounced there).
-                    val others = m.count { !it.fromMe }
-                    if (others != fromOthers) {
-                        fromOthers = others
-                        container.chatsRead.tryEmit(chat)
-                    }
+    /** Reloads the chat (coalesced with any reload already waiting). */
+    fun load() = reloads.request()
+
+    private suspend fun loadNow() {
+        if (me == null) me = runCatching { container.backend.me() }.getOrNull()
+        runCatching { container.backend.chatMessages(chat, 500) }
+            .onSuccess { m ->
+                _state.update { it.copy(items = m, loading = false, error = null) }
+                // Opening the chat marked it read: unread badges refresh (debounced there).
+                val others = m.count { !it.fromMe }
+                if (others != fromOthers) {
+                    fromOthers = others
+                    container.chatsRead.tryEmit(chat)
                 }
-                .onFailure { e -> _state.update { it.copy(loading = false, error = e.friendly()) } }
-        }
+            }
+            .onFailure { e -> _state.update { it.copy(loading = false, error = e.friendly()) } }
     }
 
     fun onDraft(text: String) = _state.update { it.copy(draft = text) }
@@ -484,12 +487,19 @@ fun ChatThread(
     val haptics = rememberHaptics()
     val clipboard = LocalClipboardManager.current
     val container = LocalAppContainer.current
+    val nav = LocalNavigator.current
     var overlay by remember { mutableStateOf<OverlayTarget?>(null) }
     var pickerFor by remember { mutableStateOf<ChatItem?>(null) }
     var reactorsFor by remember { mutableStateOf<ChatItem?>(null) }
     val callBack = social.hop.ui.call.rememberCallLogCallBack()
     val lastMine = state.lastMineId
-    LaunchedEffect(rows.size) { if (rows.isNotEmpty() && state.highlight == null) list.animateScrollToItem(0) }
+    // The newest row changing (not the count: a capped thread keeps its size) brings it into view.
+    LaunchedEffect(state.newestKey) { if (rows.isNotEmpty() && state.highlight == null) list.animateScrollToItem(0) }
+    // Coming back to the chat catches up on anything missed meanwhile.
+    androidx.lifecycle.compose.LifecycleResumeEffect(vm) {
+        vm.load()
+        onPauseOrDispose { }
+    }
     LaunchedEffect(vm) {
         vm.scrollTo.collect { id ->
             val i = vm.state.value.rows.asReversed().indexOfFirst { it.key == id }
@@ -568,6 +578,7 @@ fun ChatThread(
                 onInfo = if (mine) ({ vm.openInfo(item) }) else null,
                 onEdit = if (mine && (item.sharedPost == null || !item.text.isNullOrEmpty())) ({ vm.startEdit(item) }) else null,
                 onUnsend = if (mine) ({ vm.unsend(item) }) else null,
+                onForward = if (social.hop.data.ChatForward.canForward(item)) ({ nav.go(Routes.forward(vm.chat, item.id)) }) else null,
             ),
             onDismiss = { overlay = null },
         ) {
@@ -763,6 +774,7 @@ private fun Bubble(
             .padding(if (onlyMedia) 0.dp else 4.dp)
             .testTag(if (!interactive) "bubble-lifted" else if (m.fromMe) "bubble-me" else "bubble-them"),
     ) {
+        if (m.forwarded) ForwardedLabel(ink, padded = onlyMedia)
         m.reply?.let { r ->
             ReplyQuote(r.author?.name, r.text, r.removed, ink, onClick = { onQuote(r.id) })
         }
@@ -793,6 +805,19 @@ private fun Bubble(
             }
             cardUrl?.let { social.hop.ui.components.LinkCard(it, Modifier.padding(2.dp).widthIn(min = 220.dp).testTag("chat-link-card")) }
         }
+    }
+}
+
+/** chat: the small "Forwarded" line at the top of a forwarded message. */
+@Composable
+private fun ForwardedLabel(ink: Color, padded: Boolean) {
+    Row(
+        Modifier.padding(start = if (padded) 4.dp else 8.dp, end = 8.dp, top = if (padded) 2.dp else 4.dp, bottom = 2.dp).testTag("bubble-forwarded"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(HopIcons.Forward, null, Modifier.size(12.dp), tint = ink.copy(alpha = 0.65f))
+        Spacer(Modifier.width(4.dp))
+        Text("Forwarded", style = HopTheme.type.caption.copy(fontStyle = FontStyle.Italic), color = ink.copy(alpha = 0.65f))
     }
 }
 
@@ -895,9 +920,26 @@ private fun rememberChatMedia(media: ChatMedia): ByteArray? {
 @Composable
 private fun ChatPhoto(media: ChatMedia, shape: RoundedCornerShape) {
     val c = HopTheme.colors
-    val bytes = rememberChatMedia(media)
-    val bitmap = remember(bytes) { bytes?.let { ImageCodec.decodeBytes(it, 1600) } }
+    val store = LocalAppContainer.current.images
+    val cached = remember(media.hash) { store.cachedChatPhoto(media.hash) }
+    // Bytes are only read when the photo isn't decoded already.
+    val bytes = if (cached == null) rememberChatMedia(media) else null
+    // Decoded off the main thread, so scrolling a chat full of photos doesn't stutter.
+    val decoded by produceState(cached, media.hash, bytes) {
+        if (value == null && bytes != null) value = store.chatPhoto(media.hash, bytes)
+    }
+    val bitmap = decoded?.asAndroidBitmap()
     val preview = remember(media.preview) { if (media.preview.isNotEmpty()) ImageCodec.decodeBytes(media.preview, 64) else null }
+    val reduced = HopTheme.reducedMotion
+    val reveal = remember(media.hash) { Animatable(if (cached != null) 1f else 0f) }
+    LaunchedEffect(decoded) {
+        if (decoded != null && reveal.value < 1f) {
+            if (reduced) reveal.snapTo(1f) else reveal.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
+        }
+    }
+    // The spinner waits a moment: a photo that loads quickly never flashes one.
+    var slow by remember(media.hash) { mutableStateOf(false) }
+    LaunchedEffect(media.hash) { delay(500); slow = true }
     val ratio = if (media.width > 0 && media.height > 0) (media.width.toFloat() / media.height).coerceIn(0.6f, 1.8f) else 1f
     var open by remember { mutableStateOf(false) }
     Box(
@@ -911,9 +953,13 @@ private fun ChatPhoto(media: ChatMedia, shape: RoundedCornerShape) {
             .testTag("chat-photo"),
         contentAlignment = Alignment.Center,
     ) {
-        val shown = bitmap ?: preview
-        if (shown != null) Image(shown.asImageBitmap(), "Photo", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        if (bitmap == null) ThinSpinner(18.dp, Color.White)
+        if (preview != null && reveal.value < 1f) {
+            Image(preview.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
+        decoded?.let {
+            Image(it, "Photo", Modifier.fillMaxSize().graphicsLayer { alpha = reveal.value }, contentScale = ContentScale.Crop)
+        }
+        if (decoded == null && slow) ThinSpinner(18.dp, Color.White)
     }
     if (open && bitmap != null) {
         Dialog(onDismissRequest = { open = false }, properties = androidx.compose.ui.window.DialogProperties(

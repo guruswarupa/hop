@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -238,6 +241,12 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
     // testTagsAsResourceId: UI automation (uiautomator, the adb e2e script) finds elements by test tag.
     val call by container.calls.state.collectAsStateWithLifecycle()
     val callMinimized by container.calls.minimized.collectAsStateWithLifecycle()
+    val viewer by container.images.viewer.collectAsStateWithLifecycle()
+    // jam: off the tabs the mini-player sits above the keyboard, so the screens above it must
+    // not pad for the keyboard (or the navigation bar) again: that left an empty gap.
+    val jamNow by container.jam.jam.collectAsStateWithLifecycle()
+    val jamExpanded by container.jam.expanded.collectAsStateWithLifecycle()
+    val jamBarOffTabs = jamNow != null && !jamExpanded && route !in Routes.tabs
     Box(Modifier.fillMaxSize().background(c.background).semantics { testTagsAsResourceId = true }) {
         Column(Modifier.fillMaxSize()) {
             val callBarShown = call != null && callMinimized && call?.ended == false
@@ -247,7 +256,12 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
                 last.value?.let { social.hop.ui.call.ReturnToCallBar(it) { container.calls.minimized.value = false } }
             }
             // The call bar already pads for the status bar; screens below must not pad again.
-            SharedTransitionLayout(Modifier.weight(1f).then(if (callBarShown) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)) {
+            SharedTransitionLayout(
+                Modifier
+                    .weight(1f)
+                    .then(if (callBarShown) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)
+                    .then(if (jamBarOffTabs) Modifier.consumeWindowInsets(WindowInsets.navigationBars.union(WindowInsets.ime)) else Modifier),
+            ) {
                 CompositionLocalProvider(LocalSharedScope provides this) {
                     NavHost(
                         navController = nav.controller,
@@ -260,7 +274,8 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
                     ) { graph() }
                 }
             }
-            social.hop.ui.jam.JamMiniBar(padNavigationBar = route !in Routes.tabs) // jam: docked above the bottom bar
+            // jam: docked above the bottom bar (or the keyboard); no picture while something covers it
+            social.hop.ui.jam.JamMiniBar(aboveKeyboard = route !in Routes.tabs, showVideo = viewer == null && (call == null || callMinimized))
             AnimatedVisibility(
                 visible = route in Routes.tabs,
                 enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
@@ -269,7 +284,6 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
                 BottomBar(route, state, nav)
             }
         }
-        val viewer by container.images.viewer.collectAsStateWithLifecycle()
         AnimatedVisibility(
             visible = viewer != null,
             enter = fadeIn(tween(180)),
@@ -362,9 +376,14 @@ private fun NavGraphBuilder.graph() {
     screen(Routes.GROUP_ADD, listOf(navArgument("id") { type = NavType.StringType })) { social.hop.ui.messages.GroupAddScreen(it.arguments!!.getString("id")!!) }
     // chat
     screen(Routes.SHARE_TO_CHAT, listOf(navArgument("post") { type = NavType.StringType })) { social.hop.ui.messages.ShareToChatScreen(it.arguments!!.getString("post")!!) }
+    screen(Routes.FORWARD, listOf(navArgument("chat") { type = NavType.StringType }, navArgument("id") { type = NavType.StringType })) {
+        social.hop.ui.messages.ForwardScreen(it.arguments!!.getString("chat")!!, it.arguments!!.getString("id")!!)
+    }
 
     screen(GrowthRoutes.SHARE) { social.hop.ui.share.ShareScreen() } // growth
     screen(GrowthRoutes.NETWORK) { social.hop.ui.network.NetworkScreen() } // growth
+    // graph: you, your friends and theirs, from Discover.
+    screen(social.hop.ui.discover.graph.GraphRoutes.PEOPLE_GRAPH) { social.hop.ui.discover.graph.PeopleGraphScreen() }
     // feed
     screen(Routes.BOOKMARKS) { social.hop.ui.feed.BookmarksScreen() }
     screen(Routes.DRAFTS) { social.hop.ui.feed.DraftsScreen() }
