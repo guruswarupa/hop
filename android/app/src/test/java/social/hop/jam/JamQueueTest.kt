@@ -91,7 +91,49 @@ class JamQueueTest {
         val done = three.apply(JamCommand.Ended(2), "a", 4_000)
         assertEquals(2, done.current)
         assertFalse(done.playing)
-        assertEquals(0, done.positionMs)
+        assertTrue(done.finished)
+        assertEquals(200_000, done.positionMs)
+    }
+
+    @Test
+    fun shuffleReordersOnlyWhatComesNext() {
+        val q = queue(0, 1, 2, 3, 4).apply(JamCommand.Select(1), "a", 1_000)
+        val s = q.apply(JamCommand.Shuffle(listOf(4, 99, 0, 2)), "a", 2_000)
+        assertEquals(listOf(0, 1, 4, 2, 3), s.tracks.map { it.id })
+        assertEquals(1, s.current)
+        assertTrue(s.playing)
+        assertEquals(q.rev + 1, s.rev)
+        assertEquals("same order: no change", s, s.apply(JamCommand.Shuffle(listOf(4, 2, 3)), "a", 3_000))
+    }
+
+    @Test
+    fun addingToAFinishedQueuePlaysItForWhoeverControls() {
+        val done = queue(1).apply(JamCommand.Ended(0), "a", 200_000)
+        assertTrue(done.finished)
+        // Without control it only queues.
+        val queued = done.apply(JamCommand.Add(listOf(t(2))), "b", 210_000, controls = false)
+        assertEquals(0, queued.current)
+        assertFalse(queued.playing)
+        // With control (Add or Play next) it plays the new track from its start.
+        val next = done.apply(JamCommand.Add(listOf(t(3)), playNext = true), "a", 220_000)
+        assertEquals(1, next.current)
+        assertTrue(next.playing)
+        assertEquals(0, next.positionAt(220_000))
+        // An empty room: without control nothing starts.
+        val idle = JamQueue().apply(JamCommand.Add(listOf(t(4))), "b", 0, controls = false)
+        assertNull(idle.current)
+        // Play after the end plays the last track again; paused part-way, adding only queues.
+        val again = done.apply(JamCommand.Play, "a", 230_000)
+        assertTrue(again.playing)
+        assertEquals(0, again.positionAt(230_000))
+        val paused = again.apply(JamCommand.Pause, "a", 240_000).apply(JamCommand.Add(listOf(t(5))), "a", 250_000)
+        assertFalse(paused.playing)
+        assertEquals(0, paused.current)
+        // A link of unknown length learns it when it ends: the queue is finished.
+        val unknown = JamQueue().apply(JamCommand.Add(listOf(JamTrackInput("videoUxxxxx", "U", "A", 0))), "a", 1_000)
+        val over = unknown.apply(JamCommand.Ended(0), "a", 181_000)
+        assertEquals(180_000, over.tracks[0].durationMs)
+        assertTrue(over.finished)
     }
 
     @Test
@@ -103,8 +145,20 @@ class JamQueueTest {
 
     @Test
     fun theQueueHasACap() {
-        val many = (0 until 250).map { JamTrackInput("v%010d".format(it), "s$it", "") }
-        assertEquals(200, JamQueue().apply(JamCommand.Add(many), "a", 0).tracks.size)
+        val many = (0 until 5_300).map { JamTrackInput("v%010d".format(it), "s$it", "") }
+        assertEquals(social.hop.data.model.JamLimits.QUEUE_MAX, JamQueue().apply(JamCommand.Add(many), "a", 0).tracks.size)
+    }
+
+    @Test
+    fun clearKeepsOnlyTheCurrentTrack() {
+        val q = queue(1, 2, 3, 4).apply(JamCommand.Next, "a", 5)
+        val cleared = q.apply(JamCommand.Clear, "a", 6)
+        assertEquals(listOf("Song 2"), cleared.tracks.map { it.title })
+        assertEquals(q.current, cleared.current)
+        assertTrue(cleared.playing)
+        assertSame(cleared, cleared.apply(JamCommand.Clear, "a", 7))
+        val idle = q.copy(current = null, playing = false).apply(JamCommand.Clear, "a", 8)
+        assertTrue(idle.tracks.isEmpty())
     }
 }
 

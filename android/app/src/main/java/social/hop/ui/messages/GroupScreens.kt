@@ -167,7 +167,9 @@ fun GroupFace(group: Group, size: Dp, modifier: Modifier = Modifier) {
 internal fun GroupRow(group: Group, onClick: () -> Unit, onLongClick: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}, muted: Boolean = false, preview: PreviewLine? = null) {
     val c = HopTheme.colors
     val now = LocalNow.current
-    val unread = group.unread > 0
+    // A group I'm out of (left or removed) never shows an unread count.
+    val count = if (group.iAmMember) group.unread else 0
+    val unread = count > 0
     Column(Modifier.fillMaxWidth().combinedClickable(remember { MutableInteractionSource() }, ripple(), onLongClick = onLongClick, onClick = onClick).testTag("group-row-${group.name}")) {
         Row(Modifier.padding(horizontal = Space.page, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             GroupFace(group, 48.dp)
@@ -183,7 +185,7 @@ internal fun GroupRow(group: Group, onClick: () -> Unit, onLongClick: (() -> Uni
             trailing()
             // chat: how many are unread; neutral when the group is muted.
             if (unread) Spacer(Modifier.width(Space.m))
-            social.hop.ui.components.CountBadge(group.unread, quiet = muted, tag = "unread-group-${group.name}")
+            social.hop.ui.components.CountBadge(count, quiet = muted, tag = "unread-group-${group.name}")
         }
         Hairline(Modifier.padding(start = Space.page + 48.dp + Space.m))
     }
@@ -457,12 +459,16 @@ fun GroupChatScreen(id: String) {
         if (state.deleted) nav.controller.popBackStack(Routes.MESSAGES, inclusive = false)
     }
 
-    Column(Modifier.fillMaxSize().background(c.background).imePadding().testTag("group-chat")) {
+    ChatScaffold(modifier = Modifier.testTag("group-chat"), header = {
         if (ts.searchOpen) {
             ChatSearchBar(ts, thread::onQuery, onOlder = { thread.step(older = true) }, onNewer = { thread.step(older = false) }, onClose = thread::closeSearch)
         } else {
-            GroupHeader(state.group, onBack = nav::back, onInfo = { nav.go(Routes.groupInfo(id)) }, onCall = { video -> state.group?.let { startGroupCall(it, video) } }, onSearch = thread::openSearch)
+            val typing = state.group?.let { g ->
+                social.hop.data.ChatTyping.label(ts.typing.mapNotNull { f -> g.members.firstOrNull { it.feed == f }?.name?.substringBefore(' ') }, group = true)
+            }
+            GroupHeader(state.group, typing, onBack = nav::back, onInfo = { nav.go(Routes.groupInfo(id)) }, onCall = { video -> state.group?.let { startGroupCall(it, video) } }, onSearch = thread::openSearch)
         }
+    }) {
         if (state.group?.iAmMember == true) social.hop.ui.call.OngoingGroupCallBanner(id)
         when {
             state.loading || (ts.loading && state.group != null) -> Box(Modifier.weight(1f)) { CenteredLoader() }
@@ -517,7 +523,7 @@ fun GroupChatScreen(id: String) {
 }
 
 @Composable
-private fun GroupHeader(group: Group?, onBack: () -> Unit, onInfo: () -> Unit, onCall: (video: Boolean) -> Unit, onSearch: () -> Unit) {
+private fun GroupHeader(group: Group?, typing: String?, onBack: () -> Unit, onInfo: () -> Unit, onCall: (video: Boolean) -> Unit, onSearch: () -> Unit) {
     val c = HopTheme.colors
     Column(Modifier.background(c.background).windowInsetsPadding(WindowInsets.statusBars)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -531,16 +537,18 @@ private fun GroupHeader(group: Group?, onBack: () -> Unit, onInfo: () -> Unit, o
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text(group.name, style = HopTheme.type.headline, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // chat: "Aria is typing…" while someone types, else who's in the group.
                         Text(
-                            group.members.sortedBy { !it.isMe }.joinToString { if (it.isMe) "You" else it.name.substringBefore(' ') },
+                            typing ?: group.members.sortedBy { !it.isMe }.joinToString { if (it.isMe) "You" else it.name.substringBefore(' ') },
                             style = HopTheme.type.caption,
-                            color = c.secondary,
+                            color = if (typing != null) c.accentText else c.secondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = if (typing != null) Modifier.testTag("chat-typing") else Modifier,
                         )
                     }
                 }
-                HopIconButton(HopIcons.Search, "Search this chat", onSearch, modifier = Modifier.testTag("chat-search"))
+                ChatMoreButton(group.id, onSearch)
                 if (group.iAmMember && group.members.size > 1) {
                     social.hop.ui.jam.JamHeaderButton(group.id, Modifier.testTag("group-jam-top"))
                     HopIconButton(HopIcons.Phone, "Voice call", { onCall(false) }, modifier = Modifier.testTag("group-call-voice"))

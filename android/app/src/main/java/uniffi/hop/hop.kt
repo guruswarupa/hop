@@ -803,6 +803,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hop_core_checksum_func_parse_pubs_json(
     ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_check_mnemonic(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_delete_account(
+    ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_album_photos(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_archive_post(
@@ -874,6 +878,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_hop_core_checksum_method_hopnode_chat_react(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_chat_send(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_chat_typing(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_chat_unread_total(
     ): Int
@@ -1118,6 +1124,10 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_hop_core_fn_constructor_hopnode_restore(`dataDir`: RustBuffer.ByValue,`mnemonic`: RustBuffer.ByValue,`config`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_hop_core_fn_method_hopnode_check_mnemonic(`ptr`: Long,`words`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_hop_core_fn_method_hopnode_delete_account(`ptr`: Long,`words`: RustBuffer.ByValue,`waitSecs`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_album_photos(`ptr`: Long,`feed`: RustBuffer.ByValue,`album`: RustBuffer.ByValue,`limit`: Int,`beforeTs`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_archive_post(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1190,6 +1200,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_chat_send(`ptr`: Long,`chat`: RustBuffer.ByValue,`input`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_chat_typing(`ptr`: Long,`chat`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Int
     external fun uniffi_hop_core_fn_method_hopnode_chat_unread_total(`ptr`: Long,`exclude`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Int
     external fun uniffi_hop_core_fn_method_hopnode_chat_unsend(`ptr`: Long,`chat`: RustBuffer.ByValue,`messageId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1531,6 +1543,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hop_core_checksum_func_parse_pubs_json() and 0xFFFF) != 55200) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_check_mnemonic() and 0xFFFF) != 32187) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_delete_account() and 0xFFFF) != 9409) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_album_photos() and 0xFFFF) != 48210) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1637,6 +1655,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_chat_send() and 0xFFFF) != 38093) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_chat_typing() and 0xFFFF) != 59230) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_chat_unread_total() and 0xFFFF) != 30543) {
@@ -2488,6 +2509,23 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
 public interface HopNodeInterface {
     
     /**
+     * Kotlin: `checkMnemonic`. True if `words` are this identity's 24
+     * backup words (case and spacing don't matter).
+     */
+    fun `checkMnemonic`(`words`: kotlin.String): kotlin.Boolean
+    
+    /**
+     * Kotlin: `deleteAccount`. Deletes my account from this phone, after
+     * checking `words` against this identity: deletes every post and
+     * repost of mine, takes back my likes, publishes an empty profile (no
+     * name, bio or photo), unfollows everyone, waits up to `wait_secs`
+     * (at most 30) for connected peers and pubs to be sent all of it, stops
+     * the node and removes the identity, database and images. The node is
+     * unusable afterwards; the app drops it and starts over.
+     */
+    fun `deleteAccount`(`words`: kotlin.String, `waitSecs`: kotlin.UInt): AccountDeletion
+    
+    /**
      * `feed`'s photos in `album`, newest first.
      */
     fun `albumPhotos`(`feed`: kotlin.String, `album`: kotlin.String, `limit`: kotlin.UInt, `beforeTs`: kotlin.Long?): List<PostView>
@@ -2680,6 +2718,15 @@ public interface HopNodeInterface {
      * use a 0.4 chat body (0.3 apps skip it).
      */
     fun `chatSend`(`chat`: kotlin.String, `input`: ChatSendInput): ChatItemView
+    
+    /**
+     * 0.7: tells the people in a chat that I am typing, over live
+     * connections only (nothing is stored or queued; people not connected
+     * or on older versions simply don't see it). The app calls this at most
+     * every few seconds while I type, and only with the typing setting on.
+     * Returns how many people it went to.
+     */
+    fun `chatTyping`(`chat`: kotlin.String): kotlin.UInt
     
     /**
      * Unread messages across every private chat and group (0.3 and 0.4
@@ -3236,6 +3283,49 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
             }
         }
     }
+
+    
+    /**
+     * Kotlin: `checkMnemonic`. True if `words` are this identity's 24
+     * backup words (case and spacing don't matter).
+     */override fun `checkMnemonic`(`words`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_check_mnemonic(
+        it,
+        
+        FfiConverterString.lower(`words`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Kotlin: `deleteAccount`. Deletes my account from this phone, after
+     * checking `words` against this identity: deletes every post and
+     * repost of mine, takes back my likes, publishes an empty profile (no
+     * name, bio or photo), unfollows everyone, waits up to `wait_secs`
+     * (at most 30) for connected peers and pubs to be sent all of it, stops
+     * the node and removes the identity, database and images. The node is
+     * unusable afterwards; the app drops it and starts over.
+     */
+    @Throws(HopException::class)override fun `deleteAccount`(`words`: kotlin.String, `waitSecs`: kotlin.UInt): AccountDeletion {
+            return FfiConverterTypeAccountDeletion.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_delete_account(
+        it,
+        
+        FfiConverterString.lower(`words`),
+        FfiConverterUInt.lower(`waitSecs`),_status)
+}
+    }
+    )
+    }
+    
 
     
     /**
@@ -3897,6 +3987,28 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
         
         FfiConverterString.lower(`chat`),
         FfiConverterTypeChatSendInput.lower(`input`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * 0.7: tells the people in a chat that I am typing, over live
+     * connections only (nothing is stored or queued; people not connected
+     * or on older versions simply don't see it). The app calls this at most
+     * every few seconds while I type, and only with the typing setting on.
+     * Returns how many people it went to.
+     */
+    @Throws(HopException::class)override fun `chatTyping`(`chat`: kotlin.String): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_chat_typing(
+        it,
+        
+        FfiConverterString.lower(`chat`),_status)
 }
     }
     )
@@ -5657,6 +5769,78 @@ public object FfiConverterTypeHopNode: FfiConverter<HopNode, Long> {
 
 
 /**
+ * What `delete_account` did.
+ */
+data class AccountDeletion (
+    /**
+     * Posts (with replies and quotes) and reposts deleted.
+     */
+    var `postsDeleted`: kotlin.UInt
+    , 
+    /**
+     * Likes taken back.
+     */
+    var `likesRemoved`: kotlin.UInt
+    , 
+    /**
+     * People unfollowed (friends and everyone else I followed).
+     */
+    var `unfollowed`: kotlin.UInt
+    , 
+    /**
+     * Connected peers (friends' phones, pubs) that were sent everything
+     * before the wait ran out. 0 when offline.
+     */
+    var `peersReached`: kotlin.UInt
+    , 
+    /**
+     * The identity, database and images are gone from this phone.
+     */
+    var `wiped`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAccountDeletion: FfiConverterRustBuffer<AccountDeletion> {
+    override fun read(buf: ByteBuffer): AccountDeletion {
+        return AccountDeletion(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: AccountDeletion) = (
+            FfiConverterUInt.allocationSize(value.`postsDeleted`) +
+            FfiConverterUInt.allocationSize(value.`likesRemoved`) +
+            FfiConverterUInt.allocationSize(value.`unfollowed`) +
+            FfiConverterUInt.allocationSize(value.`peersReached`) +
+            FfiConverterBoolean.allocationSize(value.`wiped`)
+    )
+
+    override fun write(value: AccountDeletion, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`postsDeleted`, buf)
+            FfiConverterUInt.write(value.`likesRemoved`, buf)
+            FfiConverterUInt.write(value.`unfollowed`, buf)
+            FfiConverterUInt.write(value.`peersReached`, buf)
+            FfiConverterBoolean.write(value.`wiped`, buf)
+    }
+}
+
+
+
+/**
  * One of a person's photo albums. // feed
  */
 data class AlbumView (
@@ -7123,6 +7307,80 @@ public object FfiConverterTypeInviteInfo: FfiConverterRustBuffer<InviteInfo> {
     override fun write(value: InviteInfo, buf: ByteBuffer) {
             FfiConverterString.write(value.`inviter`, buf)
             FfiConverterBoolean.write(value.`isPub`, buf)
+    }
+}
+
+
+
+/**
+ * Who did what in the Jam, for its chat ("Maya skipped to Song") and a toast.
+ */
+data class JamAction (
+    var `by`: ProfileView
+    , 
+    var `fromMe`: kotlin.Boolean
+    , 
+    /**
+     * "added", "added_next", "removed", "moved", "picked", "played",
+     * "paused", "seeked", "next", "prev", "cleared" or "shuffled".
+     */
+    var `kind`: kotlin.String
+    , 
+    /**
+     * The track it was about (the first one added), or the one now playing after next / prev.
+     */
+    var `title`: kotlin.String?
+    , 
+    /**
+     * Tracks added.
+     */
+    var `count`: kotlin.UInt
+    , 
+    /**
+     * Where "seeked" went.
+     */
+    var `positionMs`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeJamAction: FfiConverterRustBuffer<JamAction> {
+    override fun read(buf: ByteBuffer): JamAction {
+        return JamAction(
+            FfiConverterTypeProfileView.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: JamAction) = (
+            FfiConverterTypeProfileView.allocationSize(value.`by`) +
+            FfiConverterBoolean.allocationSize(value.`fromMe`) +
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterOptionalString.allocationSize(value.`title`) +
+            FfiConverterUInt.allocationSize(value.`count`) +
+            FfiConverterULong.allocationSize(value.`positionMs`)
+    )
+
+    override fun write(value: JamAction, buf: ByteBuffer) {
+            FfiConverterTypeProfileView.write(value.`by`, buf)
+            FfiConverterBoolean.write(value.`fromMe`, buf)
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterOptionalString.write(value.`title`, buf)
+            FfiConverterUInt.write(value.`count`, buf)
+            FfiConverterULong.write(value.`positionMs`, buf)
     }
 }
 
@@ -9428,6 +9686,18 @@ sealed class HopEvent {
     }
     
     /**
+     * jam: someone changed the Jam: "Maya skipped to Song" (who did what).
+     */
+    data class JamAction(
+        val `action`: uniffi.hop.JamAction) : HopEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
      * jam: I am no longer in the Jam. `reason`: "left", "ended" (for everyone) or "lost".
      */
     data class JamEnded(
@@ -9449,6 +9719,21 @@ sealed class HopEvent {
         val `messageId`: kotlin.String, 
         val `from`: uniffi.hop.ProfileView, 
         val `title`: kotlin.String) : HopEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * chat: `from_feed` is typing in `chat` (their feed id for our private
+     * chat, or a group id). Ephemeral: arrives every few seconds while they
+     * type; treat it as over about 6 s after the last one.
+     */
+    data class Typing(
+        val `chat`: kotlin.String, 
+        val `fromFeed`: kotlin.String) : HopEvent()
         
     {
         
@@ -9512,15 +9797,22 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
             12 -> HopEvent.JamChat(
                 FfiConverterTypeJamChatLine.read(buf),
                 )
-            13 -> HopEvent.JamEnded(
+            13 -> HopEvent.JamAction(
+                FfiConverterTypeJamAction.read(buf),
+                )
+            14 -> HopEvent.JamEnded(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 )
-            14 -> HopEvent.JamInvited(
+            15 -> HopEvent.JamInvited(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterTypeProfileView.read(buf),
+                FfiConverterString.read(buf),
+                )
+            16 -> HopEvent.Typing(
+                FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -9619,6 +9911,13 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 + FfiConverterTypeJamChatLine.allocationSize(value.`line`)
             )
         }
+        is HopEvent.JamAction -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeJamAction.allocationSize(value.`action`)
+            )
+        }
         is HopEvent.JamEnded -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -9636,6 +9935,14 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 + FfiConverterString.allocationSize(value.`messageId`)
                 + FfiConverterTypeProfileView.allocationSize(value.`from`)
                 + FfiConverterString.allocationSize(value.`title`)
+            )
+        }
+        is HopEvent.Typing -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`chat`)
+                + FfiConverterString.allocationSize(value.`fromFeed`)
             )
         }
     }
@@ -9709,19 +10016,30 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 FfiConverterTypeJamChatLine.write(value.`line`, buf)
                 Unit
             }
-            is HopEvent.JamEnded -> {
+            is HopEvent.JamAction -> {
                 buf.putInt(13)
+                FfiConverterTypeJamAction.write(value.`action`, buf)
+                Unit
+            }
+            is HopEvent.JamEnded -> {
+                buf.putInt(14)
                 FfiConverterString.write(value.`room`, buf)
                 FfiConverterString.write(value.`chat`, buf)
                 FfiConverterString.write(value.`reason`, buf)
                 Unit
             }
             is HopEvent.JamInvited -> {
-                buf.putInt(14)
+                buf.putInt(15)
                 FfiConverterString.write(value.`chat`, buf)
                 FfiConverterString.write(value.`messageId`, buf)
                 FfiConverterTypeProfileView.write(value.`from`, buf)
                 FfiConverterString.write(value.`title`, buf)
+                Unit
+            }
+            is HopEvent.Typing -> {
+                buf.putInt(16)
+                FfiConverterString.write(value.`chat`, buf)
+                FfiConverterString.write(value.`fromFeed`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -9814,6 +10132,26 @@ sealed class JamCommand {
         companion object
     }
     
+    /**
+     * Takes every track out of the queue except the one playing (needs
+     * control, and a 0.7 host).
+     */
+    object Clear : JamCommand()
+    
+    
+    /**
+     * Puts what's after the current track in this order (a shuffle, drawn by
+     * the app). Needs control; with a 0.6 host it goes as moves.
+     */
+    data class Shuffle(
+        val `order`: List<kotlin.UInt>) : JamCommand()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -9853,6 +10191,10 @@ public object FfiConverterTypeJamCommand : FfiConverterRustBuffer<JamCommand>{
             9 -> JamCommand.Prev
             10 -> JamCommand.Ended(
                 FfiConverterUInt.read(buf),
+                )
+            11 -> JamCommand.Clear
+            12 -> JamCommand.Shuffle(
+                FfiConverterSequenceUInt.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -9927,6 +10269,19 @@ public object FfiConverterTypeJamCommand : FfiConverterRustBuffer<JamCommand>{
                 + FfiConverterUInt.allocationSize(value.`item`)
             )
         }
+        is JamCommand.Clear -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is JamCommand.Shuffle -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterSequenceUInt.allocationSize(value.`order`)
+            )
+        }
     }
 
     override fun write(value: JamCommand, buf: ByteBuffer) {
@@ -9977,6 +10332,15 @@ public object FfiConverterTypeJamCommand : FfiConverterRustBuffer<JamCommand>{
             is JamCommand.Ended -> {
                 buf.putInt(10)
                 FfiConverterUInt.write(value.`item`, buf)
+                Unit
+            }
+            is JamCommand.Clear -> {
+                buf.putInt(11)
+                Unit
+            }
+            is JamCommand.Shuffle -> {
+                buf.putInt(12)
+                FfiConverterSequenceUInt.write(value.`order`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -10048,7 +10412,11 @@ enum class KarmaKind {
     NAME,
     LIKE_RECEIVED,
     REPLY_RECEIVED,
-    SHARE_RECEIVED;
+    SHARE_RECEIVED,
+    /**
+     * Someone joined through my invite and is my friend.
+     */
+    INVITED_FRIEND;
 
     
 

@@ -7,7 +7,7 @@
 //! the phones in it, and are gone when it ends. The last host posts
 //! `JamEnded` to the chat so invite cards can say so.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use hop_net::jam::{JamEndReason, JamEvent, JamSnapshot};
 use hop_proto::chat::ChatBody;
@@ -23,12 +23,14 @@ use crate::views::{Ctx, hex};
 
 /// Rooms whose end this phone has seen, kept so invite cards can say "Ended".
 const MAX_ENDED: usize = 256;
+/// At most this many of my own old invites in a chat are closed when I start a new Jam there.
+const MAX_STALE_CLOSED: usize = 8;
 
 /// What the core remembers about the room it is in, besides the network's state.
 #[derive(Default)]
 pub(crate) struct JamCtx {
     /// The room I am in and the chat it was started from or joined through.
-    current: Option<(RoomId, ChatKey, JamInvite)>,
+    pub(crate) current: Option<(RoomId, ChatKey, JamInvite)>,
     ended: HashSet<RoomId>,
 }
 
@@ -152,6 +154,30 @@ pub enum JamCommand {
     Ended {
         item: u32,
     },
+    /// Takes every track out of the queue except the one playing (needs
+    /// control, and a 0.7 host).
+    Clear,
+    /// Puts what's after the current track in this order (a shuffle, drawn by
+    /// the app). Needs control; with a 0.6 host it goes as moves.
+    Shuffle {
+        order: Vec<u32>,
+    },
+}
+
+/// Who did what in the Jam, for its chat ("Maya skipped to Song") and a toast.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct JamAction {
+    pub by: ProfileView,
+    pub from_me: bool,
+    /// "added", "added_next", "removed", "moved", "picked", "played",
+    /// "paused", "seeked", "next", "prev", "cleared" or "shuffled".
+    pub kind: String,
+    /// The track it was about (the first one added), or the one now playing after next / prev.
+    pub title: Option<String>,
+    /// Tracks added.
+    pub count: u32,
+    /// Where "seeked" went.
+    pub position_ms: u64,
 }
 
 /// A Jam invite in a chat timeline.
@@ -195,6 +221,8 @@ fn to_command(c: JamCommand) -> Command {
         JamCommand::Next => Command::Next,
         JamCommand::Prev => Command::Prev,
         JamCommand::Ended { item } => Command::Ended { item },
+        JamCommand::Clear => Command::Clear,
+        JamCommand::Shuffle { order } => Command::Shuffle { order },
     }
 }
 
@@ -217,14 +245,24 @@ impl HopNode {
     fn jam_view(&self, ctx: &Ctx, snap: &JamSnapshot, chat: &str) -> Result<JamView, HopError> {
         let s = &snap.state;
         let mut queue = Vec::with_capacity(s.queue.len());
+        // A long queue has thousands of tracks from a handful of people: look each up once.
+        let mut people: HashMap<[u8; 32], ProfileView> = HashMap::new();
         for t in &s.queue {
+            let added_by = match people.get(&t.added_by) {
+                Some(p) => p.clone(),
+                None => {
+                    let p = ctx.profile(&PublicKey(t.added_by))?;
+                    people.insert(t.added_by, p.clone());
+                    p
+                }
+            };
             queue.push(JamTrackView {
                 id: t.id,
                 video_id: t.video.clone(),
                 title: t.title.clone(),
                 artist: t.artist.clone(),
                 duration_ms: t.duration_ms,
-                added_by: ctx.profile(&PublicKey(t.added_by))?,
+                added_by,
             });
         }
         Ok(JamView {
@@ -344,6 +382,42 @@ impl HopNode {
                     out.push(HopEvent::JamChat { line });
                 }
             }
+            JamEvent::Did { by, cmd, title } => {
+                let (kind, count, position_ms) = match &cmd {
+                    Command::Add { tracks, next } => (
+                        if *next { "added_next" } else { "added" },
+                        tracks.len() as u32,
+                        0,
+                    ),
+                    Command::Remove { .. } => ("removed", 0, 0),
+                    Command::Move { .. } => ("moved", 0, 0),
+                    Command::Select { .. } => ("picked", 0, 0),
+                    Command::Play => ("played", 0, 0),
+                    Command::Pause => ("paused", 0, 0),
+                    Command::Seek { position_ms } => ("seeked", 0, *position_ms),
+                    Command::Next => ("next", 0, 0),
+                    Command::Prev => ("prev", 0, 0),
+                    Command::Clear => ("cleared", 0, 0),
+                    Command::Shuffle { .. } => ("shuffled", 0, 0),
+                    Command::Ended { .. } => return out,
+                };
+                let store = self.store();
+                let blobs = self.blobs();
+                if let Ok(ctx) = Ctx::new(&store, &blobs)
+                    && let Ok(p) = ctx.profile(&by)
+                {
+                    out.push(HopEvent::JamAction {
+                        action: JamAction {
+                            by: p,
+                            from_me: by == self.inner.me,
+                            kind: kind.into(),
+                            title,
+                            count,
+                            position_ms,
+                        },
+                    });
+                }
+            }
             JamEvent::Ended {
                 room,
                 reason,
@@ -413,6 +487,8 @@ impl HopNode {
     }
 
     /// Everyone who might be in a room started in `key` (to ask when its host is gone).
+    /// The invite's host comes first, even when it is me (then the network knows I
+    /// don't hold the room and asks only the others).
     fn jam_candidates(&self, key: &ChatKey, host: PublicKey) -> Result<Vec<PublicKey>, HopError> {
         let mut out = vec![host];
         match key {
@@ -423,8 +499,49 @@ impl HopNode {
                 }
             }
         }
-        out.retain(|p| *p != self.inner.me);
+        let me = self.inner.me;
+        let mut i = 0;
+        out.retain(|p| {
+            i += 1;
+            i == 1 || *p != me
+        });
         Ok(out)
+    }
+
+    /// Tells `key` that `room` is over, so its invite cards say "Ended" everywhere.
+    fn post_ended(&self, key: &ChatKey, room: RoomId) {
+        lock(&self.inner.jam).ended.insert(room);
+        if let Err(e) = self.send_chat_body(key, ChatBody::JamEnded { room }) {
+            tracing::debug!("jam: could not post the end: {e}");
+        }
+    }
+
+    /// My own invites in `key` still showing live that are not the room I am in:
+    /// a chat has one Jam at a time, so a new one of mine closes them.
+    fn my_stale_rooms(&self, key: &ChatKey, keep: RoomId) -> Vec<RoomId> {
+        let ended = lock(&self.inner.jam).ended.clone();
+        let mut out: Vec<RoomId> = Vec::new();
+        for item in self
+            .store()
+            .chat_timeline(key)
+            .unwrap_or_default()
+            .into_iter()
+            .rev()
+        {
+            if let Some(j) = item.jam
+                && j.host == self.inner.me.0
+                && j.room != keep
+                && !item.jam_ended
+                && !ended.contains(&j.room)
+                && !out.contains(&j.room)
+            {
+                out.push(j.room);
+                if out.len() >= MAX_STALE_CLOSED {
+                    break;
+                }
+            }
+        }
+        out
     }
 
     /// Rust-only (tests): tries to join the room of an invite with another token.
@@ -489,6 +606,9 @@ impl HopNode {
             self.with_net(|n| n.jam_leave(true));
             return Err(e);
         }
+        for old in self.my_stale_rooms(&key, room) {
+            self.post_ended(&key, old);
+        }
         self.current_view()?
             .ok_or_else(|| HopError::invalid("the Jam closed"))
     }
@@ -521,10 +641,11 @@ impl HopNode {
         match self.block_on(join) {
             Ok(_) => {}
             Err(e) => {
-                let mut jam = lock(&self.inner.jam);
-                jam.current = None;
+                lock(&self.inner.jam).current = None;
+                // Its host said so: tell the chat, so the card (and the bar) stop
+                // saying "Live" on every phone, after restarts too.
                 if e.contains("ended") {
-                    jam.ended.insert(invite.room);
+                    self.post_ended(&key, invite.room);
                 }
                 return Err(net_err(e));
             }

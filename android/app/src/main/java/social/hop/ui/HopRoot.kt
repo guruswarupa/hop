@@ -363,6 +363,7 @@ private fun NavGraphBuilder.graph() {
         social.hop.ui.settings.SettingsSectionScreen(it.arguments?.getString("section"))
     }
     screen(social.hop.ui.settings.SettingsRoutes.CONTRIBUTORS) { social.hop.ui.settings.ContributorsScreen() } // settings
+    screen(social.hop.ui.settings.SettingsRoutes.DELETE_ACCOUNT) { social.hop.ui.settings.DeleteAccountScreen() } // account
     screen(Routes.EDIT_PROFILE) { EditProfileScreen() }
     // The profile's "Share media": the composer, already in Media mode.
     screen(Routes.NEW_PHOTO) { ComposeScreen(replyTo = null, quote = null, draft = null, startInMedia = true) }
@@ -562,7 +563,7 @@ private fun BlockConfirm(p: social.hop.data.model.Profile, onDismiss: () -> Unit
         title = { Text("Block ${p.name}?", style = HopTheme.type.title, color = c.text) },
         text = {
             Text(
-                "You'll unfollow them, and you won't see their posts, replies or notifications. Their messages and calls won't reach you. This stays on your phone; they aren't told.",
+                "They'll no longer be your friend, and you won't see their posts, replies or notifications. Their messages and calls won't reach you. This stays on your phone; they aren't told.",
                 style = HopTheme.type.callout, color = c.secondary,
             )
         },

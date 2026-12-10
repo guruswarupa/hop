@@ -32,6 +32,12 @@ class MainActivity : ComponentActivity() {
         val container = (application as HopApp).container
         handleCall(intent)
         social.hop.jam.JamNotifications.handle(intent, container) // jam
+        social.hop.jam.JamPlayback.handle(intent, container)
+        // jam: the player is held back while this activity can't be seen, unless it plays in the background.
+        lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onStart(owner: androidx.lifecycle.LifecycleOwner) = social.hop.jam.JamPlayback.setVisible(true)
+            override fun onStop(owner: androidx.lifecycle.LifecycleOwner) = social.hop.jam.JamPlayback.setVisible(false)
+        })
         // An incoming call shows over the lock screen and wakes the display.
         lifecycleScope.launch {
             container.calls.state.map { it != null && !it.ended }.distinctUntilChanged().collect { inCall ->
@@ -46,13 +52,18 @@ class MainActivity : ComponentActivity() {
         }
         // calls and jam: a live call owns picture-in-picture; otherwise a playing Jam does.
         lifecycleScope.launch {
-            combine(container.calls.state, container.jam.jam) { call, jam -> call to jam }.collect { (call, jam) ->
+            combine(container.calls.state, container.jam.jam, container.jam.mode) { call, jam, mode -> Triple(call, jam, mode) }.collect { (call, jam, mode) ->
                 if (call != null && !call.ended) {
                     social.hop.jam.JamPip.invalidate()
                     social.hop.call.CallPip.sync(this@MainActivity, call)
                 } else {
                     social.hop.call.CallPip.invalidate()
-                    social.hop.jam.JamPip.sync(this@MainActivity, jam)
+                    social.hop.jam.JamPip.sync(this@MainActivity, jam, mode)
+                    // Switched to audio mode in the window: close it (the Jam plays on behind
+                    // the notification, or pauses here in the Play build).
+                    if (mode == social.hop.jam.JamMode.Music && android.os.Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode && social.hop.jam.JamPip.active.value) {
+                        moveTaskToBack(true)
+                    }
                 }
             }
         }
@@ -69,7 +80,7 @@ class MainActivity : ComponentActivity() {
         if (social.hop.call.CallPip.wanted(call)) {
             social.hop.call.CallPip.onUserLeaveHint(this, call)
         } else if (call == null || call.ended) {
-            social.hop.jam.JamPip.onUserLeaveHint(this, container.jam.jam.value)
+            social.hop.jam.JamPip.onUserLeaveHint(this, container.jam.jam.value, container.jam.mode.value)
         }
     }
 
@@ -88,6 +99,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         handleCall(intent)
         social.hop.jam.JamNotifications.handle(intent, (application as HopApp).container) // jam
+        social.hop.jam.JamPlayback.handle(intent, (application as HopApp).container)
         routeFrom(intent)?.let { deepLink = it }
     }
 

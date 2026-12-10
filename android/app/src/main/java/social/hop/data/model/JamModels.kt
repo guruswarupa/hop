@@ -47,6 +47,22 @@ data class Jam(
     val currentIndex: Int get() = queue.indexOfFirst { it.id == current }
     val currentTrack: JamTrack? get() = queue.firstOrNull { it.id == current }
 
+    /** Played to the end: stopped at the end of the last track (the core's `JamState::finished`). */
+    val finished: Boolean
+        get() = !playing && currentIndex >= 0 && currentIndex == queue.lastIndex &&
+            (currentTrack?.durationMs ?: 0) > 0 && positionMs >= (currentTrack?.durationMs ?: 0)
+
+    /** Nothing to play on from: an addition starts playing (for someone with control). */
+    val idle: Boolean get() = currentIndex < 0 || finished
+
+    /** Tracks already played, most recent first: before the current one, and it too once [finished]. */
+    val played: List<JamTrack>
+        get() = (if (finished) queue else queue.take(currentIndex.coerceAtLeast(0))).asReversed()
+
+    /** The current track (unless [finished]) and what comes after it. */
+    val upNext: List<JamTrack>
+        get() = if (finished) emptyList() else queue.drop(currentIndex.coerceAtLeast(0))
+
     /** May [member] control the player (what the member list shows)? */
     fun canControl(member: FeedId): Boolean = JamControl.canControl(control, controllers, member, host.feed)
 
@@ -100,6 +116,18 @@ data class JamChatLine(
     val fromMe: Boolean,
     val text: String,
     val ts: Long,
+    /** "Maya skipped to …": who did what, kept on this phone only (not said in the room, not saved). */
+    val system: Boolean = false,
+)
+
+/** Who did what in the Jam (the core's `JamAction`). [kind]: see [social.hop.jam.JamActivity]. */
+data class JamAction(
+    val by: Profile,
+    val fromMe: Boolean,
+    val kind: String,
+    val title: String?,
+    val count: Int,
+    val positionMs: Long,
 )
 
 /** What a Jam invite in a chat shows. */
@@ -134,10 +162,20 @@ sealed interface JamCommand {
     data object Prev : JamCommand
     /** [item] finished on my player. */
     data class Ended(val item: Int) : JamCommand
+    /** Takes every track out of the queue except the one playing (needs control and a 0.7 host). */
+    data object Clear : JamCommand
+    /** Puts what's after the current track in this [order] (track ids): a shuffle, for everyone. Needs control. */
+    data class Shuffle(val order: List<Int>) : JamCommand
 }
 
 object JamLimits {
-    const val QUEUE_MAX = 200
+    /**
+     * Tracks in a room's queue on a 0.7 host (the core's `MAX_QUEUE_V2`). A 0.6 phone in the room
+     * sees a window of [WINDOW] of them; a 0.6 host keeps at most [WINDOW].
+     */
+    const val QUEUE_MAX = 5_000
+    /** The most tracks one Add carries, and a 0.6 phone's whole queue (the core's `MAX_QUEUE`). */
+    const val WINDOW = 200
     const val CHAT_MAX_CHARS = 300
     const val TITLE_MAX_CHARS = 64
     const val MEMBERS_MAX = 16

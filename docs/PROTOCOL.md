@@ -104,7 +104,8 @@ inviter and sends `AcceptInvite{nonce}` — immediately if connected, otherwise
 on the next connection. The inviter checks the nonce, follows the acceptor
 (the connection authenticates the acceptor's key), records an
 `InviteAccepted` notification and replies `InviteAccepted{nonce}`; the
-acceptor then clears the pending entry.
+acceptor then clears the pending entry. The acceptor of a person's invite
+also publishes `Joined{inviter, nonce}` (see "Joined by invite").
 
 ## Sync protocol `hop/sync/1`
 
@@ -121,6 +122,7 @@ Frame = 0 Hello { version: u16 (=1), heads: Vec<([u8;32], u64)>, flags: u32 }  /
       | 6 DmNotify(raw)
       | 7 Seen { seq }                // 0.4, only to peers with Hello flags & 2
       | 8 SeenGroup { group: [u8;16], seq }  // 0.6, only to peers with Hello flags & 4
+      | 9 Typing { group: Option<[u8;16]> }  // 0.7, only to peers with Hello flags & 8
 ```
 
 Both sides run the same symmetric state machine with **independent reader and
@@ -473,6 +475,31 @@ Message info times: when a recipient's delivered position, private `Seen` or
 at `s` reached M is the earliest logged time at a seq ≥ `s`; messages sent
 before 0.6 have no times.
 
+### Typing indicator (0.7)
+
+"Typing…" is an ephemeral frame, like `Seen`, never stored in a feed:
+
+```
+Frame = … | 9 Typing { group: Option<[u8;16]> }   // None: "I'm typing to you" (our private chat);
+                                                   // Some(g): "I'm typing in group g"
+Hello.flags & 8 = HELLO_FLAG_TYPING                // "I understand Typing"
+```
+
+- Sent only to peers whose Hello set flag 8 (0.4 to 0.6 nodes would drop the
+  connection on frame 9, so they never receive it), and only over a
+  connection that is already up: it is never queued and never a reason to
+  dial. A private chat sends it to the other person; a group to each current
+  member (the sender must be one) except people I blocked.
+- The app sends one at most every 3 s while the text field changes, and none
+  with its "Send typing indicator" setting off (it then also shows none). A
+  receiver shows "typing…" (a group: "Name is typing…") until 6 s pass
+  without another, or that person's message arrives.
+- A receiver passes on at most one `Typing` per connection per second, drops
+  it from blocked peers, and for a group only from a current member of a
+  group it is in itself.
+- `compat_chat.rs` (`typing_is_gated_for_06`) pins that 0.6 decodes the new
+  Hello and every 0.6 frame unchanged, and cannot decode `Typing`.
+
 ## Blob transfer `hop/blob/1`
 
 Separate ALPN (a 0.1 peer never sees it). One bi-stream per request:
@@ -688,6 +715,21 @@ same author. Older versions keep the marker as opaque content (like the
 other extensions) and show the post as any post with images; after an upgrade
 the store indexes the markers it kept (`reindexed_ext_v6`).
 
+## Moving pictures (GIFs, 0.7)
+
+No wire change. A GIF (from the gallery, or a chat's keyboard) is sent as an
+**animated WebP** under the existing `MIME_WEBP`, in a post image or a chat
+attachment alike, within the same limits (≤ 200 KB, ≤ 4096 px; the app aims
+for a long edge of 480 px or less, at most 15 frames a second and 150
+frames). GIF itself is never sent: 0.6 phones reject an unknown image mime,
+and a GIF fails `sniff_image`. An animated WebP passes both checks, so 0.6
+phones accept it and show its first frame; 0.7 phones on Android 9+ play it
+(`AnimatedImageDrawable`), older Android shows the first frame. The Android
+app builds the file itself (each frame a still WebP from `Bitmap.compress`,
+put together as `VP8X` + `ANIM` + one `ANMF` per frame); no GIF service is
+involved. An animated WebP that already fits is sent as it is; one that
+cannot be made small enough is sent as a still.
+
 ## Photo albums
 
 A person's photos can be sorted into named albums, shown as tabs on their
@@ -748,6 +790,27 @@ publishes it only when the author changes the layout (or once, when a layout
 chosen before this version differs from the default). Older versions keep it
 as opaque content; after an upgrade the store indexes the messages it kept
 (`reindexed_ext_v9`).
+
+## Joined by invite
+
+The signed record that someone joined through a person's invite. Extension
+variant 11:
+
+```
+Ext = …
+    | 11 Joined { inviter: [u8;32], nonce: [u8;16] }
+```
+
+Published by the acceptor of a person's invite (never a pub invite), in the
+same step as its `Follow` of the inviter, and only if its feed has no
+`Joined` yet. The `AcceptInvite` frame proves nothing to third parties (it is
+not signed into any feed); the inviter's own `Invite { nonce }` plus this
+message do, so any phone holding both feeds can check it. Readers count only
+the author's **lowest-seq** `Joined`, ignore one naming the author itself,
+and ignore one whose nonce the inviter never published. It is used only by
+karma ("invited a friend": +15 for each such person who is also a friend, at
+most 3 a UTC day). Older versions keep it as opaque content; after an upgrade
+the store indexes the messages it kept (`reindexed_ext_joined`).
 
 ## Photo archive
 
@@ -846,8 +909,8 @@ ChatLine = { id: u64, from: [u8;32], text (1..=300 chars), ts: i64 }
   first, then the chat's other members at once (≤ 12): a member who is in the
   room but not hosting answers `Redirect`; up to 2 redirects are followed.
 - Liveness: no frame from the host for 10 s (members ping every 2 s), or from
-  a member for 15 s, drops the link. Each link queues ≤ 64 frames; one that
-  falls behind is dropped. Every read, write and handshake has a timeout.
+  a member for 15 s, drops the link. Each link queues ≤ 64 frames (0.7: 128);
+  one that falls behind is dropped. Every read, write and handshake has a timeout.
 - Hand-off: when the host sends `Leave` (or, after 3 retries 1.5 s apart,
   can't be reached), the first remaining member in join order hosts from then
   on with the state everyone holds; the others reconnect to it (up to 15 s per
@@ -880,6 +943,54 @@ Control = { mode: 0 Everyone | 1 HostOnly | 2 Chosen, allowed: Vec<[u8;32]> (≤
   member list (`Presence`), sends `Leave`, and rejoins the new host as a
   member. Everyone, 0.6 phones included, follows the usual hand-off to the
   first remaining member. The new host keeps the `Control` it last received.
+
+**Long queues (0.7).** A 0.6 phone accepts at most 200 tracks in a
+`JamState` and 256 KiB per frame, and drops the link on anything else; a
+5,000-track `State` would be ~0.6 MiB (up to ~3.7 MiB with long titles), and
+resending it on every play or pause would be wasteful anyway. So:
+
+```
+Command  = … | 10 Clear                                  // hop/jam/2 only
+Frame    = … | 13 Applied { cmd: Command, by: [u8;32], at_ms: i64, rev: u64 }  // host → member
+             | 14 Resync                                 // member → host
+             | 15 Sync(SyncHead)                         // host → member
+             | 16 Tracks { rev: u64, tracks: Vec<Track> (1..=200) }            // host → member
+SyncHead = { current: Option<u32>, playing: bool, position_ms: u64, at_ms: i64,
+             rev: u64, next_id: u32, total: u32 (≤ 5000) }
+```
+
+- A 0.7 host keeps up to **5,000 tracks** (`MAX_QUEUE_V2`). Not unlimited:
+  every phone in the room holds the whole queue in memory and the app lists
+  it, and a joiner downloads it (≤ 26 frames). 5,000 songs is about two weeks
+  of music, more than any playlist people paste. `Add` still carries 1..=200
+  tracks; the app sends a long import as several `Add`s.
+- `hop/jam/1` links (0.6 phones) get, in `Welcome` and in `State` after every
+  change, a **window**: the same state with at most 200 tracks, starting 10
+  before the current one (or at the start), never past the end
+  (`JamState::window`). A `Move { to }` from such a member is an index in its
+  window; the host adds the window's start. A 0.6 member sees and can act on
+  only that slice; what it appends goes to the end of the whole queue.
+- `hop/jam/2` links (0.7) get, after every change, `Applied` instead of
+  `State`: the command as the host applied it (a window `Move` already
+  shifted), who sent it, the host time it used, and the new `rev`. A member at
+  `rev − 1` replays it with the same `JamState::apply` and lands on the same
+  state; a member that is not (it missed something) sends `Resync`, ignores
+  `Applied` until the whole state arrives, then continues.
+- The whole state (joining, `Resync`, a refused command) goes to a
+  `hop/jam/2` member as one `State` if it has ≤ 200 tracks, else as `Sync`
+  then `Tracks` with the same `rev`, in queue order, 200 per frame, until
+  `total` tracks have come; the host writes them back to back. A joiner gets
+  the `Welcome` (with the window), `Control`, then the parts.
+- `Clear` removes every track except the current one, which keeps playing;
+  it needs control (`Control::permits`). A 0.6 host can't read it, so a 0.7
+  member of a 0.6 host is told the host's app is too old instead of sending it.
+- Hand-off: a host leaving a queue of more than 200 tracks first moves a 0.7
+  member ahead of any 0.6 one in the member list (`Presence`) so the whole
+  queue survives. If a 0.6 phone does become host (it was the only one left,
+  or the host vanished without `Leave`), the room continues with its window.
+- `compat_jam.rs` checks that a window of a full 5,000-track state decodes
+  as a frozen 0.6 `State` within 0.6's limits, and that the new frames and
+  `Clear` don't.
 
 ## Forwarded messages (0.7)
 

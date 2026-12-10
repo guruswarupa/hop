@@ -8,12 +8,12 @@ package social.hop.ui.settings
  * When you add a row to a sub-screen, add an [SettingsEntry] for it here too.
  */
 enum class SettingsSection(val key: String, val title: String, val summary: String) {
-    Account("account", "Account", "Profile and backup words"),
+    Account("account", "Account", "Profile, backup words, delete account"),
     Privacy("privacy", "Privacy & safety", "Read receipts, link previews, blocked accounts, muted words"),
     Notifications("notifications", "Notifications", "Permission, calls, sounds, muted chats"),
     Appearance("appearance", "Appearance", "Theme and colours"),
     Network("network", "Network & data", "Sync, pubs, reach, storage"),
-    About("about", "About & support", "Version, credits, licences"),
+    About("about", "About & support", "Version, support, privacy policy, credits, licences"),
     Advanced("advanced", "Advanced", "Node id, connection details, developer tools"),
     ;
 
@@ -35,6 +35,9 @@ enum class SettingsGate {
 
     /** Running on the demo network. */
     DemoOn,
+
+    /** jam: builds where a Jam may play in the background (not Play: [social.hop.Edition.jamBackgroundPlay]). */
+    JamBackground,
 }
 
 /**
@@ -69,8 +72,10 @@ object SettingsIndex {
         SettingsEntry("edit-profile", "Edit profile", SettingsSection.Account, listOf("name", "photo", "avatar", "bio", "picture")),
         SettingsEntry("backup-words", "Show backup words", SettingsSection.Account, listOf("recovery", "phrase", "mnemonic", "24 words", "key", "backup", "seed", "restore")),
         SettingsEntry("handle", "Handle", SettingsSection.Account, listOf("username", "@")),
+        SettingsEntry("delete-account", "Delete account", SettingsSection.Account, listOf("remove", "erase", "close", "deactivate", "data deletion", "leave hop"), route = SettingsRoutes.DELETE_ACCOUNT),
         // Privacy & safety
         SettingsEntry("read-receipts", "Read receipts", SettingsSection.Privacy, listOf("seen", "ticks", "chat", "messages")),
+        SettingsEntry("typing-indicator", "Send typing indicator", SettingsSection.Privacy, listOf("typing", "chat", "messages")),
         SettingsEntry("link-previews", "Link previews", SettingsSection.Privacy, listOf("links", "youtube", "embed", "preview", "browser")),
         SettingsEntry("block-screenshots", "Block screenshots of media", SettingsSection.Privacy, listOf("screenshot", "screen", "capture", "record", "secure", "photos", "media")),
         SettingsEntry("who-can-call", "Who can call you", SettingsSection.Privacy, listOf("calls", "mutual", "follow")),
@@ -85,22 +90,27 @@ object SettingsIndex {
         // Appearance
         SettingsEntry("theme", "Theme", SettingsSection.Appearance, listOf("dark", "light", "system", "mode", "night")),
         SettingsEntry("palette", "Colours", SettingsSection.Appearance, listOf("colors", "palette", "accent", "paper")),
+        SettingsEntry("chat-wallpaper", "Chat wallpaper", SettingsSection.Appearance, listOf("background", "chat", "messages", "gradient", "pattern")),
         // Network & data
         SettingsEntry("sync", "Sync", SettingsSection.Network, listOf("full relay", "light", "always on", "battery", "background")),
         SettingsEntry("background", "Run in the background", SettingsSection.Network, listOf("battery", "optimisation", "optimization", "sleep")),
         SettingsEntry("pubs", "Pubs", SettingsSection.Network, listOf("server", "relay", "invite", "add pub", "always on")),
         SettingsEntry("auto-pubs", "Use community pubs automatically", SettingsSection.Network, listOf("pubs", "auto")),
         SettingsEntry("reach", "How reachable am I", SettingsSection.Network, listOf("network", "peers", "reach", "health")),
+        SettingsEntry("jam-background", "Keep playing in the background", SettingsSection.Network, listOf("jam", "music", "lock screen", "screen off", "youtube", "play", "notification"), gates = setOf(SettingsGate.JamBackground)),
         SettingsEntry("storage", "Storage", SettingsSection.Network, listOf("cache", "images", "space", "download", "wi-fi", "data")),
         // Rows on the top-level screen itself ([section] only groups them for search).
         SettingsEntry("bookmarks", "Bookmarks", SettingsSection.Privacy, listOf("saved", "posts"), route = social.hop.ui.Routes.BOOKMARKS),
         SettingsEntry("drafts", "Drafts", SettingsSection.Privacy, listOf("unsent", "posts"), route = social.hop.ui.Routes.DRAFTS),
         // About & support
         SettingsEntry("guidelines", "How Hop works", SettingsSection.About, listOf("guidelines", "rules", "community", "help")),
-        SettingsEntry("github", "Hop on GitHub", SettingsSection.About, listOf("source", "code", "repo", "support", "contribute")),
+        SettingsEntry("support", "Get support", SettingsSection.About, listOf("help", "issues", "bug", "report", "problem", "contact", "feedback")),
+        SettingsEntry("privacy-policy", "Privacy policy", SettingsSection.About, listOf("privacy", "data", "policy", "deletion", "gdpr")),
+        SettingsEntry("website", "Website", SettingsSection.About, listOf("site", "web", "homepage", "docs")),
+        SettingsEntry("github", "Source code", SettingsSection.About, listOf("github", "source", "code", "repo", "contribute", "open source")),
         SettingsEntry("host-pub", "Host a pub", SettingsSection.About, listOf("run", "server", "support", "pub")),
         SettingsEntry("credits", "Credits", SettingsSection.About, listOf("contributors", "thanks", "people", "github")),
-        SettingsEntry("licences", "Licences", SettingsSection.About, listOf("licenses", "font", "inter", "open source")),
+        SettingsEntry("licences", "Licences", SettingsSection.About, listOf("licence", "license", "licenses", "apache", "font", "inter", "open source")),
         // Advanced
         SettingsEntry("node-id", "Node id", SettingsSection.Advanced, listOf("identity", "public key", "feed id", "copy")),
         SettingsEntry("this-node", "This node", SettingsSection.Advanced, listOf("status", "peers", "feeds", "messages stored", "online")),
@@ -148,4 +158,7 @@ object SettingsRoutes {
 
     /** Everyone in Credits, when there are more than fit on the About screen. */
     const val CONTRIBUTORS = "settingsContributors"
+
+    /** account: Account → Delete account. */
+    const val DELETE_ACCOUNT = "settingsDeleteAccount"
 }

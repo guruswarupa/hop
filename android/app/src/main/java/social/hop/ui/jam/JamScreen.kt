@@ -6,7 +6,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -16,6 +18,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -47,6 +50,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -57,10 +62,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -77,8 +79,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -94,9 +102,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.zIndex
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -109,14 +114,19 @@ import social.hop.data.model.JamLimits
 import social.hop.data.model.JamTrack
 import social.hop.data.model.Profile
 import social.hop.jam.JamClock
+import social.hop.jam.JamImport
 import social.hop.jam.JamLinks
 import social.hop.jam.JamManager
 import social.hop.jam.JamMode
 import social.hop.jam.JamPip
+import social.hop.jam.JamPlayback
 import social.hop.jam.JamProgress
 import social.hop.jam.JamResolveException
 import social.hop.jam.JamResolved
 import social.hop.jam.JamResolver
+import social.hop.jam.JamSource
+import social.hop.jam.JamSwipe
+import social.hop.jam.JamUndo
 import social.hop.ui.avatar.Avatar
 import social.hop.ui.common.LocalAppContainer
 import social.hop.ui.common.friendly
@@ -124,6 +134,8 @@ import social.hop.ui.components.AvatarStack
 import social.hop.ui.components.ButtonStyle
 import social.hop.ui.components.HopIconButton
 import social.hop.ui.components.HopIcons
+import social.hop.ui.components.HopMenu
+import social.hop.ui.components.HopMenuItem
 import social.hop.ui.components.HopSheet
 import social.hop.ui.components.HopTabs
 import social.hop.ui.components.Hairline
@@ -149,53 +161,20 @@ fun JamOverlay() {
     val pip by JamPip.active.collectAsStateWithLifecycle()
     val view = LocalView.current
     val inJam = jam != null
-    val player = remember(inJam, view) { if (inJam) JamPlayer(view) else null }
-    DisposableEffect(player) {
-        player?.attach()
-        JamSurface.player.value = player
-        onDispose {
-            if (JamSurface.player.value === player) JamSurface.player.value = null
-            player?.detach()
-        }
-    }
-    // Paused on this phone while the app can't be seen (home, another app, screen off): the
-    // embedded YouTube player may only play where it can be seen. Picture-in-picture keeps the
-    // activity started, so it plays on there.
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(player, lifecycle) {
-        val p = player ?: return@DisposableEffect onDispose {}
-        val observer = LifecycleEventObserver { _, e ->
-            when (e) {
-                Lifecycle.Event.ON_STOP -> p.suspend()
-                Lifecycle.Event.ON_START -> {
-                    p.resume()
-                    p.sync(m.jam.value, System.currentTimeMillis(), m::command) { container.toast(it) }
-                }
-                else -> Unit
-            }
-        }
-        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) p.suspend()
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+    // The player outlives this screen and the activity (JamPlayback owns it): it is only laid
+    // into this activity's window while the activity is here.
+    val player = JamPlayback.player.collectAsStateWithLifecycle().value
+    DisposableEffect(player, view) {
+        val p = player
+        p?.attachTo(view)
+        onDispose { p?.detachFrom(view) }
     }
     LaunchedEffect(expanded) { if (!expanded) m.zen.value = false }
     // Zen is full screen: the system bars step aside until it ends.
     ZenSystemBars(inJam && expanded && zen && !pip)
     LaunchedEffect(m) { m.messages.collect { container.toast(it) } }
-    // Keep the player on the shared timeline: on every change, and twice a second.
-    LaunchedEffect(player) {
-        val p = player ?: return@LaunchedEffect
-        while (true) {
-            p.sync(m.jam.value, System.currentTimeMillis(), m::command) { container.toast(it) }
-            delay(500)
-        }
-    }
-    LaunchedEffect(player, jam?.rev, jam?.current, jam?.playing) {
-        player?.sync(m.jam.value, System.currentTimeMillis(), m::command) { container.toast(it) }
-    }
-    LaunchedEffect(player?.state?.ready) {
-        player?.sync(m.jam.value, System.currentTimeMillis(), m::command) { container.toast(it) }
-    }
+    // On screen: in step with the room at once when the player is ready (JamPlayback also does it twice a second).
+    LaunchedEffect(player?.state?.ready) { JamPlayback.sync() }
 
     Box(Modifier.fillMaxSize()) {
         JamRingBanner(Modifier.align(Alignment.TopCenter).statusBarsPadding())
@@ -273,11 +252,6 @@ private fun JamLeaveSheet(m: JamManager, j: Jam, onDismiss: () -> Unit) {
     }
 }
 
-/** The player of the Jam I'm in, for the mini-player (the overlay owns it). */
-internal object JamSurface {
-    val player = mutableStateOf<JamPlayer?>(null)
-}
-
 /**
  * The docked mini-player above the bottom bar: the live picture (or the mark), what's playing,
  * play/pause, close. Off the tabs it sits above the keyboard ([aboveKeyboard]), slimmer while
@@ -292,7 +266,7 @@ fun JamMiniBar(aboveKeyboard: Boolean = false, showVideo: Boolean = true) {
     val jam by m.jam.collectAsStateWithLifecycle()
     val expanded by m.expanded.collectAsStateWithLifecycle()
     val pip by JamPip.active.collectAsStateWithLifecycle()
-    val player by JamSurface.player
+    val player by JamPlayback.player.collectAsStateWithLifecycle()
     val compact = aboveKeyboard && WindowInsets.isImeVisible
     AnimatedVisibility(jam != null && !expanded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         val last = remember { mutableStateOf(jam) }
@@ -314,7 +288,9 @@ fun JamMiniBar(aboveKeyboard: Boolean = false, showVideo: Boolean = true) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val p = player
-                if (p != null && showVideo && !pip && jam != null && j.currentTrack != null) {
+                val mode by m.mode.collectAsStateWithLifecycle()
+                val art = j.currentTrack?.takeIf { mode == JamMode.Music }?.videoId?.let { rememberJamArt(it) }
+                if (p != null && showVideo && !pip && jam != null && j.currentTrack != null && mode == JamMode.Video) {
                     Box(
                         Modifier
                             .size(if (compact) 48.dp else 64.dp, if (compact) 27.dp else 36.dp)
@@ -324,6 +300,18 @@ fun JamMiniBar(aboveKeyboard: Boolean = false, showVideo: Boolean = true) {
                             .testTag("jam-mini-video"),
                     )
                     DisposableEffect(p) { onDispose { p.release(JamSlot.Mini) } }
+                } else if (art != null) {
+                    // Audio mode: the artwork; the player plays on unseen.
+                    LaunchedEffect(p) { p?.release(JamSlot.Mini) }
+                    androidx.compose.foundation.Image(
+                        art,
+                        null,
+                        Modifier
+                            .size(if (compact) 27.dp else 36.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .testTag("jam-mini-art"),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    )
                 } else {
                     LaunchedEffect(p) { p?.release(JamSlot.Mini) }
                     JamLogo(if (compact) 24.dp else 34.dp, bobbing = j.playing)
@@ -347,11 +335,14 @@ fun JamMiniBar(aboveKeyboard: Boolean = false, showVideo: Boolean = true) {
                         )
                     }
                 }
+                val held by JamPlayback.held.collectAsStateWithLifecycle()
+                // Held back here (a call took the sound): Play plays it again on this phone.
+                val playsHere = j.playing && !held
                 HopIconButton(
-                    if (j.playing) HopIcons.Pause else HopIcons.Play,
-                    if (j.playing) "Pause" else "Play",
-                    { m.command(if (j.playing) JamCommand.Pause else JamCommand.Play) },
-                    enabled = j.queue.isNotEmpty() && j.canControl,
+                    if (playsHere) HopIcons.Pause else HopIcons.Play,
+                    if (playsHere) "Pause" else "Play",
+                    { if (j.playing && held) JamPlayback.playHere() else m.command(if (j.playing) JamCommand.Pause else JamCommand.Play) },
+                    enabled = j.queue.isNotEmpty() && (j.canControl || (j.playing && held)),
                     modifier = Modifier.testTag("jam-mini-play"),
                 )
                 if (!compact) {
@@ -360,6 +351,15 @@ fun JamMiniBar(aboveKeyboard: Boolean = false, showVideo: Boolean = true) {
             }
         }
     }
+}
+
+/** The video's thumbnail as artwork: null until it arrives (or if it can't). */
+@Composable
+private fun rememberJamArt(videoId: String): androidx.compose.ui.graphics.ImageBitmap? {
+    val art by androidx.compose.runtime.produceState(social.hop.jam.JamArt.cached(videoId)?.asImageBitmap(), videoId) {
+        if (value == null) value = social.hop.jam.JamArt.load(videoId)?.asImageBitmap()
+    }
+    return art
 }
 
 // ---- The Jam screen -------------------------------------------------------------------------
@@ -395,6 +395,10 @@ private fun JamScreen(m: JamManager, j: Jam, player: JamPlayer?) {
 private fun MainScreen(m: JamManager, j: Jam, player: JamPlayer?, mode: JamMode, now: Long, active: Boolean, tabState: androidx.compose.runtime.MutableIntState) {
     val c = HopTheme.colors
     var tab by tabState
+    DisposableEffect(tab) {
+        m.chatOpen.value = tab == 1
+        onDispose { m.chatOpen.value = false }
+    }
     var adding by remember { mutableStateOf(false) }
     var people by remember { mutableStateOf(false) }
     var inputHeight by remember { mutableStateOf(0.dp) }
@@ -467,7 +471,8 @@ private fun MainScreen(m: JamManager, j: Jam, player: JamPlayer?, mode: JamMode,
             Spacer(Modifier.height(10.dp))
             Transport(m, j, player, now, onDark = false)
         }
-        HopTabs(listOf("Up next · ${j.queue.size}", "Chat"), tab, { tab = it }, tags = listOf("jam-tab-queue", "jam-tab-chat"))
+        val removing by m.removing.collectAsStateWithLifecycle()
+        HopTabs(listOf("Up next · ${j.upNext.count { it.id !in removing }}", "Chat"), tab, { tab = it }, tags = listOf("jam-tab-queue", "jam-tab-chat"))
         Box(Modifier.weight(1f)) {
             // The input row's height counts the navigation bar, which this column already clears.
             val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -617,17 +622,21 @@ private fun Transport(m: JamManager, j: Jam, player: JamPlayer?, now: Long, onDa
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             HopIconButton(HopIcons.SkipPrev, "Previous", { m.command(JamCommand.Prev) }, size = 26.dp, tint = ink, enabled = track != null && may, modifier = Modifier.testTag("jam-prev"))
             Spacer(Modifier.width(20.dp))
-            val playable = j.queue.isNotEmpty() && may
+            val held by JamPlayback.held.collectAsStateWithLifecycle()
+            // Held back here (a call took the sound): Play plays it again on this phone, control or not.
+            val playHere = j.playing && held
+            val playsHere = j.playing && !held
+            val playable = j.queue.isNotEmpty() && (may || playHere)
             Box(
                 Modifier
                     .size(60.dp)
                     .clip(CircleShape)
                     .background(if (playable) ink else ink.copy(alpha = 0.35f))
-                    .clickable(enabled = playable) { m.command(if (j.playing) JamCommand.Pause else JamCommand.Play) }
+                    .clickable(enabled = playable) { if (playHere) JamPlayback.playHere() else m.command(if (j.playing) JamCommand.Pause else JamCommand.Play) }
                     .testTag("jam-play"),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(if (j.playing) HopIcons.Pause else HopIcons.Play, if (j.playing) "Pause" else "Play", Modifier.size(28.dp), tint = if (onDark) Color.Black else c.background)
+                Icon(if (playsHere) HopIcons.Pause else HopIcons.Play, if (playsHere) "Pause" else "Play", Modifier.size(28.dp), tint = if (onDark) Color.Black else c.background)
             }
             Spacer(Modifier.width(20.dp))
             HopIconButton(HopIcons.SkipNext, "Next", { m.command(JamCommand.Next) }, size = 26.dp, tint = ink, enabled = track != null && may, modifier = Modifier.testTag("jam-next"))
@@ -810,32 +819,96 @@ private fun QueuePane(m: JamManager, j: Jam, onAdd: () -> Unit) {
     val c = HopTheme.colors
     val haptics = rememberHaptics()
     val rowPx = with(LocalDensity.current) { ROW.toPx() }
+    val removing by m.removing.collectAsStateWithLifecycle()
+    val import by m.import.collectAsStateWithLifecycle()
+    val undo by m.undo.collectAsStateWithLifecycle()
+    // Swiped-away tracks hide at once; the host hears after the undo time.
+    val queue = remember(j.queue, removing) { j.queue.filter { it.id !in removing } }
+    // Up next: the current track (unless the queue finished) and what follows; Played: the rest.
+    val current = j.currentTrack?.takeIf { !j.finished && it.id !in removing }
+    val upcoming = remember(j.upNext, removing) { j.upNext.filter { it.id !in removing && it.id != j.current } }
+    val played = remember(j.played, removing) { j.played.filter { it.id !in removing } }
+    var showPlayed by rememberSaveable { mutableStateOf(false) }
     var dragId by remember { mutableStateOf<Int?>(null) }
     var dragDy by remember { mutableFloatStateOf(0f) }
-    val from = j.queue.indexOfFirst { it.id == dragId }
-    val target = if (from < 0) -1 else (from + Math.round(dragDy / rowPx)).coerceIn(0, j.queue.size - 1)
+    var menu by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    val from = upcoming.indexOfFirst { it.id == dragId }
+    val target = if (from < 0) -1 else (from + Math.round(dragDy / rowPx)).coerceIn(0, upcoming.size - 1)
+    // What Clear takes out: everything but the song that plays.
+    val clearable = queue.count { it.id != j.current }
+    // One row of either section: swipe or long-press to remove, tap to play (or add back).
+    @Composable
+    fun Track(t: JamTrack, onTap: (() -> Unit)?, tapLabel: String?, handle: Modifier?, shiftY: Float = 0f) {
+        // Without control a member may still take out a track they added (not the one playing).
+        val removable = j.allows(JamCommand.Remove(t.id))
+        SwipeToRemove(
+            enabled = removable && dragId == null,
+            onRemove = {
+                haptics.tick()
+                m.removeWithUndo(t)
+            },
+            modifier = Modifier
+                .zIndex(if (t.id == dragId) 1f else 0f)
+                .graphicsLayer { translationY = if (t.id == dragId) dragDy else shiftY },
+        ) {
+            QueueRow(
+                t,
+                current = t.id == j.current && !j.finished,
+                playing = j.playing,
+                lifted = t.id == dragId,
+                onPlay = onTap,
+                playLabel = tapLabel,
+                modifier = handle ?: Modifier,
+                showHandle = handle != null,
+                onRemove = if (removable) ({ haptics.tick(); m.removeWithUndo(t) }) else null,
+            )
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize().testTag("jam-queue"), contentPadding = PaddingValues(bottom = 12.dp)) {
         item(key = "add") {
             Row(
-                Modifier.fillMaxWidth().clickable(onClick = onAdd).padding(horizontal = 20.dp, vertical = 12.dp).testTag("jam-add"),
+                Modifier.fillMaxWidth().clickable(onClick = onAdd).padding(start = 20.dp, end = 4.dp, top = 12.dp, bottom = 12.dp).testTag("jam-add"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(40.dp).background(c.accentSoft, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
                     Icon(HopIcons.Plus, null, Modifier.size(20.dp), tint = c.accentText)
                 }
                 Spacer(Modifier.width(12.dp))
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text("Add songs or videos", style = HopTheme.type.label, color = c.text)
                     Text("YouTube, YouTube Music, Spotify, Apple Music, or search", style = HopTheme.type.caption, color = c.secondary)
                 }
+                // Clearing needs control, like every other change to someone else's songs.
+                if (j.canControl) {
+                    Box {
+                        HopIconButton(HopIcons.More, "Queue options", { menu = true }, modifier = Modifier.testTag("jam-queue-menu"))
+                        HopMenu(menu, { menu = false }) {
+                            HopMenuItem("Shuffle up next", HopIcons.Shuffle) {
+                                menu = false
+                                haptics.tick()
+                                m.shuffle()
+                            }
+                            HopMenuItem("Clear queue", HopIcons.Trash, destructive = true) {
+                                menu = false
+                                if (clearable > 0) confirmClear = true else m.messages.tryEmit("Nothing to clear")
+                            }
+                        }
+                    }
+                }
             }
         }
-        if (j.queue.isEmpty()) {
+        import?.let { im -> item(key = "import") { ImportCard(m, im) } }
+        if (queue.isEmpty()) {
             item(key = "empty") {
                 Text("The queue is empty. Paste a link to start.", style = HopTheme.type.body, color = c.secondary, modifier = Modifier.padding(20.dp))
             }
         }
-        itemsIndexed(j.queue, key = { _, t -> t.id }) { i, t ->
+        current?.let { t ->
+            item(key = t.id) { Track(t, if (j.canControl) ({ m.command(JamCommand.Select(t.id)) }) else null, "Play from the start", handle = null) }
+        }
+        itemsIndexed(upcoming, key = { _, t -> t.id }) { i, t ->
             val shift = when {
                 from < 0 || t.id == dragId -> 0f
                 i in (from + 1)..target -> -rowPx
@@ -843,74 +916,291 @@ private fun QueuePane(m: JamManager, j: Jam, onAdd: () -> Unit) {
                 else -> 0f
             }
             val animated by animateFloatAsState(shift, if (HopTheme.reducedMotion) tween(0) else tween(160), label = "shift")
-            // Without control a member may still take out a track they added (not the one playing).
-            val removable = j.allows(JamCommand.Remove(t.id))
-            val dismiss = rememberSwipeToDismissBoxState(
-                confirmValueChange = { v ->
-                    if (v != SwipeToDismissBoxValue.Settled) {
-                        haptics.tick()
-                        m.command(JamCommand.Remove(t.id))
-                        true
-                    } else {
-                        false
+            Track(
+                t,
+                if (j.canControl) ({ m.command(JamCommand.Select(t.id)) }) else null,
+                "Play now",
+                handle = if (!j.canControl) null else Modifier.pointerInput(t.id, j.canControl) {
+                    detectDragGestures(
+                        onDragStart = { haptics.longPress(); dragId = t.id; dragDy = 0f },
+                        onDragEnd = {
+                            // Within Up next; indices as the host knows them (swiped-away tracks still count there).
+                            val now = m.jam.value
+                            val all = now?.queue.orEmpty()
+                            val shown = now?.upNext.orEmpty().filter { it.id !in m.removing.value && it.id != now?.current }
+                            val f = shown.indexOfFirst { it.id == t.id }
+                            if (f >= 0) {
+                                val to = (f + Math.round(dragDy / rowPx)).coerceIn(0, shown.size - 1)
+                                val at = all.indexOfFirst { it.id == shown[to].id }
+                                if (to != f && at >= 0) m.command(JamCommand.Move(t.id, at))
+                            }
+                            dragId = null
+                            dragDy = 0f
+                        },
+                        onDragCancel = { dragId = null; dragDy = 0f },
+                    ) { change, d ->
+                        change.consume()
+                        dragDy += d.y
                     }
                 },
+                shiftY = animated,
             )
-            SwipeToDismissBox(
-                dismiss,
-                enableDismissFromStartToEnd = removable,
-                enableDismissFromEndToStart = removable,
-                modifier = Modifier
-                    .zIndex(if (t.id == dragId) 1f else 0f)
-                    .graphicsLayer { translationY = if (t.id == dragId) dragDy else animated },
-                backgroundContent = {
-                    Box(Modifier.fillMaxSize().background(c.danger).padding(horizontal = 20.dp), contentAlignment = Alignment.CenterEnd) {
-                        Icon(HopIcons.Trash, "Remove", tint = Color.White)
-                    }
-                },
-            ) {
-                QueueRow(
-                    t,
-                    current = t.id == j.current,
-                    playing = j.playing,
-                    lifted = t.id == dragId,
-                    onPlay = if (j.canControl) ({ m.command(JamCommand.Select(t.id)) }) else null,
-                    modifier = Modifier.pointerInput(t.id, j.canControl) {
-                        if (!j.canControl) return@pointerInput
-                        detectDragGestures(
-                            onDragStart = { haptics.longPress(); dragId = t.id; dragDy = 0f },
-                            onDragEnd = {
-                                val f = m.jam.value?.queue?.indexOfFirst { it.id == t.id } ?: -1
-                                val size = m.jam.value?.queue?.size ?: 0
-                                if (f >= 0 && size > 0) {
-                                    val to = (f + Math.round(dragDy / rowPx)).coerceIn(0, size - 1)
-                                    if (to != f) m.command(JamCommand.Move(t.id, to))
-                                }
-                                dragId = null
-                                dragDy = 0f
-                            },
-                            onDragCancel = { dragId = null; dragDy = 0f },
-                        ) { change, d ->
-                            change.consume()
-                            dragDy += d.y
-                        }
-                    },
+        }
+        if (played.isNotEmpty()) {
+            item(key = "played") {
+                val turn by animateFloatAsState(if (showPlayed) 90f else 0f, if (HopTheme.reducedMotion) tween(0) else tween(160), label = "chevron")
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { showPlayed = !showPlayed }
+                        .padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
+                        .testTag("jam-played"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Played · ${played.size}", style = HopTheme.type.label, color = c.secondary, modifier = Modifier.weight(1f))
+                    Icon(HopIcons.Chevron, if (showPlayed) "Hide played" else "Show played", Modifier.size(18.dp).graphicsLayer { rotationZ = turn }, tint = c.tertiary)
+                }
+            }
+            if (showPlayed) {
+                items(played, key = { it.id }) { t ->
+                    // With control: plays it again (right after the current song, so Played keeps its order).
+                    // Without: puts it back at the end of the queue.
+                    Track(t, { m.replay(t) }, if (j.canControl) "Play again" else "Add back to the queue", handle = null)
+                }
+            }
+        }
+    }
+    undo?.let { u -> UndoBar(m, u, Modifier.align(Alignment.BottomCenter)) }
+    }
+    if (confirmClear) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            containerColor = c.surface,
+            title = { Text("Clear all $clearable ${if (clearable == 1) "song" else "songs"}?", style = HopTheme.type.title, color = c.text) },
+            text = {
+                Text(
+                    "This removes them for everyone in the Jam." + if (j.current != null) " The song that's playing keeps playing." else "",
+                    style = HopTheme.type.callout,
+                    color = c.secondary,
                 )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { confirmClear = false; m.clearQueue() },
+                    modifier = Modifier.testTag("jam-clear-confirm"),
+                ) { Text("Clear", color = c.danger, style = HopTheme.type.label) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirmClear = false }) { Text("Cancel", color = c.text, style = HopTheme.type.label) }
+            },
+        )
+    }
+}
+
+/**
+ * A row that a clearly sideways swipe takes out ([JamSwipe]): it follows the finger at a damped
+ * rate and only goes once the finger has travelled most of the row (or flung it very fast).
+ * Vertical scrolls and slight drifts never move it.
+ */
+@Composable
+private fun SwipeToRemove(enabled: Boolean, onRemove: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val c = HopTheme.colors
+    val offset = remember { Animatable(0f) }
+    var travel by remember { mutableFloatStateOf(0f) }
+    var width by remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current.density
+    val slop = LocalViewConfiguration.current.touchSlop
+    val reduced = HopTheme.reducedMotion
+    val haptics = rememberHaptics()
+    Box(
+        modifier
+            .onSizeChanged { width = it.width.toFloat() }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val tracker = VelocityTracker()
+                    tracker.addPosition(down.uptimeMillis, down.position)
+                    var dx = 0f
+                    var dy = 0f
+                    var claimed = false
+                    travel = 0f
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) break
+                        // The drag handle (reorder), a long press or the list's scroll took it.
+                        if (!claimed && ch.isConsumed) return@awaitEachGesture
+                        val d = ch.positionChange()
+                        tracker.addPosition(ch.uptimeMillis, ch.position)
+                        if (!claimed) {
+                            dx += d.x
+                            dy += d.y
+                            when (JamSwipe.claims(dx, dy, slop)) {
+                                true -> claimed = true
+                                false -> return@awaitEachGesture
+                                null -> continue
+                            }
+                            // Travel counts from here: the claim's own slop doesn't move the row.
+                            ch.consume()
+                            continue
+                        }
+                        ch.consume()
+                        val was = JamSwipe.past(travel, width)
+                        travel += d.x
+                        if (JamSwipe.past(travel, width) != was) haptics.tick()
+                        scope.launch { offset.snapTo(JamSwipe.shown(travel)) }
+                    }
+                    if (!claimed) return@awaitEachGesture
+                    val v = tracker.calculateVelocity().x
+                    val pulled = travel
+                    travel = 0f
+                    scope.launch {
+                        if (JamSwipe.removes(pulled, width, v, density)) {
+                            val out = if (pulled < 0) -width else width
+                            offset.animateTo(out, if (reduced) tween(0) else tween(160))
+                            onRemove()
+                            offset.snapTo(0f)
+                        } else {
+                            offset.animateTo(0f, if (reduced) tween(0) else spring())
+                        }
+                    }
+                }
+            },
+    ) {
+        if (offset.value != 0f) {
+            val past = JamSwipe.past(offset.value / JamSwipe.DAMPING, width)
+            Box(
+                Modifier.matchParentSize().background(if (past) c.danger else c.danger.copy(alpha = 0.35f)).padding(horizontal = 20.dp),
+                contentAlignment = if (offset.value < 0) Alignment.CenterEnd else Alignment.CenterStart,
+            ) {
+                Icon(HopIcons.Trash, "Remove", tint = Color.White)
+            }
+        }
+        Box(Modifier.graphicsLayer { translationX = offset.value }) { content() }
+    }
+}
+
+/** "Removed · Undo" over the queue's foot, for [JamManager.UNDO_MS]. */
+@Composable
+private fun UndoBar(m: JamManager, u: JamUndo, modifier: Modifier) {
+    val c = HopTheme.colors
+    LaunchedEffect(u) {
+        delay(JamManager.UNDO_MS)
+        m.undoExpired(u)
+    }
+    Row(
+        modifier
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .fillMaxWidth()
+            .background(c.text, RoundedCornerShape(14.dp))
+            .padding(start = 16.dp, end = 4.dp)
+            .heightIn(min = 48.dp)
+            .testTag("jam-undo"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Removed “${u.track.title}”",
+            style = HopTheme.type.callout,
+            color = c.background,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        androidx.compose.material3.TextButton(onClick = { m.undoRemove() }, modifier = Modifier.testTag("jam-undo-button")) {
+            Text("Undo", style = HopTheme.type.label, color = c.accent)
+        }
+    }
+}
+
+/** The playlist being added in the background: "Adding 140 of 320", then what didn't make it. */
+@Composable
+private fun ImportCard(m: JamManager, im: JamImport) {
+    val c = HopTheme.colors
+    Column(
+        Modifier
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .fillMaxWidth()
+            .background(c.raised, RoundedCornerShape(14.dp))
+            .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 10.dp)
+            .testTag("jam-import"),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!im.finished) {
+                ThinSpinner(16.dp, c.accent)
+                Spacer(Modifier.width(10.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    im.line,
+                    style = HopTheme.type.label,
+                    color = if (im.error != null) c.danger else c.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("jam-import-line"),
+                )
+                if (!im.finished && im.title.isNotBlank()) {
+                    Text("From “${im.title}” · you can keep listening", style = HopTheme.type.caption, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            HopIconButton(
+                HopIcons.Close,
+                if (im.finished) "Dismiss" else "Stop adding",
+                { if (im.finished) m.dismissImport() else m.cancelImport() },
+                size = 18.dp,
+                modifier = Modifier.testTag("jam-import-close"),
+            )
+        }
+        if (!im.finished && im.total > 0) {
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { im.done.toFloat() / im.total },
+                modifier = Modifier.fillMaxWidth().padding(end = 10.dp, top = 2.dp).height(3.dp).clip(RoundedCornerShape(2.dp)),
+                color = c.accent,
+                trackColor = c.hairline,
+            )
+        }
+        im.note?.let { Text(it, style = HopTheme.type.caption, color = c.secondary, modifier = Modifier.padding(end = 10.dp, top = 2.dp)) }
+        if (im.finished && im.unmatched.isNotEmpty()) {
+            Text("Not found on YouTube (${im.unmatched.size}):", style = HopTheme.type.caption, color = c.secondary, modifier = Modifier.padding(top = 4.dp))
+            Column(Modifier.heightIn(max = 110.dp).verticalScroll(rememberScrollState())) {
+                im.unmatched.forEach { u ->
+                    Text("${u.title} · ${u.artist}", style = HopTheme.type.caption, color = c.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
 }
 
-/** [modifier] goes on the drag handle. */
+/** [modifier] goes on the drag handle. A long press opens a menu (Play, Remove) when either applies. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun QueueRow(t: JamTrack, current: Boolean, playing: Boolean, lifted: Boolean, onPlay: (() -> Unit)?, modifier: Modifier = Modifier) {
+private fun QueueRow(
+    t: JamTrack,
+    current: Boolean,
+    playing: Boolean,
+    lifted: Boolean,
+    onPlay: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    onRemove: (() -> Unit)? = null,
+    playLabel: String? = null,
+    showHandle: Boolean = onPlay != null,
+) {
     val c = HopTheme.colors
+    val haptics = rememberHaptics()
+    var menu by remember { mutableStateOf(false) }
+    val hasMenu = onPlay != null || onRemove != null
+    Box {
     Row(
         Modifier
             .fillMaxWidth()
             .height(ROW)
-            .background(if (lifted) c.raised else c.background)
-            .clickable(enabled = onPlay != null) { onPlay?.invoke() }
+            .background(if (lifted || menu) c.raised else c.background)
+            .combinedClickable(
+                enabled = hasMenu,
+                onClick = { onPlay?.invoke() },
+                onLongClick = if (hasMenu) ({ haptics.longPress(); menu = true }) else null,
+            )
             .padding(start = 20.dp, end = 4.dp)
             .testTag(if (current) "jam-track-current" else "jam-track"),
         verticalAlignment = Alignment.CenterVertically,
@@ -936,13 +1226,18 @@ private fun QueueRow(t: JamTrack, current: Boolean, playing: Boolean, lifted: Bo
             )
         }
         Avatar(t.addedBy, 20.dp)
-        if (onPlay != null) {
+        if (showHandle) {
             Box(modifier.size(44.dp).testTag("jam-drag"), contentAlignment = Alignment.Center) {
                 Icon(HopIcons.Grip, "Drag to reorder", Modifier.size(20.dp), tint = c.tertiary)
             }
         } else {
             Spacer(Modifier.width(16.dp))
         }
+    }
+    HopMenu(menu, { menu = false }) {
+        onPlay?.let { play -> HopMenuItem(playLabel ?: if (current) "Play from the start" else "Play now", HopIcons.Play) { menu = false; play() } }
+        onRemove?.let { rm -> HopMenuItem("Remove", HopIcons.Trash, destructive = true) { menu = false; rm() } }
+    }
     }
 }
 
@@ -965,14 +1260,19 @@ private fun AddSheet(m: JamManager, canControl: Boolean, onDismiss: () -> Unit) 
             error = "That link isn't one Jam can play"
             return
         }
+        // Playlists and albums are added in the background, with progress in the queue.
+        if (source is JamSource.YouTubePlaylist || source is JamSource.Spotify && source.kind != "track" || source is JamSource.AppleMusic && source.track == null && "/song/" !in source.url) {
+            if (m.import(source, next)) onDismiss()
+            return
+        }
         working = true
         error = null
         result = null
         progress = null
         scope.launch {
             try {
-                val r = resolver.resolve(source) { p -> scope.launch { progress = p } }
-                if (r.tracks.isNotEmpty()) m.command(JamCommand.Add(r.tracks.take(JamLimits.QUEUE_MAX), next))
+                val r = resolver.resolve(source, JamLimits.WINDOW) { p -> scope.launch { progress = p } }
+                if (r.tracks.isNotEmpty()) m.command(JamCommand.Add(r.tracks.take(JamLimits.WINDOW), next))
                 if (r.unmatched.isEmpty() && r.tracks.isNotEmpty()) onDismiss() else result = r
                 if (r.tracks.isEmpty()) error = "None of those could be found on YouTube"
             } catch (e: JamResolveException) {
@@ -1127,6 +1427,19 @@ private fun ChatInput(m: JamManager, modifier: Modifier) {
 @Composable
 private fun ChatLine(l: JamChatLine) {
     val c = HopTheme.colors
+    if (l.system) {
+        // Who did what: a quiet centred line.
+        Text(
+            l.text,
+            style = HopTheme.type.caption,
+            color = c.tertiary,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).testTag("jam-activity"),
+        )
+        return
+    }
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
         Avatar(l.author, 24.dp)
         Spacer(Modifier.width(8.dp))

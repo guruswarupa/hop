@@ -42,6 +42,22 @@
 //! frame: the host moves them to the front of the member list (`Presence`) and
 //! leaves (`Leave`); everyone, a 0.6 phone included, then follows the usual
 //! hand-over to the first remaining member, and the old host rejoins.
+//!
+//! ## Long queues (0.7)
+//!
+//! A 0.6 phone accepts at most [`MAX_QUEUE`] tracks in a [`JamState`], and every
+//! frame is at most [`MAX_FRAME`]. A 0.7 host keeps up to [`MAX_QUEUE_V2`]:
+//!
+//! - `hop/jam/1` links get [`JamState::window`]: the same state with a slice of
+//!   at most [`MAX_QUEUE`] tracks around the current one. A `Move` from such a
+//!   member names an index in that slice; the host shifts it by
+//!   [`JamState::window_start`].
+//! - `hop/jam/2` links get [`Frame::Applied`] after every change (the command,
+//!   which members replay with [`JamState::apply`]) instead of the whole state,
+//!   and the whole state only when they need it (joining, [`Frame::Resync`]):
+//!   a `State` when it fits, else [`Frame::Sync`] followed by [`Frame::Tracks`]
+//!   ([`JamState::sync_frames`], put back together by [`SyncAssembler`]).
+//! - [`Command::Clear`] travels only on `hop/jam/2` links.
 
 use serde::{Deserialize, Serialize};
 
@@ -51,12 +67,20 @@ use crate::message::bad_chars;
 pub const ALPN: &[u8] = b"hop/jam/1";
 /// `hop/jam/1` plus [`Frame::Control`] (0.7). Offered first; 0.6 phones only speak [`ALPN`].
 pub const ALPN_V2: &[u8] = b"hop/jam/2";
-/// Largest frame body (a Welcome with a full queue and recent chat fits).
+/// Largest frame body (a Welcome with a full `hop/jam/1` queue and recent chat fits).
 pub const MAX_FRAME: usize = 256 * 1024;
 /// People in one room, the host included.
 pub const MAX_MEMBERS: usize = 16;
-/// Tracks in the queue.
+/// Tracks in a `JamState` on the wire: the most a 0.6 phone accepts in a queue,
+/// so the most a `State` or `Welcome` carries, and the most tracks in one `Add`
+/// or one [`Frame::Tracks`].
 pub const MAX_QUEUE: usize = 200;
+/// Tracks in a room's queue on a 0.7 host. Not unlimited: every member holds
+/// the whole queue in memory and the app shows it as one list, and a new
+/// member downloads it (25 frames at most). 5,000 songs is two weeks of music.
+pub const MAX_QUEUE_V2: usize = 5000;
+/// Tracks before the current one that a `hop/jam/1` window keeps (for `Prev`).
+pub const WINDOW_BEHIND: usize = 10;
 pub const MAX_ROOM_TITLE_CHARS: usize = 64;
 pub const MAX_TRACK_TITLE_CHARS: usize = 100;
 pub const MAX_ARTIST_CHARS: usize = 60;
@@ -143,6 +167,18 @@ pub struct Track {
     pub added_by: [u8; 32],
 }
 
+impl Track {
+    pub fn validate(&self) -> Result<(), ProtoError> {
+        if !video_id_ok(&self.video)
+            || !text_ok(&self.title, MAX_TRACK_TITLE_CHARS, true)
+            || !text_ok(&self.artist, MAX_ARTIST_CHARS, true)
+        {
+            return Err(ProtoError::Invalid("bad track".into()));
+        }
+        Ok(())
+    }
+}
+
 /// What members ask the host to do. Tracks are named by id, so a command
 /// still means the same thing after someone else reordered the queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,6 +211,17 @@ pub enum Command {
     /// is current, so every member reporting the same end advances once.
     Ended {
         item: u32,
+    },
+    /// `hop/jam/2` only (0.7): takes every track out of the queue except the
+    /// current one, which keeps playing.
+    Clear,
+    /// `hop/jam/2` only (0.7): puts the tracks after the current one (all of
+    /// them with none current) in this order, by id: a shuffle, drawn by the
+    /// sender. Ids that aren't there are skipped; tracks not named keep their
+    /// order after the named ones. The current track keeps playing. A member of
+    /// a 0.6 host sends the same as `Move`s.
+    Shuffle {
+        order: Vec<u32>,
     },
 }
 
@@ -237,25 +284,49 @@ impl JamState {
         match next {
             Some(id) => self.start(Some(id), true, now_ms),
             None => {
+                // The queue finished: stay on the last track, stopped at its end.
                 let cur = self.current;
                 self.start(cur, false, now_ms);
+                if let Some(t) = self.current_track() {
+                    self.position_ms = t.duration_ms as u64;
+                }
             }
         }
+    }
+
+    /// The queue played to its end: stopped at the end of the last track (a
+    /// track of unknown length can't tell, so it counts as paused).
+    pub fn finished(&self) -> bool {
+        !self.playing
+            && self
+                .current_index()
+                .is_some_and(|i| i + 1 == self.queue.len())
+            && self
+                .current_track()
+                .is_some_and(|t| t.duration_ms > 0 && self.position_ms >= t.duration_ms as u64)
     }
 
     /// Applies `cmd` from `by` at host time `now_ms`. Returns true (and bumps
     /// `rev`) if anything changed. Commands about unknown tracks change nothing.
     pub fn apply(&mut self, cmd: &Command, by: [u8; 32], now_ms: i64) -> bool {
+        self.apply_as(cmd, by, now_ms, true)
+    }
+
+    /// [`JamState::apply`], where `controls` says whether `by` controls the player
+    /// ([`Control::can_control`]): adding to an idle or finished queue starts playing
+    /// only for someone who does (anyone else just queues). Every phone in the room
+    /// knows the control setting, so all of them come to the same state.
+    pub fn apply_as(&mut self, cmd: &Command, by: [u8; 32], now_ms: i64, controls: bool) -> bool {
         let before = self.clone();
         let pos = self.position_at(now_ms);
         match cmd {
             Command::Add { tracks, next } => {
-                let room = MAX_QUEUE.saturating_sub(self.queue.len());
+                let room = MAX_QUEUE_V2.saturating_sub(self.queue.len());
                 let start_at = match (next, self.current_index()) {
                     (true, Some(i)) => i + 1,
                     _ => self.queue.len(),
                 };
-                let idle = self.current_index().is_none();
+                let idle = controls && (self.current_index().is_none() || self.finished());
                 let mut first = None;
                 let valid = tracks.iter().filter(|t| t.validate().is_ok()).take(room);
                 for (at, t) in (start_at..).zip(valid) {
@@ -305,7 +376,11 @@ impl JamState {
                 }
             }
             Command::Play => {
-                if self.current_index().is_none() {
+                if self.finished() {
+                    // Play again after the end: the last track from its start.
+                    let cur = self.current;
+                    self.start(cur, true, now_ms);
+                } else if self.current_index().is_none() {
                     let first = self.queue.first().map(|t| t.id);
                     self.start(first, true, now_ms);
                 } else if !self.playing {
@@ -348,9 +423,34 @@ impl JamState {
                 }
             }
             Command::Ended { item } => {
-                if self.current == Some(*item) {
+                if self.current == Some(*item) && !self.finished() {
+                    // The end of a track of unknown length tells its length: a finished
+                    // queue then shows as finished (stopped at the end).
+                    if let Some(i) = self.current_index()
+                        && i + 1 == self.queue.len()
+                        && self.queue[i].duration_ms == 0
+                        && pos > 0
+                    {
+                        self.queue[i].duration_ms = u32::try_from(pos).unwrap_or(u32::MAX);
+                    }
                     self.advance(now_ms);
                 }
+            }
+            Command::Clear => {
+                let cur = self.current;
+                self.queue.retain(|t| Some(t.id) == cur);
+            }
+            Command::Shuffle { order } => {
+                let start = self.current_index().map_or(0, |i| i + 1);
+                let mut rest = self.queue.split_off(start);
+                let mut placed = Vec::with_capacity(rest.len());
+                for id in order {
+                    if let Some(p) = rest.iter().position(|t| t.id == *id) {
+                        placed.push(rest.remove(p));
+                    }
+                }
+                self.queue.extend(placed);
+                self.queue.extend(rest);
             }
         }
         let changed = *self != before;
@@ -360,9 +460,15 @@ impl JamState {
         changed
     }
 
+    /// A state as it may travel in a `State` or `Welcome` (at most [`MAX_QUEUE`] tracks).
     pub fn validate(&self) -> Result<(), ProtoError> {
+        self.validate_up_to(MAX_QUEUE)
+    }
+
+    /// Consistency, with at most `max_queue` tracks.
+    pub fn validate_up_to(&self, max_queue: usize) -> Result<(), ProtoError> {
         let bad = |m: &str| Err(ProtoError::Invalid(m.into()));
-        if self.queue.len() > MAX_QUEUE {
+        if self.queue.len() > max_queue {
             return bad("queue too long");
         }
         let mut ids = std::collections::HashSet::new();
@@ -370,13 +476,7 @@ impl JamState {
             if !ids.insert(t.id) || t.id >= self.next_id {
                 return bad("bad track id");
             }
-            NewTrack {
-                video: t.video.clone(),
-                title: t.title.clone(),
-                artist: t.artist.clone(),
-                duration_ms: t.duration_ms,
-            }
-            .validate()?;
+            t.validate()?;
         }
         if let Some(c) = self.current
             && !ids.contains(&c)
@@ -390,8 +490,124 @@ impl JamState {
     }
 }
 
+impl JamState {
+    /// Where [`JamState::window`] starts in the queue: up to [`WINDOW_BEHIND`]
+    /// tracks before the current one, never so late that the window is short.
+    pub fn window_start(&self) -> usize {
+        let len = self.queue.len();
+        if len <= MAX_QUEUE {
+            return 0;
+        }
+        self.current_index()
+            .map_or(0, |i| i.saturating_sub(WINDOW_BEHIND))
+            .min(len - MAX_QUEUE)
+    }
+
+    /// The state for a `hop/jam/1` (0.6) member: at most [`MAX_QUEUE`] tracks
+    /// around the current one, everything else the same.
+    pub fn window(&self) -> JamState {
+        if self.queue.len() <= MAX_QUEUE {
+            return self.clone();
+        }
+        let start = self.window_start();
+        JamState {
+            queue: self.queue[start..start + MAX_QUEUE].to_vec(),
+            ..self.clone()
+        }
+    }
+
+    /// The whole state for a `hop/jam/2` member: a `State` when the queue fits
+    /// in one, else a [`Frame::Sync`] and [`Frame::Tracks`] of [`MAX_QUEUE`] each.
+    pub fn sync_frames(&self) -> Vec<Frame> {
+        if self.queue.len() <= MAX_QUEUE {
+            return vec![Frame::State(self.clone())];
+        }
+        let mut out = vec![Frame::Sync(SyncHead {
+            current: self.current,
+            playing: self.playing,
+            position_ms: self.position_ms,
+            at_ms: self.at_ms,
+            rev: self.rev,
+            next_id: self.next_id,
+            total: self.queue.len() as u32,
+        })];
+        out.extend(self.queue.chunks(MAX_QUEUE).map(|c| Frame::Tracks {
+            rev: self.rev,
+            tracks: c.to_vec(),
+        }));
+        out
+    }
+}
+
+/// The start of a whole state sent in parts: everything but the queue, and
+/// how many tracks follow in [`Frame::Tracks`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncHead {
+    pub current: Option<u32>,
+    pub playing: bool,
+    pub position_ms: u64,
+    pub at_ms: i64,
+    pub rev: u64,
+    pub next_id: u32,
+    pub total: u32,
+}
+
+/// Puts a [`Frame::Sync`] and its [`Frame::Tracks`] back together.
+#[derive(Debug, Default)]
+pub struct SyncAssembler {
+    head: Option<SyncHead>,
+    tracks: Vec<Track>,
+}
+
+impl SyncAssembler {
+    /// Starts over with `head` (dropping anything half received).
+    pub fn head(&mut self, head: SyncHead) {
+        self.head = Some(head);
+        self.tracks.clear();
+    }
+
+    /// Adds a part. The whole state once the last part is in (`Err` if it is
+    /// not consistent); `None` while more is due, or for a part of no sync in
+    /// progress (dropped).
+    pub fn tracks(&mut self, rev: u64, tracks: Vec<Track>) -> Option<Result<JamState, ProtoError>> {
+        let h = self.head.as_ref()?;
+        let total = h.total as usize;
+        if h.rev != rev || self.tracks.len() + tracks.len() > total {
+            self.head = None;
+            self.tracks.clear();
+            return Some(Err(ProtoError::Invalid("sync out of step".into())));
+        }
+        self.tracks.extend(tracks);
+        if self.tracks.len() < total {
+            return None;
+        }
+        let h = self.head.take()?;
+        let s = JamState {
+            queue: std::mem::take(&mut self.tracks),
+            current: h.current,
+            playing: h.playing,
+            position_ms: h.position_ms,
+            at_ms: h.at_ms,
+            rev: h.rev,
+            next_id: h.next_id,
+        };
+        Some(s.validate_up_to(MAX_QUEUE_V2).map(|_| s))
+    }
+
+    /// A sync is half received.
+    pub fn busy(&self) -> bool {
+        self.head.is_some()
+    }
+}
+
 impl Command {
     pub fn validate(&self) -> Result<(), ProtoError> {
+        if let Command::Shuffle { order } = self {
+            let mut seen = std::collections::HashSet::new();
+            if order.len() > MAX_QUEUE_V2 || !order.iter().all(|id| seen.insert(*id)) {
+                return Err(ProtoError::Invalid("bad order".into()));
+            }
+        }
         if let Command::Add { tracks, .. } = self {
             if tracks.is_empty() || tracks.len() > MAX_QUEUE {
                 return Err(ProtoError::Invalid("bad track list".into()));
@@ -542,6 +758,27 @@ pub enum Frame {
     },
     /// `hop/jam/2` only, from the host: who may control the player.
     Control(Control),
+    /// `hop/jam/2` only, from the host, after every change instead of `State`:
+    /// it applied `cmd` from `by` at its time `at_ms`, and the state is now at
+    /// `rev`. A member whose state is at `rev - 1` replays it
+    /// ([`JamState::apply`]); any other member asks for [`Frame::Resync`].
+    Applied {
+        cmd: Command,
+        by: [u8; 32],
+        at_ms: i64,
+        rev: u64,
+    },
+    /// `hop/jam/2` only, member → host: send me the whole state.
+    Resync,
+    /// `hop/jam/2` only, from the host: a whole state too long for a `State`.
+    /// [`Frame::Tracks`] with the same `rev` follow, in order, until `total`
+    /// tracks have come.
+    Sync(SyncHead),
+    /// `hop/jam/2` only, from the host: the next tracks of a [`Frame::Sync`].
+    Tracks {
+        rev: u64,
+        tracks: Vec<Track>,
+    },
 }
 
 fn members_ok(m: &[[u8; 32]]) -> bool {
@@ -581,6 +818,20 @@ impl Frame {
                 return bad("bad member list");
             }
             Frame::Control(c) => c.validate()?,
+            Frame::Applied { cmd, .. } => cmd.validate()?,
+            Frame::Sync(h) => {
+                if h.total as usize > MAX_QUEUE_V2 || (h.playing && h.current.is_none()) {
+                    return bad("bad sync");
+                }
+            }
+            Frame::Tracks { tracks, .. } => {
+                if tracks.is_empty() || tracks.len() > MAX_QUEUE {
+                    return bad("bad tracks");
+                }
+                for t in tracks {
+                    t.validate()?;
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -720,6 +971,49 @@ mod tests {
     }
 
     #[test]
+    fn adding_to_an_idle_or_finished_queue_plays_it_for_whoever_controls() {
+        let add_as = |s: &mut JamState, v: &str, next: bool, controls: bool, now: i64| {
+            s.apply_as(
+                &Command::Add {
+                    tracks: vec![nt(v)],
+                    next,
+                },
+                B,
+                now,
+                controls,
+            )
+        };
+        // Empty: someone without control only queues; with control it plays.
+        let mut s = JamState::default();
+        assert!(add_as(&mut s, "aaaaaaaaaaa", false, false, 0));
+        assert_eq!((s.current, s.playing), (None, false));
+        assert!(add_as(&mut s, "bbbbbbbbbbb", false, true, 10));
+        assert_eq!((s.current, s.playing), (Some(1), true));
+        // Played to the end: the next addition (or Play next) starts right away.
+        assert!(s.apply(&Command::Ended { item: 1 }, A, 200_010));
+        assert!(s.finished());
+        assert!(add_as(&mut s, "ccccccccccc", true, true, 300_000));
+        assert_eq!((s.current, s.playing), (Some(2), true));
+        assert_eq!(s.position_at(300_000), 0);
+        // Paused part-way through, adding only queues.
+        assert!(s.apply(&Command::Pause, A, 310_000));
+        assert!(add_as(&mut s, "ddddddddddd", false, true, 320_000));
+        assert_eq!((s.current, s.playing), (Some(2), false));
+        // A finished queue without control: queued after the end, nothing plays.
+        assert!(s.apply(&Command::Select { item: 3 }, A, 330_000));
+        assert!(s.apply(&Command::Ended { item: 3 }, A, 600_000));
+        assert!(add_as(&mut s, "eeeeeeeeeee", false, false, 610_000));
+        assert_eq!((s.current, s.playing), (Some(3), false));
+        // Play after the end plays the last track again.
+        let mut f = JamState::default();
+        add(&mut f, &["aaaaaaaaaaa"], 0);
+        assert!(f.apply(&Command::Ended { item: 0 }, A, 200_000));
+        assert!(f.apply(&Command::Play, A, 210_000));
+        assert_eq!((f.current, f.playing), (Some(0), true));
+        assert_eq!(f.position_at(210_000), 0);
+    }
+
+    #[test]
     fn next_prev_ended_and_select() {
         let mut s = JamState::default();
         add(&mut s, &["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"], 0);
@@ -736,12 +1030,31 @@ mod tests {
         assert!(s.apply(&Command::Prev, A, 40 + 10_000));
         assert_eq!(s.current, Some(1));
         assert_eq!(s.position_at(40 + 10_000), 0);
-        // The end of the last track stops at its start.
+        // The end of the last track stops at its end: the queue finished.
         s.apply(&Command::Select { item: 2 }, A, 50_000);
+        assert!(!s.finished());
         assert!(s.apply(&Command::Ended { item: 2 }, A, 60_000));
         assert_eq!(s.current, Some(2));
         assert!(!s.playing);
-        assert_eq!(s.position_at(70_000), 0);
+        assert!(s.finished());
+        assert_eq!(s.position_at(70_000), 200_000);
+        // A player parked at the end reports it again: nothing changes.
+        assert!(!s.apply(&Command::Ended { item: 2 }, B, 80_000));
+        // A track of unknown length learns it from its end, and the queue is finished.
+        let mut u = JamState::default();
+        let mut t = nt("aaaaaaaaaaa");
+        t.duration_ms = 0;
+        u.apply(
+            &Command::Add {
+                tracks: vec![t],
+                next: false,
+            },
+            A,
+            1_000,
+        );
+        assert!(u.apply(&Command::Ended { item: 0 }, A, 181_000));
+        assert_eq!(u.queue[0].duration_ms, 180_000);
+        assert!(u.finished());
         assert!(!s.apply(&Command::Select { item: 99 }, A, 1));
     }
 
@@ -777,33 +1090,219 @@ mod tests {
         assert_eq!(s.current, Some(4), "adding to a stopped room starts it");
     }
 
+    /// A queue of `n` tracks, the `cur`-th playing.
+    fn long(n: usize, cur: usize) -> JamState {
+        let mut s = JamState::default();
+        let mut left = n;
+        while left > 0 {
+            let k = left.min(MAX_QUEUE);
+            add(&mut s, &vec!["aaaaaaaaaaa"; k], 0);
+            left -= k;
+        }
+        s.apply(&Command::Select { item: cur as u32 }, A, 1);
+        s
+    }
+
     #[test]
     fn queue_is_capped() {
-        let mut s = JamState::default();
-        let many: Vec<NewTrack> = (0..MAX_QUEUE + 5).map(|_| nt("aaaaaaaaaaa")).collect();
-        s.apply(
-            &Command::Add {
-                tracks: many,
-                next: false,
-            },
-            A,
-            0,
-        );
-        assert_eq!(s.queue.len(), MAX_QUEUE);
+        let mut s = long(MAX_QUEUE_V2 - 3, 0);
+        assert_eq!(s.queue.len(), MAX_QUEUE_V2 - 3);
+        add(&mut s, &["bbbbbbbbbbb"; 5], 2);
+        assert_eq!(s.queue.len(), MAX_QUEUE_V2);
         assert!(!s.apply(
             &Command::Add {
                 tracks: vec![nt("bbbbbbbbbbb")],
                 next: false
             },
             A,
-            1
+            3
         ));
-        s.validate().unwrap();
+        s.validate_up_to(MAX_QUEUE_V2).unwrap();
+        assert!(s.validate().is_err(), "too long for one State");
+        // One Add carries at most MAX_QUEUE tracks.
+        let big = Command::Add {
+            tracks: vec![nt("aaaaaaaaaaa"); MAX_QUEUE + 1],
+            next: false,
+        };
+        assert!(big.validate().is_err());
+    }
+
+    #[test]
+    fn shuffle_reorders_what_comes_after_the_current_track() {
+        let mut s = JamState::default();
+        s.apply(
+            &Command::Add {
+                tracks: vec![nt("aaaaaaaaaaa"); 5],
+                next: false,
+            },
+            A,
+            1,
+        );
+        s.apply(&Command::Select { item: 1 }, A, 2);
+        let ids = |s: &JamState| s.queue.iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids(&s), [0, 1, 2, 3, 4]);
+        // Unknown and already-played ids are skipped; tracks not named keep their place after.
+        assert!(s.apply(
+            &Command::Shuffle {
+                order: vec![4, 99, 0, 2]
+            },
+            A,
+            3
+        ));
+        assert_eq!(ids(&s), [0, 1, 4, 2, 3]);
+        assert_eq!(s.current, Some(1));
+        assert!(s.playing, "the song plays on");
+        assert!(
+            !s.apply(
+                &Command::Shuffle {
+                    order: vec![4, 2, 3]
+                },
+                A,
+                4
+            ),
+            "same order: no change"
+        );
+        assert!(Command::Shuffle { order: vec![1, 1] }.validate().is_err());
+        let c = Control {
+            mode: ControlMode::HostOnly,
+            allowed: vec![],
+        };
+        assert!(!c.permits(&Command::Shuffle { order: vec![] }, &s, &B, &H));
+    }
+
+    #[test]
+    fn clear_keeps_only_the_current_track() {
+        let mut s = long(5, 2);
+        assert!(s.apply(&Command::Clear, A, 10));
+        assert_eq!(ids(&s), vec![2]);
+        assert_eq!(s.current, Some(2));
+        assert!(s.playing, "the current track keeps playing");
+        assert!(!s.apply(&Command::Clear, A, 11), "nothing left to clear");
+        // With nothing playing it empties the queue.
+        let mut idle = long(3, 0);
+        idle.current = None;
+        idle.playing = false;
+        assert!(idle.apply(&Command::Clear, A, 9));
+        assert!(idle.queue.is_empty());
+        idle.validate().unwrap();
+        // Only people with control may clear.
+        let c = Control {
+            mode: ControlMode::HostOnly,
+            allowed: vec![],
+        };
+        assert!(!c.permits(&Command::Clear, &s, &B, &H));
+        assert!(c.permits(&Command::Clear, &s, &H, &H));
+    }
+
+    #[test]
+    fn a_window_is_what_a_0_6_phone_accepts() {
+        // Short queues travel whole.
+        let s = long(MAX_QUEUE, 150);
+        assert_eq!(s.window(), s);
+        assert_eq!(s.window_start(), 0);
+        // Long ones: a few played tracks, the current one, and what comes next.
+        let s = long(3000, 1000);
+        let w = s.window();
+        assert_eq!(w.queue.len(), MAX_QUEUE);
+        assert_eq!(s.window_start(), 1000 - WINDOW_BEHIND);
+        assert_eq!(w.queue[WINDOW_BEHIND].id, 1000);
+        assert_eq!(w.current_index(), Some(WINDOW_BEHIND));
+        assert_eq!((w.rev, w.next_id, w.playing), (s.rev, s.next_id, s.playing));
+        Frame::State(w).encode().expect("a 0.6 phone takes it");
+        // Near either end the window stays full.
+        assert_eq!(long(3000, 3).window_start(), 0);
+        assert_eq!(long(3000, 2995).window_start(), 3000 - MAX_QUEUE);
+        let mut none = long(3000, 0);
+        none.current = None;
+        none.playing = false;
+        assert_eq!(none.window_start(), 0);
+        none.window().validate().unwrap();
+    }
+
+    #[test]
+    fn a_whole_long_queue_syncs_in_parts() {
+        let s = long(MAX_QUEUE_V2, 4321);
+        let frames = s.sync_frames();
+        assert_eq!(frames.len(), 1 + MAX_QUEUE_V2 / MAX_QUEUE);
+        let mut asm = SyncAssembler::default();
+        let mut out = None;
+        for f in frames {
+            let wire = f.encode().unwrap();
+            match Frame::decode(&wire[4..]).unwrap() {
+                Frame::Sync(h) => asm.head(h),
+                Frame::Tracks { rev, tracks } => {
+                    assert!(out.is_none());
+                    out = asm.tracks(rev, tracks);
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(out.unwrap().unwrap(), s);
+        assert!(!asm.busy());
+        // A short queue is one State.
+        let short = long(3, 1);
+        assert_eq!(short.sync_frames(), vec![Frame::State(short.clone())]);
+        // Parts of another sync, or too many, are refused; stray parts dropped.
+        let parts = long(450, 0).sync_frames();
+        let (Frame::Sync(h), Frame::Tracks { rev, tracks }) = (&parts[0], &parts[1]) else {
+            panic!()
+        };
+        let mut asm = SyncAssembler::default();
+        assert!(asm.tracks(*rev, tracks.clone()).is_none(), "no sync going");
+        asm.head(h.clone());
+        assert!(asm.tracks(rev + 1, tracks.clone()).unwrap().is_err());
+        asm.head(h.clone());
+        assert!(asm.tracks(*rev, tracks.clone()).is_none());
+        assert!(asm.tracks(*rev, tracks.clone()).is_none());
+        assert!(
+            asm.tracks(*rev, tracks.clone()).unwrap().is_err(),
+            "450 + 150 too many"
+        );
+    }
+
+    #[test]
+    fn members_replaying_applied_commands_stay_in_step() {
+        let mut host = long(600, 10);
+        let mut member = host.clone();
+        let cmds = [
+            Command::Add {
+                tracks: vec![nt("bbbbbbbbbbb"); 50],
+                next: true,
+            },
+            Command::Move { item: 3, to: 590 },
+            Command::Remove { item: 11 },
+            Command::Seek { position_ms: 9000 },
+            Command::Clear,
+        ];
+        for (i, cmd) in cmds.iter().enumerate() {
+            let at = 100 + i as i64;
+            assert!(host.apply(cmd, B, at));
+            let f = Frame::Applied {
+                cmd: cmd.clone(),
+                by: B,
+                at_ms: at,
+                rev: host.rev,
+            };
+            let wire = f.encode().unwrap();
+            let Frame::Applied {
+                cmd,
+                by,
+                at_ms,
+                rev,
+            } = Frame::decode(&wire[4..]).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(member.rev + 1, rev);
+            member.apply(&cmd, by, at_ms);
+            assert_eq!(member, host);
+        }
     }
 
     fn sample_frames() -> Vec<Frame> {
         let mut s = JamState::default();
         add(&mut s, &["aaaaaaaaaaa", "bbbbbbbbbbb"], 1);
+        let s2 = s.clone();
         let line = ChatLine {
             id: 7,
             from: B,
@@ -850,6 +1349,26 @@ mod tests {
                 mode: ControlMode::Chosen,
                 allowed: vec![B],
             }),
+            Frame::Applied {
+                cmd: Command::Clear,
+                by: B,
+                at_ms: 9,
+                rev: 4,
+            },
+            Frame::Resync,
+            Frame::Sync(SyncHead {
+                current: Some(1),
+                playing: true,
+                position_ms: 5,
+                at_ms: 6,
+                rev: 7,
+                next_id: 2,
+                total: 2,
+            }),
+            Frame::Tracks {
+                rev: 7,
+                tracks: s2.queue.clone(),
+            },
         ]
     }
 
@@ -959,6 +1478,59 @@ mod tests {
             chat,
         });
         assert!(w.encode().unwrap().len() <= MAX_FRAME + 4);
+    }
+
+    #[test]
+    fn full_parts_and_adds_fit() {
+        let big = NewTrack {
+            video: "aaaaaaaaaaa".into(),
+            title: "\u{1F3B6}".repeat(MAX_TRACK_TITLE_CHARS),
+            artist: "\u{1F3B6}".repeat(MAX_ARTIST_CHARS),
+            duration_ms: u32::MAX,
+        };
+        let add = Command::Add {
+            tracks: vec![big.clone(); MAX_QUEUE],
+            next: true,
+        };
+        let applied = Frame::Applied {
+            cmd: add.clone(),
+            by: A,
+            at_ms: i64::MAX,
+            rev: u64::MAX,
+        };
+        assert!(applied.encode().unwrap().len() <= MAX_FRAME + 4);
+        let mut s = JamState {
+            next_id: u32::MAX - 1,
+            ..Default::default()
+        };
+        s.apply(&add, A, 0);
+        s.apply(&add, A, 0);
+        let tracks = Frame::Tracks {
+            rev: u64::MAX,
+            tracks: s.queue[..MAX_QUEUE].to_vec(),
+        };
+        assert!(tracks.encode().unwrap().len() <= MAX_FRAME + 4);
+        assert!(
+            Frame::Tracks {
+                rev: 1,
+                tracks: vec![]
+            }
+            .encode()
+            .is_err()
+        );
+        assert!(
+            Frame::Sync(SyncHead {
+                current: None,
+                playing: true,
+                position_ms: 0,
+                at_ms: 0,
+                rev: 0,
+                next_id: 0,
+                total: 1,
+            })
+            .encode()
+            .is_err()
+        );
     }
 
     const H: [u8; 32] = [9; 32];
@@ -1100,7 +1672,7 @@ mod tests {
         }
 
         #[test]
-        fn mutated_frames_never_panic(pick in 0usize..16, flips in proptest::collection::vec((any::<usize>(), any::<u8>()), 1..6)) {
+        fn mutated_frames_never_panic(pick in 0usize..20, flips in proptest::collection::vec((any::<usize>(), any::<u8>()), 1..6)) {
             let frames = sample_frames();
             let mut body = frames[pick % frames.len()].encode().unwrap()[4..].to_vec();
             for (p, v) in flips {
@@ -1129,13 +1701,15 @@ mod tests {
                     6 => Command::Seek { position_ms: ms },
                     7 => Command::Next,
                     8 => Command::Prev,
+                    9 if flag && item == 0 => Command::Clear,
+                    9 if flag && item == 1 => Command::Shuffle { order: (0..(ms % 9) as u32).rev().collect() },
                     _ => Command::Ended { item },
                 };
                 let rev = s.rev;
                 let changed = s.apply(&c, A, now);
                 prop_assert_eq!(s.rev, if changed { rev + 1 } else { rev });
-                prop_assert!(s.validate().is_ok());
-                prop_assert!(Frame::State(s.clone()).encode().is_ok());
+                prop_assert!(s.validate_up_to(MAX_QUEUE_V2).is_ok());
+                prop_assert!(Frame::State(s.window()).encode().is_ok());
             }
         }
     }

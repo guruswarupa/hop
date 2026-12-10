@@ -288,6 +288,7 @@ internal fun rememberSettingsGates(isDemo: Boolean): Set<SettingsGate> = remembe
         if (Build.VERSION.SDK_INT >= 34) add(SettingsGate.Api34)
         if (BuildConfig.DEMO_AVAILABLE) add(SettingsGate.DemoBuild)
         if (isDemo) add(SettingsGate.DemoOn)
+        if (social.hop.Edition.jamBackgroundPlay) add(SettingsGate.JamBackground)
     }
 }
 
@@ -342,6 +343,11 @@ private fun SettingsSearchField(value: String, onValue: (String) -> Unit) {
 
 internal const val REPO_URL = "https://github.com/nareshkarthigeyan/hop"
 internal const val RUN_A_PUB_URL = "https://github.com/nareshkarthigeyan/hop/blob/main/docs/RUN_A_PUB.md"
+// About & support links.
+internal const val SUPPORT_URL = "https://github.com/nareshkarthigeyan/hop/issues"
+internal const val WEBSITE_URL = "https://hop.nareshkarthigeyan.com"
+internal const val PRIVACY_URL = "https://hop.nareshkarthigeyan.com/privacy"
+internal const val LICENCE_URL = "https://github.com/nareshkarthigeyan/hop/blob/main/LICENSE"
 
 internal fun openLink(context: Context, url: String) {
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }

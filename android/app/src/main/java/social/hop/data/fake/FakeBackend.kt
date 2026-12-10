@@ -116,6 +116,8 @@ class FakeBackend(
     private val users = LinkedHashMap<FeedId, UserRec>()
     private val slugs = HashMap<String, FeedId>()
     private val follows = HashMap<FeedId, MutableSet<FeedId>>()
+    /** account: who joined through whose invite (acceptor to inviter and when); the first one counts. */
+    private val joinedVia = HashMap<FeedId, Pair<FeedId, Long>>()
     private val blocked = HashSet<FeedId>()
     /** Posts their author archived: gone from every list but the author's own archive. */
     private val archivedIds = LinkedHashSet<MsgId>()
@@ -381,6 +383,33 @@ class FakeBackend(
 
     override suspend fun exportMnemonic(): String = io { requireMe(); mnemonic!! }
 
+    // account: delete account. Withdraws my posts, reposts, likes, profile and follows the way
+    // the core does, then forgets the identity (the demo network keeps everyone else).
+    override suspend fun deleteAccount(words: String, waitSecs: Int): social.hop.data.model.AccountDeletion {
+        val done = io {
+            val m = requireMe()
+            if (social.hop.data.model.BackupWords.normalise(words) != mnemonic) {
+                throw HopException.Invalid("Those aren't the backup words of this account.")
+            }
+            var deleted = 0
+            for (p in posts) if (p.author == m && p.text != null) { p.text = null; deleted++ }
+            deleted += reposts.count { it.by == m }
+            reposts.removeAll { it.by == m }
+            val liked = likes.count { it.by == m }
+            likes.removeAll { it.by == m }
+            val following = follows[m].orEmpty().filter { it != m }
+            follows[m]?.clear()
+            users[m]?.let { it.displayName = null; it.bio = null; it.avatar = null }
+            me = null
+            mnemonic = null
+            online = false
+            social.hop.data.model.AccountDeletion(deleted, liked, following.size, peersReached = following.size, wiped = true)
+        }
+        emit(HopEvent.TimelineChanged)
+        emit(HopEvent.StatusChanged)
+        return done
+    }
+
     // ---- Writing ----------------------------------------------------------------
 
     override suspend fun post(text: String, replyTo: MsgId?, quote: MsgId?): Post {
@@ -441,7 +470,7 @@ class FakeBackend(
     override suspend fun follow(feed: FeedId) {
         io {
             val m = requireMe()
-            if (feed == m) throw HopException.Invalid("You can't follow yourself")
+            if (feed == m) throw HopException.Invalid("You can't add yourself as a friend")
             if (feed !in users) throw HopException.NotFound()
             blocked.remove(feed)
             if (follows.getValue(m).add(feed)) followTs[m to feed] = clock()
@@ -843,6 +872,7 @@ class FakeBackend(
             val pick = candidates.firstOrNull { it !in follows.getValue(m) } ?: candidates.first()
             follows.getValue(m).add(pick)
             follows.getValue(pick).add(m)
+            joinedVia.putIfAbsent(m, pick to clock())
             blocked.remove(pick)
             notifs += NotifRec(nextId("n"), NotificationKind.InviteAccepted, pick, null, clock())
             profileLocked(pick)
@@ -2162,10 +2192,11 @@ class FakeBackend(
         io {
             val j = jam ?: throw HopException.Invalid("You're not in a Jam")
             val m = requireMe()
-            val ok = social.hop.data.model.JamControl.canControl(j.control, j.controllers, m, j.host) ||
+            val controls = social.hop.data.model.JamControl.canControl(j.control, j.controllers, m, j.host)
+            val ok = controls ||
                 social.hop.data.model.JamControl.allowedWithoutControl(command, j.queue.current) { id -> j.queue.tracks.any { it.id == id && it.addedBy == m } }
             if (!ok) throw HopException.Invalid("Only people with control can do that")
-            j.queue = j.queue.apply(command, m, clock())
+            j.queue = j.queue.apply(command, m, clock(), controls)
         }
         synchronized(lock) { emitJamLocked() }
     }
@@ -2376,6 +2407,11 @@ class FakeBackend(
         for (other in follows[feed].orEmpty()) {
             if (other != feed && follows[other]?.contains(feed) == true) {
                 acts += FakeKarma.Act(social.hop.data.model.KarmaKind.Friend, baseTs - DAY, "f$other")
+            }
+        }
+        for ((acceptor, via) in joinedVia) {
+            if (via.first == feed && acceptor in follows[feed].orEmpty() && follows[acceptor]?.contains(feed) == true) {
+                acts += FakeKarma.Act(social.hop.data.model.KarmaKind.InvitedFriend, via.second, "i$acceptor")
             }
         }
         val u = users.getValue(feed)

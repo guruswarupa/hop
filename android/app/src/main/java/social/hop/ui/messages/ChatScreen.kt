@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -74,6 +73,7 @@ import social.hop.ui.components.Hairline
 import social.hop.ui.components.HopIconButton
 import social.hop.ui.components.HopIcons
 import social.hop.ui.components.LocalNow
+import social.hop.ui.components.opensProfile
 import social.hop.ui.compose.MentionSuggest
 import social.hop.ui.compose.MentionSuggestions
 import social.hop.ui.theme.HopTheme
@@ -119,19 +119,21 @@ fun ChatScreen(feed: String) {
     val nav = LocalNavigator.current
     val c = HopTheme.colors
 
-    Column(Modifier.fillMaxSize().background(c.background).imePadding()) {
-        val startCall = social.hop.ui.call.rememberCallStarter()
+    val startCall = social.hop.ui.call.rememberCallStarter()
+    ChatScaffold(header = {
         if (ts.searchOpen) {
             ChatSearchBar(ts, thread::onQuery, onOlder = { thread.step(older = true) }, onNewer = { thread.step(older = false) }, onClose = thread::closeSearch)
         } else {
             ChatHeader(
                 state.peer,
+                typing = ts.typing.isNotEmpty(),
                 onBack = nav::back,
                 onProfile = { state.peer?.let { nav.profile(it.feed) } },
                 onCall = { video -> state.peer?.let { startCall(it, video) } },
                 onSearch = thread::openSearch,
             )
         }
+    }) {
         if (state.loading || ts.loading) {
             Box(Modifier.weight(1f)) { CenteredLoader() }
         } else {
@@ -148,28 +150,37 @@ fun ChatScreen(feed: String) {
 }
 
 @Composable
-private fun ChatHeader(peer: Profile?, onBack: () -> Unit, onProfile: () -> Unit, onCall: (Boolean) -> Unit, onSearch: () -> Unit) {
+private fun ChatHeader(peer: Profile?, typing: Boolean, onBack: () -> Unit, onProfile: () -> Unit, onCall: (Boolean) -> Unit, onSearch: () -> Unit) {
     val c = HopTheme.colors
     Column(Modifier.background(c.background).windowInsetsPadding(WindowInsets.statusBars)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             HopIconButton(HopIcons.Back, "Back", onBack)
             if (peer != null) {
+                // The person opens their profile (36dp tall, reaching into the bar's padding to 48dp).
                 Row(
-                    Modifier.weight(1f).clickable(remember { MutableInteractionSource() }, null, onClick = onProfile),
+                    Modifier
+                        .weight(1f)
+                        .opensProfile(peer, outsetTop = 6.dp, outsetBottom = 6.dp, onOpen = onProfile)
+                        .testTag("chat-peer"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Avatar(peer, 32.dp)
                     Spacer(Modifier.width(10.dp))
                     Column {
-                        Text(peer.name, style = HopTheme.type.headline, color = c.text, maxLines = 1)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(HopIcons.Lock, null, Modifier.size(11.dp), tint = c.secondary)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Private to you two", style = HopTheme.type.caption, color = c.secondary)
+                        Text(peer.name, style = HopTheme.type.headline, color = c.text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        // chat: "typing…" while they type (and I have the setting on).
+                        if (typing) {
+                            Text(social.hop.data.ChatTyping.label(listOf(peer.name), group = false)!!, style = HopTheme.type.caption, color = c.accentText, maxLines = 1, modifier = Modifier.testTag("chat-typing"))
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(HopIcons.Lock, null, Modifier.size(11.dp), tint = c.secondary)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Private to you two", style = HopTheme.type.caption, color = c.secondary, maxLines = 1)
+                            }
                         }
                     }
                 }
-                HopIconButton(HopIcons.Search, "Search this chat", onSearch, modifier = Modifier.testTag("chat-search"))
+                ChatMoreButton(peer.feed, onSearch)
                 if (peer.reachable && !peer.blocked) {
                     social.hop.ui.jam.JamHeaderButton(peer.feed, Modifier.testTag("chat-jam-top"))
                     HopIconButton(HopIcons.Phone, "Voice call", { onCall(false) }, modifier = Modifier.testTag("chat-call"))

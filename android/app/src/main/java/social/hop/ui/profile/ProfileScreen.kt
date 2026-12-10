@@ -93,9 +93,9 @@ import social.hop.ui.theme.Space
 import social.hop.util.Format
 import social.hop.util.rememberHaptics
 
-/** Posts is the first tab, so a profile opens on Posts. Then Media (the grid), Replies, Likes. */
-private const val POSTS_TAB = 0
-private const val MEDIA_TAB = 1
+/** The lists behind the tabs ([ProfileTabs]); the owner can put Media first ([ProfileLayout]). */
+private const val POSTS_TAB = ProfileTabs.POSTS
+private const val MEDIA_TAB = ProfileTabs.MEDIA
 
 data class ProfileState(
     val profile: Profile? = null,
@@ -117,10 +117,10 @@ class ProfileViewModel(container: AppContainer, private val feedArg: String?) : 
     val state = _state.asStateFlow()
     private var feed: String? = feedArg
 
-    /** Posts only: photos have their own tab (Media) and are not listed here. */
+    /** Posts: everything but media (see [isProfilePost]); media has its own tab. */
     val posts = PostPager(viewModelScope) { l, b ->
         val f = requireFeed()
-        loadFiltered(l, b, { n, before -> backend.postsBy(f, n, before) }) { !it.isPhoto }
+        loadFiltered(l, b, { n, before -> backend.postsBy(f, n, before) }) { it.isProfilePost() }
     }
 
     private val _archivedView = MutableStateFlow(false)
@@ -130,6 +130,11 @@ class ProfileViewModel(container: AppContainer, private val feedArg: String?) : 
     private val _gridStyle = MutableStateFlow<PhotoGridStyle?>(null)
     /** Someone else's profile: the grid layout they chose (null until known, then their choice or the default). */
     val ownerGridStyle = _gridStyle.asStateFlow()
+    private val _layout = MutableStateFlow(ProfileLayout())
+    /** The owner's published layout (tab order, hidden tabs); for my own profile, mine. */
+    val layout = _layout.asStateFlow()
+    /** My own profile: the layout code I last published (null: none, or not read yet). */
+    private var published: Int? = null
     /** My own profile: whether my layout was checked against what I published, once. */
     private var gridSynced = false
 
@@ -151,19 +156,18 @@ class ProfileViewModel(container: AppContainer, private val feedArg: String?) : 
     val choices = _choices.asStateFlow()
 
     /**
-     * Their own posts that carry images, for the grid. The archive view (mine only) lists the
-     * photos I archived instead; the ordinary lists never include them.
+     * Their media (shared with the media flow, not quietly), for the grid. The archive view (mine only) lists
+     * what I archived instead; the ordinary lists never include it.
      */
     val photos = PostPager(viewModelScope) { l, b ->
         val f = requireFeed()
         // Read once per load: a selection changing mid-scan must not mix two sources in one page.
         val album = _album.value
-        val archived = _archivedView.value
-        loadMediaPage(f, l, b) { n, before ->
-            when {
-                archived -> backend.archivedPosts(n, before)
-                album != null -> backend.albumPhotos(f, album, n, before)
-                else -> backend.postsBy(f, n, before)
+        if (_archivedView.value) {
+            loadArchivePage(f, l, b) { n, before -> backend.archivedPosts(n, before) }
+        } else {
+            loadMediaPage(f, l, b) { n, before ->
+                if (album != null) backend.albumPhotos(f, album, n, before) else backend.postsBy(f, n, before)
             }
         }
     }
@@ -267,16 +271,25 @@ class ProfileViewModel(container: AppContainer, private val feedArg: String?) : 
      * see differs from it (a layout chosen before the layout was shared).
      */
     private suspend fun syncGridStyle(p: Profile) {
+        val read = runCatching { backend.profileGrid(p.feed) }
         if (!p.isMe) {
-            val code = runCatching { backend.profileGrid(p.feed) }.getOrNull()
-            _gridStyle.value = PhotoGridStyle.fromCode(code)
+            val l = ProfileLayout.fromCode(read.getOrNull())
+            _gridStyle.value = l.grid
+            _layout.value = l
             return
+        }
+        read.onSuccess { code ->
+            published = code
+            _layout.value = ProfileLayout.fromCode(code)
         }
         if (gridSynced) return
         gridSynced = true
         val mine = runCatching { container.prefs.settings.first().photoGrid }.getOrDefault(container.photoGrid.value)
-        runCatching { backend.profileGrid(p.feed) }.onSuccess { published ->
-            if (GridSync.needsPublish(published, mine)) runCatching { backend.setProfileGrid(mine.code) }
+        read.onSuccess { code ->
+            if (GridSync.needsPublish(code, mine)) {
+                val next = ProfileLayout.withGrid(code, mine)
+                runCatching { backend.setProfileGrid(next) }.onSuccess { published = next }
+            }
         }
     }
 
@@ -296,7 +309,7 @@ class ProfileViewModel(container: AppContainer, private val feedArg: String?) : 
                 .onSuccess {
                     photos.retry()
                     refreshAlbums()
-                    container.toast(if (album == null) "Removed from the album" else "Added to $album")
+                    container.toast(albumTitle(album)?.let { "Added to $it" } ?: if (album == null) "Removed from the album" else "Added to the album")
                 }
                 .onFailure { e -> container.toast(e.friendly()) }
         }
@@ -307,8 +320,8 @@ class ProfileViewModel(container: AppContainer, private val feedArg: String?) : 
         val f = feed ?: return
         _choices.value = null
         viewModelScope.launch {
-            // Only posts shared as photos can go in albums.
-            _choices.value = runCatching { loadPhotoPage(f, 60, null) { n, before -> backend.postsBy(f, n, before) } }.getOrDefault(emptyList())
+            // Only media (shared with the media flow, not quietly) can go in albums: albums are pages of Media.
+            _choices.value = runCatching { loadMediaPage(f, 60, null) { n, before -> backend.postsBy(f, n, before) } }.getOrDefault(emptyList())
         }
     }
 
@@ -325,9 +338,9 @@ class ProfileViewModel(container: AppContainer, private val feedArg: String?) : 
                         _archivedView.value = false
                         _album.value = name
                         photos.retry()
-                        container.toast("Album “$name” created")
+                        container.toast(albumTitle(name)?.let { "Album “$it” created" } ?: "Album created")
                     } else {
-                        container.toast("Media you add to “$name” will show as an album")
+                        container.toast(albumTitle(name)?.let { "Media you add to “$it” will show as an album" } ?: "An album shows once it has media in it")
                     }
                 }
                 .onFailure { e -> container.toast(e.friendly()) }
@@ -342,7 +355,7 @@ class ProfileViewModel(container: AppContainer, private val feedArg: String?) : 
                     if (_defaultAlbum.value == from) _defaultAlbum.value = to
                     refreshAlbums()
                     photos.retry()
-                    container.toast("Renamed to “$to”")
+                    container.toast(albumTitle(to)?.let { "Renamed to “$it”" } ?: "The album has no name now")
                 }
                 .onFailure { e -> container.toast(e.friendly()) }
         }
@@ -354,7 +367,13 @@ class ProfileViewModel(container: AppContainer, private val feedArg: String?) : 
             runCatching { backend.setDefaultAlbum(name) }
                 .onSuccess {
                     _defaultAlbum.value = name
-                    container.toast(if (name != null) "Others now see “$name” first" else "Others now see all your media first")
+                    container.toast(
+                        when {
+                            name == null -> "Others now see all your media first"
+                            albumTitle(name) == null -> "Others now see this album first"
+                            else -> "Others now see “$name” first"
+                        },
+                    )
                 }
                 .onFailure { e -> container.toast(e.friendly()) }
         }
@@ -377,8 +396,31 @@ class ProfileViewModel(container: AppContainer, private val feedArg: String?) : 
     fun setGridStyle(style: PhotoGridStyle) {
         viewModelScope.launch {
             container.prefs.setPhotoGrid(style)
-            runCatching { backend.setProfileGrid(style.code) }
+            // The flags (tab order, hidden tabs) share the code: keep them.
+            val next = ProfileLayout.withGrid(published, style)
+            runCatching { backend.setProfileGrid(next) }
+                .onSuccess { published = next }
                 .onFailure { container.toast("Saved here. Others will see the new layout once Hop is running.") }
+        }
+    }
+
+    /** My profile: Media before Posts, for me and everyone who opens it. */
+    fun setMediaFirst(on: Boolean) = setLayoutFlag(ProfileLayout.MEDIA_FIRST, on) { it.copy(mediaFirst = on) }
+
+    /** My profile: hide the Likes and Replies tabs from others (I still see them). */
+    fun setHideActivity(on: Boolean) = setLayoutFlag(ProfileLayout.HIDE_ACTIVITY, on) { it.copy(hideActivity = on) }
+
+    private fun setLayoutFlag(flag: Int, on: Boolean, change: (ProfileLayout) -> ProfileLayout) {
+        val before = _layout.value
+        _layout.value = change(before)
+        viewModelScope.launch {
+            val next = ProfileLayout.withFlag(published, container.photoGrid.value, flag, on)
+            runCatching { backend.setProfileGrid(next) }
+                .onSuccess { published = next }
+                .onFailure { e ->
+                    _layout.value = before
+                    container.toast(e.friendly())
+                }
         }
     }
 
@@ -478,7 +520,13 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
     val state by vm.state.collectAsStateWithLifecycle()
     val nav = LocalNavigator.current
     val actions = rememberPostActions(vm)
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // The tabs in the order the owner chose (Media first, Likes and Replies hidden from others): known before the
+    // profile shows, so it opens on the right one. Until you pick a tab, the first one shows.
+    val layout by vm.layout.collectAsStateWithLifecycle()
+    val visibleTabs = remember(layout, state.profile?.isMe) { layout.tabs(isOwner = state.profile?.isMe != false) }
+    var pickedTab by rememberSaveable { mutableStateOf<Int?>(null) }
+    val tab = ProfileTabs.shown(pickedTab, visibleTabs)
+    var profileOptions by remember { mutableStateOf(false) }
     val pager = vm.tabPager(tab)
     val pagedRaw by pager.state.collectAsStateWithLifecycle()
     // On a tab switch the collected state keeps the previous tab's list for a frame,
@@ -510,6 +558,16 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
     var deleteConfirm by remember { mutableStateOf<Post?>(null) }
     // Whatever tab is showing (also after the screen is recreated) needs its list started.
     androidx.compose.runtime.LaunchedEffect(tab, state.profile?.feed) { if (state.profile != null) vm.startTab(tab) }
+    // The tabs share one list (the header scrolls with every tab). Switching tabs while scrolled past the header
+    // kept the old tab's scroll position, so the new tab opened somewhere in its middle or clamped at its end.
+    // Start it at its top instead, right under the pinned tab row.
+    var shownTab by remember { mutableIntStateOf(tab) }
+    androidx.compose.runtime.LaunchedEffect(tab) {
+        if (tab != shownTab) {
+            shownTab = tab
+            if (list.firstVisibleItemIndex >= 1) list.scrollToItem(1)
+        }
+    }
 
     // Swiping onto the Profile tab opens Posts; the bar opens the tab you last picked here.
     val swipeState = social.hop.ui.common.LocalAppContainer.current.tabSwipe
@@ -517,16 +575,29 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
         if (isTab) {
             swipeState.profileTab.collect { t ->
                 if (t != null) {
-                    if (tab != t) {
-                        tab = t
-                        vm.startTab(t)
-                    }
+                    // [t] is a position in the tab row: 0 is whichever tab comes first.
+                    pickedTab = if (t == 0) null else visibleTabs.getOrNull(t)
                     swipeState.profileTab.value = null
                 }
             }
         }
     }
-    Column(Modifier.fillMaxSize().background(c.background).then(if (isTab) Modifier.tabSwipe(Routes.ME) else Modifier)) {
+    // A tapped grid tile opens the media as a feed, starting at that tile (its row key; null: the grid shows).
+    var feedAt by rememberSaveable { mutableStateOf<String?>(null) }
+    val mediaState by vm.photos.state.collectAsStateWithLifecycle()
+    val feedFrom = feedAt
+    if (feedFrom != null && state.profile != null) {
+        ProfileMediaFeed(
+            title = if (archivedView) "Archived" else state.profile?.name,
+            state = mediaState,
+            startKey = feedFrom,
+            actions = actions,
+            onBack = { feedAt = null },
+            onRefresh = vm.photos::refresh,
+            onLoadMore = vm.photos::loadMore,
+            onRetry = vm.photos::retry,
+        )
+    } else Column(Modifier.fillMaxSize().background(c.background).then(if (isTab) Modifier.tabSwipe(Routes.ME) else Modifier)) {
         val p = state.profile
         HopTopBar(
             title = if (list.firstVisibleItemIndex > 0) p?.name else null,
@@ -534,7 +605,8 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
             showDivider = list.firstVisibleItemIndex > 0,
             actions = {
                 if (p?.isMe == true) {
-                    HopIconButton(HopIcons.Qr, "Invite", { nav.go(Routes.INVITE) })
+                    HopIconButton(HopIcons.PersonAdd, "Invite a friend", { nav.go(Routes.INVITE) }, modifier = Modifier.testTag("profile-invite"))
+                    HopIconButton(HopIcons.More, "Profile options", { profileOptions = true }, modifier = Modifier.testTag("profile-options"))
                     Box {
                         HopIconButton(HopIcons.Settings, "Settings", { nav.go(Routes.SETTINGS) }, modifier = Modifier.testTag("open-settings"))
                         social.hop.ui.update.UpdateDot(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp))
@@ -597,7 +669,7 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
                 gridRow = { row ->
                     PhotoGridRow(
                         row, gridStyle,
-                        onOpen = { nav.thread(it.id) },
+                        onOpen = { feedAt = it.rowKey },
                         onManage = if (p.isMe) ({ post -> manage = post }) else null,
                         onLike = if (archivedView) null else actions.like,
                     )
@@ -620,7 +692,16 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
                         )
                     }
                     stickyHeader("tabs") {
-                        HopTabs(listOf("Posts", "Media", "Replies", "Likes"), tab, onSelect = { haptics.select(); if (isTab) swipeState.pick(Routes.ME, it); tab = it; vm.startTab(it) })
+                        HopTabs(
+                            visibleTabs.map { ProfileTabs.TITLES[it] },
+                            visibleTabs.indexOf(tab).coerceAtLeast(0),
+                            onSelect = { i ->
+                                haptics.select()
+                                if (isTab) swipeState.pick(Routes.ME, i)
+                                pickedTab = visibleTabs[i]
+                                vm.startTab(visibleTabs[i])
+                            },
+                        )
                     }
                     if (swipePages) {
                         // The album's name shows only on an album page; "All" has no title. Dots show how many pages there are.
@@ -703,7 +784,7 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
                         body = when (tab) {
                             MEDIA_TAB -> when {
                                 archivedView -> "Posts you archive wait here. Updated Hop apps hide them from your profile; older apps, and copies people already have, may still show them."
-                                p.isMe -> "Photos you share, and posts with pictures, show up here as a grid. They travel to your followers as their phones meet yours."
+                                p.isMe -> "What you share as media shows up here as a grid. Posts with pictures, and media shared quietly, stay under Posts."
                                 else -> "$who shared any media that has reached your phone."
                             }
                             POSTS_TAB -> if (p.isMe) "Your first post will travel to your followers the next time their phones meet yours." else "$who posted anything that has reached your phone."
@@ -718,13 +799,28 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
         }
     }
 
+    if (profileOptions) {
+        ProfileOptionsSheet(
+            layout = layout,
+            onDismiss = { profileOptions = false },
+            onMediaFirst = { haptics.select(); vm.setMediaFirst(it) },
+            onHideActivity = { haptics.select(); vm.setHideActivity(it) },
+        )
+    }
     manage?.let { post ->
         HopSheet({ manage = null }, tag = "photo-manage") {
             Text(if (archivedView) "Archived post" else "Your post", style = HopTheme.type.title, color = c.text)
             Spacer(Modifier.height(Space.m))
             // Albums hold posts shared as media; a text post with pictures can't go in one.
             if (!archivedView && post.isPhoto) {
-                ManageRow(if (post.album != null) "Album: ${post.album}" else "Add to album", "album-photo") { manage = null; pickAlbumFor = post }
+                ManageRow(
+                    when {
+                        post.album == null -> "Add to album"
+                        albumTitle(post.album) == null -> "Change album"
+                        else -> "Album: ${post.album}"
+                    },
+                    "album-photo",
+                ) { manage = null; pickAlbumFor = post }
                 Hairline()
             }
             ManageRow(if (archivedView) "Put back on profile" else "Archive", "archive-photo") {
@@ -737,7 +833,11 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
         }
     }
     if (newAlbum) {
-        AlbumNameDialog("New album", "", "Next", onDismiss = { newAlbum = false }) { name -> newAlbum = false; chooseFor = name; vm.loadChoices() }
+        AlbumNameDialog("New album", null, "Next", onDismiss = { newAlbum = false }) { name ->
+            newAlbum = false
+            chooseFor = name ?: nextUnnamedAlbum(albums.map { it.name })
+            vm.loadChoices()
+        }
     }
     chooseFor?.let { name ->
         AlbumPhotoChooser(name, choices, onDismiss = { chooseFor = null; vm.clearChoices() }) { picked ->
@@ -750,19 +850,25 @@ fun ProfileScreen(feed: String?, sharedKey: String?, isTab: Boolean = false) {
         AlbumPickerSheet(post, albums, onDismiss = { pickAlbumFor = null }, onPick = { pickAlbumFor = null; vm.setAlbum(post, it) }, onNew = { pickAlbumFor = null; newAlbumFor = post })
     }
     newAlbumFor?.let { post ->
-        AlbumNameDialog("New album", "", "Add", onDismiss = { newAlbumFor = null }) { name -> newAlbumFor = null; vm.setAlbum(post, name) }
+        AlbumNameDialog("New album", null, "Add", onDismiss = { newAlbumFor = null }) { name ->
+            newAlbumFor = null
+            vm.setAlbum(post, name ?: nextUnnamedAlbum(albums.map { it.name }))
+        }
     }
     if (renameAlbum && album != null) {
-        AlbumNameDialog("Rename album", album.orEmpty(), "Rename", onDismiss = { renameAlbum = false }) { name ->
+        AlbumNameDialog("Rename album", album, "Rename", onDismiss = { renameAlbum = false }) { name ->
             renameAlbum = false
-            vm.renameAlbum(album.orEmpty(), name)
+            val from = album.orEmpty()
+            // Clearing the name gives the album a numbered internal one (unless it had none already).
+            val to = name ?: if (isUnnamedAlbum(from)) from else nextUnnamedAlbum(albums.map { it.name })
+            if (to != from) vm.renameAlbum(from, to)
         }
     }
     if (deleteAlbumConfirm && album != null) {
         AlertDialog(
             onDismissRequest = { deleteAlbumConfirm = false },
             containerColor = c.surface,
-            title = { Text("Delete “$album”?", style = HopTheme.type.title, color = c.text) },
+            title = { Text(albumTitle(album)?.let { "Delete “$it”?" } ?: "Delete this album?", style = HopTheme.type.title, color = c.text) },
             text = { Text("The album tab goes away. Its posts stay on your profile.", style = HopTheme.type.callout, color = c.secondary) },
             confirmButton = { TextButton(onClick = { deleteAlbumConfirm = false; vm.deleteAlbum(album.orEmpty()) }) { Text("Delete album", color = c.danger, style = HopTheme.type.label) } },
             dismissButton = { TextButton(onClick = { deleteAlbumConfirm = false }) { Text("Cancel", color = c.text, style = HopTheme.type.label) } },

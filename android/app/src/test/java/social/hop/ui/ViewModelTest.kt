@@ -2,6 +2,7 @@ package social.hop.ui
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -15,6 +16,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import social.hop.ui.profile.ProfileLayout
 import social.hop.AppContainer
 import social.hop.data.AppSettings
 import social.hop.data.MemoryPrefs
@@ -56,6 +58,35 @@ class ViewModelTest {
         val more = vm.following.state.value
         assertTrue(more.items.size > 20)
         assertEquals(more.items.size, more.items.map { it.rowKey }.toSet().size)
+    }
+
+    @Test
+    fun homeNeverEmptiesWhileRefreshing() = runTest(dispatcher) {
+        // A saved filter (not the default) is the case where Home used to reload from scratch.
+        container = AppContainer(null, backend, MemoryPrefs(AppSettings(onboardingDone = true, feedFilter = social.hop.data.FeedFilter.Posts)), isDemo = true, clock = { 1_765_190_000_000L })
+        val vm = HomeViewModel(container)
+        advanceUntilIdle()
+        assertTrue(vm.following.state.value.items.isNotEmpty())
+        val seen = mutableListOf<social.hop.ui.common.PagedState>()
+        val watch = backgroundScope.launch { vm.following.state.collect { seen += it } }
+        vm.following.refresh()
+        advanceUntilIdle()
+        vm.following.refresh()
+        advanceUntilIdle()
+        watch.cancel()
+        assertTrue(seen.size > 1)
+        assertTrue(seen.all { it.items.isNotEmpty() && !it.loading })
+    }
+
+    @Test
+    fun changingTheFilterStillReloadsHome() = runTest(dispatcher) {
+        val vm = HomeViewModel(container)
+        advanceUntilIdle()
+        vm.setFilter(social.hop.data.FeedFilter.Photos)
+        advanceUntilIdle()
+        val items = vm.following.state.value.items
+        assertFalse(vm.following.state.value.loading)
+        assertTrue(items.all(social.hop.data.FeedFilter.Photos::keep))
     }
 
     @Test
@@ -200,9 +231,9 @@ class ViewModelTest {
         vm.startTab(1)
         advanceUntilIdle()
         assertFalse(vm.photos.state.value.loading)
-        // Photo posts are listed apart from posts; Media shows everything with pictures.
-        assertTrue(vm.posts.state.value.items.none { it.isPhoto })
-        assertTrue(vm.photos.state.value.items.all { it.images.isNotEmpty() && it.author.feed == kenji })
+        // Media lists only what was shared as media, not quietly; everything else stays under Posts.
+        assertTrue(vm.posts.state.value.items.none { it.isPhoto && !it.isQuiet })
+        assertTrue(vm.photos.state.value.items.all { it.isPhoto && !it.isQuiet && it.images.isNotEmpty() && it.author.feed == kenji })
     }
 
     @Test
@@ -232,6 +263,33 @@ class ViewModelTest {
         val kenji = ProfileViewModel(container, backend.feedOf("kenji"))
         advanceUntilIdle()
         assertEquals(social.hop.data.PhotoGridStyle.Portrait, kenji.ownerGridStyle.value)
+    }
+
+    @Test
+    fun myProfileOptionsArePublishedWithTheGridAndSurviveIt() = runTest(dispatcher) {
+        val me = backend.me().feed
+        container.prefs.setPhotoGrid(social.hop.data.PhotoGridStyle.Large)
+        val mine = ProfileViewModel(container, null)
+        advanceUntilIdle()
+        mine.setMediaFirst(true)
+        advanceUntilIdle()
+        mine.setHideActivity(true)
+        advanceUntilIdle()
+        val code = backend.profileGrid(me)
+        assertEquals(ProfileLayout(social.hop.data.PhotoGridStyle.Large, mediaFirst = true, hideActivity = true), ProfileLayout.fromCode(code))
+        // A new layout keeps the options.
+        mine.setGridStyle(social.hop.data.PhotoGridStyle.Square)
+        advanceUntilIdle()
+        assertEquals(ProfileLayout(social.hop.data.PhotoGridStyle.Square, mediaFirst = true, hideActivity = true), ProfileLayout.fromCode(backend.profileGrid(me)))
+        // Opening the profile again reads them back.
+        val again = ProfileViewModel(container, null)
+        advanceUntilIdle()
+        assertTrue(again.layout.value.mediaFirst)
+        assertTrue(again.layout.value.hideActivity)
+        // Turning one off leaves the other.
+        again.setHideActivity(false)
+        advanceUntilIdle()
+        assertEquals(ProfileLayout(social.hop.data.PhotoGridStyle.Square, mediaFirst = true), ProfileLayout.fromCode(backend.profileGrid(me)))
     }
 
     @Test

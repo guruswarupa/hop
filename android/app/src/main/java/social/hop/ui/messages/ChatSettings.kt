@@ -53,6 +53,8 @@ fun ChatPrivacySettings() {
     val vm = hopViewModel { ChatSettingsViewModel(it) }
     val seen by vm.seen.collectAsStateWithLifecycle()
     val c = HopTheme.colors
+    val prefs = social.hop.ui.common.LocalAppContainer.current.chatPrefs
+    val typing by prefs.typing.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Read receipts", style = HopTheme.type.headline, color = c.text)
@@ -71,4 +73,38 @@ fun ChatPrivacySettings() {
             modifier = Modifier.testTag("read-receipts"),
         )
     }
+    // chat: "typing…", sent only to people connected right now and never stored. Mutual like receipts.
+    Row(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Send typing indicator", style = HopTheme.type.headline, color = c.text)
+            Text(
+                "Show \"typing…\" to the people in a chat while you write, and see it from them. Off: you send none and see none.",
+                style = HopTheme.type.callout,
+                color = c.secondary,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Spacer(Modifier.width(Space.m))
+        Switch(
+            checked = typing,
+            onCheckedChange = prefs::setTyping,
+            colors = SwitchDefaults.colors(checkedTrackColor = c.accent, checkedThumbColor = c.onAccent, uncheckedTrackColor = c.raised, uncheckedBorderColor = c.hairline, uncheckedThumbColor = c.secondary),
+            modifier = Modifier.testTag("typing-indicator"),
+        )
+    }
+}
+
+/** Settings → Appearance: the wallpaper for chats that don't have their own. */
+@Composable
+fun ChatWallpaperSettings() {
+    val prefs = social.hop.ui.common.LocalAppContainer.current.chatPrefs
+    val default by prefs.defaultWallpaper.collectAsStateWithLifecycle()
+    social.hop.ui.settings.SettingsHeader("Chat wallpaper")
+    WallpaperSwatches(
+        ChatWallpaper.of(default).id,
+        onPick = { prefs.setDefaultWallpaper(it.orEmpty()) },
+        withDefault = false,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.s).testTag("chat-wallpaper-default"),
+    )
+    social.hop.ui.settings.SettingsFootnote("For every chat without its own. Pick one for a single chat from its ⋯ menu. Only on this phone.", Modifier.padding(top = Space.s))
 }

@@ -589,3 +589,157 @@ fn leaving_or_being_removed_keeps_the_history_until_deleted() {
     assert!(find(&items(&b, &g.id), &after.id).is_none());
     assert!(view(&b).is_none());
 }
+
+#[test]
+fn a_group_i_left_never_counts_as_unread_even_after_a_restore() {
+    let mut net = Net::new();
+    let (a, b) = pair(&mut net);
+    let g = a.create_group("Gone".into(), vec![b.feed_id()]).unwrap();
+    let mut sent = Vec::new();
+    for t in ["one", "two", "three"] {
+        sent.push(a.chat_send(g.id.clone(), text(t)).unwrap().id);
+    }
+    assert!(
+        wait_until(T, || sent
+            .iter()
+            .all(|id| find(&items(&b, &g.id), id).is_some()))
+        .is_some()
+    );
+    // B reads everything (opening the chat marks it read), then leaves.
+    assert_eq!(b.chat_unread_total(vec![]).unwrap(), 0);
+    b.leave_group(g.id.clone()).unwrap();
+    let b_feed = b.feed_id();
+    assert!(
+        wait_until(T, || a.head_seq(&b.public_key())
+            == b.head_seq(&b.public_key()))
+        .is_some()
+    );
+    let words = b.export_mnemonic();
+    b.stop();
+    drop(b);
+
+    // A keeps chatting in the group (sealed to members only: B can't read it).
+    a.chat_send(g.id.clone(), text("after b left")).unwrap();
+
+    // B restores on a new phone: the history replays, every row unread.
+    let dir = net.dir();
+    let b2 = HopNode::restore_with(
+        &dir,
+        &words,
+        hop_core::NodeConfig::default(),
+        net.opts(false),
+    )
+    .unwrap();
+    b2.start().unwrap();
+    assert!(
+        wait_until(T, || !b2.is_restoring()
+            && b2
+                .groups()
+                .unwrap()
+                .iter()
+                .any(|x| x.id == g.id && x.exit.is_some()))
+        .is_some(),
+        "the group comes back, as left"
+    );
+    assert_eq!(b2.feed_id(), b_feed);
+    // Wait for A's messages to replay too.
+    assert!(
+        wait_until(T, || b2
+            .chat_previews()
+            .unwrap()
+            .iter()
+            .any(|p| p.chat == g.id && p.last_ts.is_some()))
+        .is_some()
+    );
+    std::thread::sleep(std::time::Duration::from_secs(2));
+
+    // A group I am out of never counts: not in the total, not on its line.
+    let preview = b2
+        .chat_previews()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.chat == g.id)
+        .unwrap();
+    assert_eq!(preview.unread, 0, "inbox line of a left group");
+    let view = b2
+        .groups()
+        .unwrap()
+        .into_iter()
+        .find(|x| x.id == g.id)
+        .unwrap();
+    assert_eq!(view.unread, 0, "group view of a left group");
+    assert_eq!(b2.chat_unread_total(vec![]).unwrap(), 0, "total");
+
+    // And opening it leaves nothing unread behind.
+    let _ = items(&b2, &g.id);
+    assert_eq!(b2.chat_unread_total(vec![]).unwrap(), 0);
+}
+
+#[derive(Default, Clone)]
+struct Events(Arc<std::sync::Mutex<Vec<hop_core::HopEvent>>>);
+
+impl hop_core::HopListener for Events {
+    fn on_event(&self, event: hop_core::HopEvent) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+impl Events {
+    fn typing(&self, chat: &str, from: &str) -> bool {
+        self.0.lock().unwrap().iter().any(|e| {
+            matches!(e, hop_core::HopEvent::Typing { chat: c, from_feed: f } if c == chat && f == from)
+        })
+    }
+}
+
+#[test]
+fn typing_reaches_people_in_the_chat_only_and_is_never_stored() {
+    let mut net = Net::new();
+    let (a, b) = pair(&mut net);
+    let c = node(&mut net);
+    c.follow(a.feed_id()).unwrap();
+    a.follow(c.feed_id()).unwrap();
+    assert!(wait_until(T, || holds(&a, &c) && holds(&c, &a)).is_some());
+    let (eb, ec) = (Events::default(), Events::default());
+    b.set_listener(Box::new(eb.clone()));
+    c.set_listener(Box::new(ec.clone()));
+    let heads = a.head_seq(&a.public_key());
+
+    // Private chat: B hears it, C does not.
+    assert!(
+        wait_until(T, || a.chat_typing(b.feed_id()).unwrap() == 1
+            && eb.typing(&a.feed_id(), &a.feed_id()))
+        .is_some()
+    );
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(!ec.typing(&a.feed_id(), &a.feed_id()));
+
+    // Group: every connected member hears it, under the group's id.
+    let g = a
+        .create_group("Typing".into(), vec![b.feed_id(), c.feed_id()])
+        .unwrap();
+    let heads = heads + 1;
+    assert!(
+        wait_until(T, || {
+            let _ = a.chat_typing(g.id.clone());
+            eb.typing(&g.id, &a.feed_id()) && ec.typing(&g.id, &a.feed_id())
+        })
+        .is_some()
+    );
+    // Nothing was written to a feed for it.
+    assert_eq!(a.head_seq(&a.public_key()), heads);
+
+    // Out of the group: nothing goes out, and others ignore it.
+    a.group_remove(g.id.clone(), vec![c.feed_id()]).unwrap();
+    assert!(
+        wait_until(T, || c
+            .groups()
+            .unwrap()
+            .iter()
+            .any(|x| x.id == g.id && x.exit.is_some()))
+        .is_some()
+    );
+    assert_eq!(c.chat_typing(g.id.clone()).unwrap(), 0);
+    // Not a chat id at all.
+    assert!(a.chat_typing("nope".into()).is_err());
+}

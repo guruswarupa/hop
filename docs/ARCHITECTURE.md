@@ -161,6 +161,12 @@ fn stop()
 fn set_listener(listener: Box<dyn HopListener>)
 fn me() -> ProfileView
 fn export_mnemonic() -> String
+fn check_mnemonic(words: String) -> bool          // account: are these this identity's 24 words?
+fn delete_account(words: String, wait_secs: u32) -> AccountDeletion { posts_deleted, likes_removed, unfollowed, peers_reached, wiped }
+    // account: checks the words, deletes my posts and reposts, unlikes, publishes an empty
+    // profile (no name, bio, photo), unfollows everyone, waits ≤ wait_secs (max 30) until
+    // connected peers and pubs were sent my whole feed, stops, removes identity.key, hop.db
+    // and blobs/. The node is unusable afterwards.
 
 fn post(text: String, reply_to: Option<String>, quote: Option<String>) -> PostView
 fn like(id: String)  fn unlike(id: String)  fn repost(id: String)  fn delete_post(id: String)
@@ -371,6 +377,10 @@ fn chat_forward(chat, message_id, to: Vec<String>) -> Vec<ChatForwardResult { ch
 fn set_chat_hidden(feeds: Vec<String>)   // 0.7: the app's local block list; every chat view (thread,
                                          // preview, unread, group last message) leaves them out alike. Memory only.
 fn voice_note_max_ms() -> u32   fn chat_media_max_bytes() -> u32
+fn chat_typing(chat: String) -> u32   // 0.7: "I'm typing" to the chat's connected people (ephemeral
+                                      // `Typing` frame; returns how many it reached). The app calls it
+                                      // at most every 3 s while typing, only with its typing setting on;
+                                      // others get HopEvent::Typing { chat, from_feed } and let it lapse ~6 s
 
 ChatItemView { id, author, from_me, ts, text?, event?, reply: Option<ChatReplyView>,
                media: Vec<ChatMediaView>, shared_post: Option<SharedPostView { …, in_network, held }>,
@@ -387,6 +397,11 @@ Group ticks (0.6): `Seen` once every current member has read the message
 `seen_by` counts the members who have. A private `Seen` never counts for a
 group and a `SeenGroup` never for a private chat. `chat_messages` on a group
 sends `SeenGroup` to the authors of the unread messages.
+
+Unread (0.7): a group I am out of (left, removed) counts 0 in `chat_previews`,
+`GroupView.unread` and `chat_unread_total`, however its rows are flagged (a
+restore replays its history unread). `chat_messages` marks every unread row
+of the chat read, including ones its timeline does not show.
 
 Ticks change without a new message: `MessagesChanged` / `GroupsChanged` fire
 when a peer's acknowledged position of my feed moves. An empty `with_feed` /
@@ -515,7 +530,7 @@ fn karma(feed: String) -> KarmaView { feed, total: u64, tier: KarmaTier, breakdo
 fn karma_many(feeds: Vec<String>) -> Vec<KarmaBrief { feed, total, tier }>   // lists; ≤ 500, in order, bad ids skipped; cached until the store changes
 KarmaTier = Bronze (0) | Silver (100) | Gold (500) | Platinum (2 000) | Diamond (10 000)
 KarmaKind = TextPost | MediaPost | Reply | Like | Share | ActiveDay | Friend | ProfilePhoto | Name
-          | LikeReceived | ReplyReceived | ShareReceived
+          | LikeReceived | ReplyReceived | ShareReceived | InvitedFriend
 HopEvent gains KarmaChanged { total, previous, tier, previous_tier }   // my total moved (my action, or someone acted on my posts)
 ```
 
@@ -525,12 +540,16 @@ docs), so my own number is exact and far feeds' are partial, like their like
 counts. Doing (capped per UTC day of the message's own `ts`): text post +3 (5),
 media post +4 (3), reply +2 (10), like +1 (20), repost or quote +1 (5; first
 share of a post only), active day +2; new friend +10 once per pair ever (both
-have followed each other at some point), name +5 and photo +5 once ever.
+have followed each other at some point), name +5 and photo +5 once ever,
+invited a friend +15 (3 a day) for each person whose first `Joined` names one
+of my invites and who is my friend (PROTOCOL.md "Joined by invite").
 Received on my live posts: like +2, reply +3, repost or quote +4, first of each
 kind per person per post, at most 60 per post. Nothing for actions on one's own
 posts; unlikes and deletes take points back. Migration 13 adds `karma_firsts`
-(first follow of each feed, first name and photo per author), filled on ingest
-and once from history, so pre-karma activity counts.
+(first follow of each feed, first name and photo per author; since the
+invite rule also every `Invite` nonce and `Joined` claim, with no new
+migration), filled on ingest and once from history (`karma_backfill_v2`), so
+pre-karma activity counts.
 
 ### Pubs (0.2)
 
@@ -613,14 +632,15 @@ screens stay in plain language.
 
 ```
 Settings
-├── Account            profile (name, photo, @handle) · Edit profile · Backup words
+├── Account            profile (name, photo, @handle) · Edit profile · Backup words · Delete account
 ├── Privacy & safety   Read receipts · [Link previews] · Who can call you · Muted words · Blocked accounts
 ├── Notifications      Notifications permission (13+) · Incoming calls full screen (14+) · Muted chats
 ├── Appearance         Theme (System / Light / Dark) · Colours (palette)
 ├── Network & data     Sync mode · Run in the background · Pubs (list, add, community pubs)
 │                      · How reachable am I · Storage
 ├── Bookmarks, Drafts  open their lists directly
-├── About & support    Version and updates · How Hop works · Credits (contributors) · GitHub · Host a pub · Licences
+├── About & support    Version and updates · How Hop works · Credits (contributors) · Support (issues)
+│                      · Privacy policy · Website · Source code · Licence · Host a pub
 └── Advanced           This node (status, peers, feeds, messages, relay) · Node id · Developer (debug builds)
 ```
 
@@ -633,5 +653,11 @@ Settings
 - The backup words sit behind a warning card, are masked and blurred until tapped, and the
   screen is `FLAG_SECURE` while they are shown.
 - Credits come from `assets/contributors.json`, written by `scripts/contributors.sh` (bots
-  and AI assistants removed) and refreshed by the release job before each build. Nothing
-  is fetched at runtime.
+  and AI assistants removed) and refreshed by the release job before each build, with each
+  person's GitHub picture bundled as `assets/contributors/<login>` (96 px). Nothing is
+  fetched at runtime; without a bundled picture (F-Droid, a fresh checkout) the row shows
+  the generated avatar.
+- **Delete account** (Account): explains what happens, asks for the 24 backup words
+  (typed, or from the password manager) and a typed "Delete", then calls
+  `delete_account`, clears the app's own files and settings and restarts into onboarding
+  (`AccountDeletion` state machine in `ui/settings/DeleteAccount.kt`).

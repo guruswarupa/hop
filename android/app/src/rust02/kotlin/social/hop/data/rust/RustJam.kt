@@ -35,6 +35,9 @@ internal object RustJam {
     fun event(e: CoreEvent): HopEvent? = when (e) {
         is CoreEvent.JamChanged -> HopEvent.JamChanged(e.jam.toApp())
         is CoreEvent.JamChat -> HopEvent.JamChat(e.line.toApp())
+        is CoreEvent.JamAction -> e.action.let { a ->
+            HopEvent.JamAction(social.hop.data.model.JamAction(a.by.toApp(), a.fromMe, a.kind, a.title, a.count.toInt(), a.positionMs.toLong()))
+        }
         is CoreEvent.JamEnded -> HopEvent.JamEnded(e.room, e.chat, e.reason)
         is CoreEvent.JamInvited -> HopEvent.JamInvited(e.chat, e.messageId, e.from.toApp(), e.title)
         else -> null
@@ -87,5 +90,7 @@ internal object RustJam {
         JamCommand.Next -> CoreCommand.Next
         JamCommand.Prev -> CoreCommand.Prev
         is JamCommand.Ended -> CoreCommand.Ended(item.toUInt())
+        JamCommand.Clear -> CoreCommand.Clear
+        is JamCommand.Shuffle -> CoreCommand.Shuffle(order.map { it.toUInt() })
     }
 }

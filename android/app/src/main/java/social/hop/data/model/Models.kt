@@ -400,10 +400,14 @@ sealed interface HopEvent {
     data class JamChanged(val jam: Jam) : HopEvent
     /** jam: someone said something in the Jam's chat. */
     data class JamChat(val line: JamChatLine) : HopEvent
+    /** jam: who did what. */
+    data class JamAction(val action: social.hop.data.model.JamAction) : HopEvent
     /** jam: I am no longer in the Jam. [reason]: "left", "ended" (for everyone) or "lost". */
     data class JamEnded(val room: String, val chat: String, val reason: String) : HopEvent
     /** jam: someone invited me to a Jam: ring like a call. */
     data class JamInvited(val chat: String, val messageId: String, val from: Profile, val title: String) : HopEvent
+    /** chat: [fromFeed] is typing in [chat] (their feed for a private chat, or a group id). Lapses after a few seconds. */
+    data class Typing(val chat: String, val fromFeed: FeedId) : HopEvent
 }
 
 /** Mirrors `HopError` from the core. */

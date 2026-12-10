@@ -294,6 +294,7 @@ class RustBackend(
         if (RustChat.AVAILABLE) call { RustChat.receipts(this, chat, messageId) } else null
     override suspend fun setReadReceipts(on: Boolean) = call { RustChat.setReadReceipts(this, on) }
     override suspend fun readReceipts(): Boolean = call { RustChat.readReceipts(this) }
+    override suspend fun chatTyping(chat: String) = call { RustChat.typing(this, chat) }
 
     // ---- 0.6: friends and nudges (mapped in RustFriends; older bindings use the defaults) ----
 
@@ -326,6 +327,18 @@ class RustBackend(
     override suspend fun jamChatLog() = if (RustJam.AVAILABLE) call { RustJam.chatLog(this) } else emptyList()
 
     // ---- growth: network health --------------------------------------------
+
+    // account: delete account.
+    override suspend fun checkBackupWords(words: String): Boolean = call { checkMnemonic(words) }
+
+    override suspend fun deleteAccount(words: String, waitSecs: Int): social.hop.data.model.AccountDeletion = openLock.withLock {
+        val n = node ?: throw HopException.Unavailable("Hop hasn't started yet.")
+        val done = withContext(io) { guard { RustAccount.delete(n, words, waitSecs) } }
+        // The core stopped the node and removed its files: drop it so nothing touches it again.
+        node = null
+        withContext(io) { runCatching { n.close() } }
+        done
+    }
 
     override suspend fun karma(feed: FeedId): social.hop.data.model.Karma = call { RustKarma.karma(this, feed) }
     override suspend fun karmaMany(feeds: List<FeedId>): List<social.hop.data.model.KarmaBrief> =

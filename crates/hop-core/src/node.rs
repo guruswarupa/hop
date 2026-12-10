@@ -22,12 +22,12 @@ use tokio::task::JoinHandle;
 use crate::types::*;
 use crate::views::Ctx;
 
-const IDENTITY_FILE: &str = "identity.key";
-const DB_FILE: &str = "hop.db";
+pub(crate) const IDENTITY_FILE: &str = "identity.key";
+pub(crate) const DB_FILE: &str = "hop.db";
 const META_RESTORE: &str = "restore_pending";
 pub(crate) const META_IMAGE_LIMIT: &str = "image_cache_limit";
 pub(crate) const META_AUTO_NETWORK: &str = "auto_download_network";
-const BLOBS_DIR: &str = "blobs";
+pub(crate) const BLOBS_DIR: &str = "blobs";
 /// After this long online with peers, a restore is considered complete even
 /// if no peer held our feed (a brand-new account has nothing to fetch).
 const RESTORE_GRACE: Duration = Duration::from_secs(120);
@@ -75,6 +75,9 @@ pub(crate) struct Inner {
     /// chat: people the app hides in chats besides my blocks (its local
     /// block list; memory only, see `set_chat_hidden`).
     pub(crate) chat_hidden: Mutex<std::collections::HashSet<PublicKey>>,
+    /// account: the data directory (identity, database, blobs), for
+    /// `delete_account`.
+    pub(crate) dir: PathBuf,
 }
 
 impl Drop for Inner {
@@ -302,6 +305,7 @@ impl HopNode {
                 pub_task: Mutex::new(None),
                 jam: Mutex::default(),
                 chat_hidden: Mutex::default(),
+                dir: dir.to_path_buf(),
             }),
         });
         // chat: delivery-tick sampler.
@@ -773,6 +777,11 @@ impl HopNode {
                         push(&mut out, e);
                     }
                 }
+                NetEvent::Typing { peer, group } => {
+                    if let Some(e) = self.chat_typing_event(peer, group) {
+                        out.push(e);
+                    }
+                }
             }
         }
         if !profiles.is_empty() {
@@ -938,6 +947,8 @@ impl HopNode {
         if let Some(net) = net {
             self.block_on(net.shutdown());
         }
+        // The room went with the network: no invite card should still say I'm in it.
+        lock(&self.inner.jam).current = None;
         let _ = self.store().checkpoint();
         self.emit(vec![HopEvent::StatusChanged]);
     }
@@ -1467,8 +1478,18 @@ impl HopNode {
         }
         if inv.is_pub() {
             self.store().add_pub(&inviter, None)?;
-        } else if !self.store().follows(&self.inner.me, &inviter)? {
-            self.publish(Content::Follow { feed: inviter })?;
+        } else {
+            if !self.store().follows(&self.inner.me, &inviter)? {
+                self.publish(Content::Follow { feed: inviter })?;
+            }
+            // account: the signed record that this invite brought me in
+            // (karma's "invited a friend"). Only the first one counts.
+            if !self.store().has_joined(&self.inner.me)? {
+                self.publish(Content::Joined {
+                    inviter,
+                    nonce: inv.nonce,
+                })?;
+            }
         }
         self.store().add_pending_accept(&inviter, &inv.nonce)?;
         let rx = lock(&self.inner.net).as_ref().map(|net| {

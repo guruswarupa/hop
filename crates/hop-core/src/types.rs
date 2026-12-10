@@ -493,6 +493,10 @@ pub enum HopEvent {
     JamChat {
         line: crate::jam::JamChatLine,
     },
+    /// jam: someone changed the Jam: "Maya skipped to Song" (who did what).
+    JamAction {
+        action: crate::jam::JamAction,
+    },
     /// jam: I am no longer in the Jam. `reason`: "left", "ended" (for everyone) or "lost".
     JamEnded {
         room: String,
@@ -505,6 +509,13 @@ pub enum HopEvent {
         message_id: String,
         from: ProfileView,
         title: String,
+    },
+    /// chat: `from_feed` is typing in `chat` (their feed id for our private
+    /// chat, or a group id). Ephemeral: arrives every few seconds while they
+    /// type; treat it as over about 6 s after the last one.
+    Typing {
+        chat: String,
+        from_feed: String,
     },
 }
 

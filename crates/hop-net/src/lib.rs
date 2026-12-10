@@ -179,6 +179,12 @@ pub enum NetEvent {
         group: [u8; 16],
         seq: u64,
     },
+    /// chat: `peer` is typing to me (`group: None`) or in `group`
+    /// (ephemeral; lapses after a few seconds without another).
+    Typing {
+        peer: PublicKey,
+        group: Option<[u8; 16]>,
+    },
     /// jam: the room I am in changed, said something, or ended.
     Jam(jam::JamEvent),
 }
@@ -343,6 +349,12 @@ impl Net {
     /// connection, and only to nodes that understand it.
     pub fn send_seen_group(&self, author: PublicKey, group: [u8; 16], seq: u64) {
         self.shared.send_seen_group(author, group, seq);
+    }
+
+    /// chat: tells `peer` (ephemerally) that I am typing to them, or in
+    /// `group`. Only over a live connection; returns whether it went out.
+    pub fn send_typing(&self, peer: PublicKey, group: Option<[u8; 16]>) -> bool {
+        self.shared.send_typing(peer, group)
     }
 
     /// Download a blob from whoever has it (`hints`: likely holders).
@@ -518,6 +530,55 @@ impl Net {
     /// Hellos list and what ingest accepts).
     pub fn active_set(&self) -> Vec<PublicKey> {
         self.shared.repl_list()
+    }
+
+    /// account: before shutting down for good, makes sure connected peers
+    /// that replicate my feed have *stored* all of it. Each is sent what it
+    /// lacks, then the end of our sync stream; a peer closes the connection
+    /// only after its reader has ingested every frame before that end.
+    ///
+    /// Keeps going until `timeout`: a peer whose connection ended some
+    /// other way (replaced by a duplicate, rotated, lost) or that has not
+    /// said hello yet is drained when it is back. Done early once at least
+    /// one peer has confirmed and no connected one is left. Returns how many
+    /// confirmed. Connections are gone afterwards: call it only right before
+    /// `shutdown`.
+    pub async fn drain(&self, timeout: Duration) -> u32 {
+        let me = self.shared.me;
+        let deadline = tokio::time::Instant::now() + timeout;
+        let mut reached: std::collections::HashSet<PublicKey> = Default::default();
+        loop {
+            let peers: Vec<_> = self
+                .shared
+                .peers()
+                .into_iter()
+                .filter(|p| !reached.contains(&p.remote) && p.wants().contains_key(&me))
+                .collect();
+            if peers.is_empty() && !reached.is_empty() {
+                break;
+            }
+            for p in &peers {
+                p.drain.notify_one();
+            }
+            for p in &peers {
+                match tokio::time::timeout_at(deadline, p.conn.closed()).await {
+                    Ok(iroh::endpoint::ConnectionError::ApplicationClosed(c))
+                        if c.error_code == 0u32.into() =>
+                    {
+                        reached.insert(p.remote);
+                    }
+                    Ok(e) => tracing::debug!(peer = ?p.remote, "drain: closed otherwise: {e}"),
+                    Err(_) => tracing::debug!(peer = ?p.remote, "drain: timed out"),
+                }
+            }
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            if peers.is_empty() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+        reached.len() as u32
     }
 
     /// Connected peers whose last Hello listed `feed`, with the seq we

@@ -167,6 +167,14 @@ private fun AccountSettings() {
             }
         }
         SettingsFootnote("Your node id and other technical details are in Advanced.", Modifier.padding(top = Space.m))
+
+        // account: delete account.
+        SettingsHeader("Delete account")
+        SettingsDestructiveRow(
+            "Delete account",
+            "Deletes your posts, removes all your friends and erases Hop from this phone",
+            tag = "settings-delete-account",
+        ) { nav.go(SettingsRoutes.DELETE_ACCOUNT) }
     }
 }
 
@@ -338,6 +346,18 @@ private fun NetworkSettings() {
             if (batteryOk) "Allowed. Android won't put Hop to sleep while it relays." else "Android may pause Hop to save battery. Allow it so friends' posts keep moving.",
         ) { if (batteryOk) SettingsStatus("Allowed") else PillButton("Allow", { requestBatteryExemption(context) }, small = true, style = ButtonStyle.Outline) }
 
+        if (social.hop.Edition.jamBackgroundPlay) {
+            SettingsHeader("Jam")
+            val container = LocalAppContainer.current
+            val jamScope = rememberCoroutineScope()
+            SettingsSwitchRow(
+                "Keep playing in the background",
+                "A Jam goes on with Hop in the background or the screen locked, with its controls in the notification and on the lock screen. Off: it pauses on this phone when Hop is hidden, unless it's in a picture-in-picture window.",
+                checked = settings.jamBackground,
+                tag = "jam-background",
+            ) { v -> jamScope.launch { container.prefs.setJamBackground(v) } }
+        }
+
         SettingsHeader("Pubs")
         SettingsFootnote("A pub is an always-on Hop peer anyone can run. It keeps your posts moving while your friends' phones sleep. Pubs see what your friends can see, nothing private.")
         if (state.pubs.isEmpty()) {
@@ -414,6 +434,9 @@ private fun AboutSettings() {
         SettingsValueRow("Version", BuildConfig.VERSION_NAME)
         if (vm.isDemo) SettingsValueRow("Mode", "Demo network")
         SettingsNavRow("How Hop works", "Signed posts, two hops, and being good to each other", tag = "settings-guidelines") { nav.go(Routes.GUIDELINES) }
+        SettingsNavRow("Get support", "Report a problem or ask a question on GitHub", tag = "settings-support") { openLink(context, SUPPORT_URL) }
+        SettingsNavRow("Privacy policy", "What Hop keeps, where, and how to delete it", tag = "settings-privacy-policy") { openLink(context, PRIVACY_URL) }
+        SettingsNavRow("Website", "hop.nareshkarthigeyan.com", tag = "settings-website") { openLink(context, WEBSITE_URL) }
 
         SettingsHeader("Credits")
         SettingsFootnote("Hop is built in the open by these people. Thank you for every line, fix and idea.")
@@ -425,10 +448,11 @@ private fun AboutSettings() {
 
         SettingsHeader("Support Hop")
         SettingsFootnote("Hop runs on people, not servers. If you'd like to help, star the repo, send a fix, or host a pub so the network stays fast for everyone.")
-        SettingsNavRow("Hop on GitHub", "github.com/nareshkarthigeyan/hop", tag = "settings-github") { openLink(context, REPO_URL) }
+        SettingsNavRow("Source code", "github.com/nareshkarthigeyan/hop", tag = "settings-github") { openLink(context, REPO_URL) }
         SettingsNavRow("Host a pub", "One command on any always-on computer", tag = "settings-run-pub") { openLink(context, RUN_A_PUB_URL) }
 
         SettingsHeader("Licences")
+        SettingsNavRow("Licence", "Hop is open source under the Apache License 2.0", tag = "settings-licence") { openLink(context, LICENCE_URL) }
         SettingsFootnote("Hop has no servers. Posts are signed on your phone and carried friend to friend. Set in Inter, licensed under the SIL Open Font License.")
     }
 }
@@ -457,6 +481,13 @@ private fun ContributorRow(person: Contributor) {
             .testTag("contributor-${person.login}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Their GitHub picture when the build bundled one (scripts/contributors.sh), else a generated avatar.
+        val photo by produceState<ByteArray?>(null, person.login) {
+            value = withContext(Dispatchers.IO) { Contributors.avatar(context, person.login) }
+        }
+        val seed = remember(person.login) { Contributors.seed(person.login) }
+        Avatar(seed, photo, 40.dp, Modifier.testTag("contributor-avatar-${person.login}"))
+        Spacer(Modifier.width(Space.m))
         Column(Modifier.weight(1f)) {
             Text(person.name, style = HopTheme.type.headline, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("@${person.login}", style = HopTheme.type.callout, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)

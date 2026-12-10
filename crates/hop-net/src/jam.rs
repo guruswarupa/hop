@@ -21,6 +21,11 @@
 //! the room's [`Control`] and ignores commands from members without control.
 //! "Make host" ([`Shared::jam_make_host`]) is a hand-over to a chosen member:
 //! it uses only 0.6 frames, so it works with 0.6 phones too.
+//!
+//! Long queues (0.7, up to [`MAX_QUEUE_V2`] tracks): `hop/jam/1` links get a
+//! window of [`MAX_QUEUE`] tracks around the current one, `hop/jam/2` links get
+//! [`Frame::Applied`] after each change and the whole state, in parts when
+//! long, on joining or asking ([`Frame::Resync`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -29,7 +34,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use hop_proto::jam::{
     ALPN, ALPN_V2, ChatLine, Command, Control, ControlMode, Frame, JamState, MAX_CHAT_CHARS,
-    MAX_CHAT_HISTORY, MAX_FRAME, MAX_MEMBERS, Refusal, RoomId, Token, Welcome, room_title_ok,
+    MAX_CHAT_HISTORY, MAX_FRAME, MAX_MEMBERS, MAX_QUEUE, MAX_QUEUE_V2, Refusal, RoomId,
+    SyncAssembler, Token, Welcome, room_title_ok,
 };
 use hop_proto::{PublicKey, now_ms};
 use iroh::EndpointAddr;
@@ -40,6 +46,8 @@ use tokio_util::sync::CancellationToken;
 use crate::NetEvent;
 use crate::shared::{Shared, lock};
 
+/// A join that nobody answered (as opposed to one refused because the room ended).
+const JAM_UNREACHABLE: &str = "couldn't reach this Jam. Try again in a moment";
 /// The join handshake (stream, Join, first answer) is given this long.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Members ping the host this often (clock offset and liveness).
@@ -51,7 +59,8 @@ const MEMBER_SILENCE: Duration = Duration::from_secs(15);
 /// A frame write that takes longer than this drops the link.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Frames waiting to be written on one link; a link that falls this far behind is dropped.
-const LINK_QUEUE: usize = 64;
+/// (A whole 5,000-track state is 26 frames.)
+const LINK_QUEUE: usize = 128;
 /// After losing the host without a `Leave`, try it again this many times before taking over.
 const HOST_RETRIES: u32 = 3;
 const RETRY_GAP: Duration = Duration::from_millis(1500);
@@ -104,6 +113,36 @@ pub enum JamEvent {
         reason: JamEndReason,
         was_host: bool,
     },
+    /// `by` changed the room with `cmd` (for "who did what"). `title` names the
+    /// track it was about: the one added (first of them), removed, moved or
+    /// picked, or the one now playing after Next / Prev. Not sent for `Ended`
+    /// (nobody did that) nor where the host doesn't say who (a 0.6 host).
+    Did {
+        by: PublicKey,
+        cmd: Command,
+        title: Option<String>,
+    },
+}
+
+/// The track a command is about, before it is applied (it may be gone after).
+fn title_before(cmd: &Command, s: &JamState) -> Option<String> {
+    match cmd {
+        Command::Remove { item } | Command::Move { item, .. } | Command::Select { item } => s
+            .queue
+            .iter()
+            .find(|t| t.id == *item)
+            .map(|t| t.title.clone()),
+        Command::Add { tracks, .. } => tracks.first().map(|t| t.title.clone()),
+        _ => None,
+    }
+}
+
+/// What playing after Next / Prev.
+fn title_after(cmd: &Command, s: &JamState) -> Option<String> {
+    match cmd {
+        Command::Next | Command::Prev => s.current_index().map(|i| s.queue[i].title.clone()),
+        _ => None,
+    }
 }
 
 /// One live link to a peer: frames for it go through `tx`; cancelling `cancel` drops it.
@@ -111,7 +150,8 @@ struct Link {
     tx: mpsc::Sender<Bytes>,
     cancel: CancellationToken,
     id: u64,
-    /// Negotiated `hop/jam/2`: the peer understands [`Frame::Control`].
+    /// Negotiated `hop/jam/2`: the peer understands [`Frame::Control`],
+    /// [`Frame::Applied`] and the long-queue frames.
     v2: bool,
 }
 
@@ -132,8 +172,13 @@ struct Room {
     title: String,
     host: PublicKey,
     members: Vec<PublicKey>,
-    /// Host clock: `at_ms` as the host wrote it.
+    /// Host clock: `at_ms` as the host wrote it. Member of a 0.7 host over
+    /// `hop/jam/1`: only a window of the queue.
     state: JamState,
+    /// Member over `hop/jam/2`: a whole state arriving in parts.
+    sync: SyncAssembler,
+    /// Member over `hop/jam/2`: asked the host for the whole state, not here yet.
+    resyncing: bool,
     chat: VecDeque<ChatLine>,
     next_chat_id: u64,
     role: Role,
@@ -144,6 +189,10 @@ struct Room {
     samples: VecDeque<(i64, i64)>,
     /// Cancels every task of this room.
     cancel: CancellationToken,
+    /// Hosting only because the host stopped answering and nobody else was found, with
+    /// nobody joined since. The room may well go on at the old host (it was only
+    /// unreachable from here), so leaving does not end it for everyone.
+    took_over: bool,
 }
 
 #[derive(Default)]
@@ -184,7 +233,8 @@ impl Room {
             title: self.title.clone(),
             host: self.host.0,
             members: self.members.iter().map(|m| m.0).collect(),
-            state: self.state.clone(),
+            // The whole queue when it fits; a hop/jam/2 joiner gets the rest next.
+            state: self.state.window(),
             chat: self.chat.iter().skip(skip).cloned().collect(),
         }
     }
@@ -221,6 +271,77 @@ impl Room {
                 link.cancel.cancel();
             }
         }
+    }
+
+    /// Hosting: tells everyone that `cmd` from `by` changed the state at `at_ms`:
+    /// `hop/jam/2` links get the command, `hop/jam/1` links the (window of the) state.
+    fn broadcast_change(&self, cmd: &Command, by: PublicKey, at_ms: i64) {
+        let Role::Host { links } = &self.role else {
+            return;
+        };
+        let encode = |f: Frame| f.encode().ok().map(Bytes::from);
+        let v1 = links
+            .values()
+            .any(|l| !l.v2)
+            .then(|| encode(Frame::State(self.state.window())))
+            .flatten();
+        let v2 = links
+            .values()
+            .any(|l| l.v2)
+            .then(|| {
+                encode(Frame::Applied {
+                    cmd: cmd.clone(),
+                    by: by.0,
+                    at_ms,
+                    rev: self.state.rev,
+                })
+            })
+            .flatten();
+        for (peer, link) in links {
+            let Some(wire) = (if link.v2 { &v2 } else { &v1 }) else {
+                tracing::warn!("jam: change too large to send");
+                continue;
+            };
+            if link.tx.try_send(wire.clone()).is_err() {
+                tracing::debug!(?peer, "jam: member link backed up; dropping it");
+                link.cancel.cancel();
+            }
+        }
+    }
+
+    /// Hosting: the whole state to one member (on `hop/jam/1`, its window).
+    fn send_state(&self, to: &Link) -> Result<(), String> {
+        if to.v2 {
+            self.state
+                .sync_frames()
+                .iter()
+                .try_for_each(|f| send_on(to, f))
+        } else {
+            send_on(to, &Frame::State(self.state.window()))
+        }
+    }
+
+    /// Hosting, about to leave a long queue behind: a 0.6 successor would only
+    /// hold its window of it, so a 0.7 member goes first in the member list
+    /// (`Presence`, which every phone follows to hand over).
+    fn prefer_v2_successor(&mut self) {
+        let Role::Host { links } = &self.role else {
+            return;
+        };
+        if self.state.queue.len() <= MAX_QUEUE {
+            return;
+        }
+        let is_v2 = |m: &PublicKey| links.get(m).is_some_and(|l| l.v2);
+        let next = self.members.iter().skip(1).find(|m| links.contains_key(m));
+        if next.is_none_or(is_v2) {
+            return;
+        }
+        let Some(pick) = self.members.iter().skip(1).find(|m| is_v2(m)).copied() else {
+            return;
+        };
+        self.members.retain(|m| *m != pick);
+        self.members.insert(1, pick);
+        self.broadcast(&self.presence());
     }
 
     /// May `who` control the player here?
@@ -312,6 +433,15 @@ impl Shared {
         self.jam_emit(JamEvent::Changed(room.snapshot(self.me)));
     }
 
+    /// Says who changed the room with `cmd` (an end of a track is nobody's doing).
+    fn jam_did(&self, by: PublicKey, cmd: Command, before: Option<String>, after: &JamState) {
+        if matches!(cmd, Command::Ended { .. }) {
+            return;
+        }
+        let title = before.or_else(|| title_after(&cmd, after));
+        self.jam_emit(JamEvent::Did { by, cmd, title });
+    }
+
     pub(crate) fn jam_snapshot(&self) -> Option<JamSnapshot> {
         lock(&self.jams.room).as_ref().map(|r| r.snapshot(self.me))
     }
@@ -334,7 +464,9 @@ impl Shared {
         if !room_title_ok(&title) {
             return Err("bad title".into());
         }
-        state.validate().map_err(|e| e.to_string())?;
+        state
+            .validate_up_to(MAX_QUEUE_V2)
+            .map_err(|e| e.to_string())?;
         let mut slot = lock(&self.jams.room);
         if slot.is_some() || self.jams.joining.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("already in a Jam".into());
@@ -346,6 +478,8 @@ impl Shared {
             host: self.me,
             members: vec![self.me],
             state,
+            sync: SyncAssembler::default(),
+            resyncing: false,
             chat: VecDeque::new(),
             next_chat_id: 1,
             role: Role::Host {
@@ -355,6 +489,7 @@ impl Shared {
             offset_ms: 0,
             samples: VecDeque::new(),
             cancel: self.cancel.child_token(),
+            took_over: false,
         };
         let snap = r.snapshot(self.me);
         *slot = Some(r);
@@ -371,9 +506,48 @@ impl Shared {
         }
         match &r.role {
             Role::Host { .. } => {
-                if r.state.apply(&cmd, self.me.0, now_ms()) {
-                    r.broadcast(&Frame::State(r.state.clone()));
+                let now = now_ms();
+                let controls = r.control.can_control(&self.me.0, &r.host.0);
+                let before = title_before(&cmd, &r.state);
+                if r.state.apply_as(&cmd, self.me.0, now, controls) {
+                    r.broadcast_change(&cmd, self.me, now);
                     self.jam_changed(r);
+                    self.jam_did(self.me, cmd, before, &r.state);
+                }
+                Ok(())
+            }
+            // A 0.6 host can't read Clear (it would drop the link).
+            Role::Member { link } if !link.v2 && cmd == Command::Clear => {
+                Err("the host's Hop is too old to clear the queue".into())
+            }
+            // A 0.6 host can't read Shuffle either: the same order as moves, one track at a
+            // time into place after the current one.
+            Role::Member { link } if !link.v2 && matches!(cmd, Command::Shuffle { .. }) => {
+                let Command::Shuffle { order } = &cmd else {
+                    unreachable!()
+                };
+                let mut q: Vec<u32> = r.state.queue.iter().map(|t| t.id).collect();
+                let start = r.state.current_index().map_or(0, |i| i + 1);
+                let mut to = start;
+                for id in order {
+                    let Some(from) = q.iter().position(|x| x == id) else {
+                        continue;
+                    };
+                    if from < start {
+                        continue;
+                    }
+                    if from != to {
+                        let x = q.remove(from);
+                        q.insert(to, x);
+                        send_on(
+                            link,
+                            &Frame::Command(Command::Move {
+                                item: *id,
+                                to: to as u32,
+                            }),
+                        )?;
+                    }
+                    to += 1;
                 }
                 Ok(())
             }
@@ -494,15 +668,19 @@ impl Shared {
             }
             tokio::time::sleep(RETRY_GAP).await;
         }
-        self.find_successor(room, token, HashSet::from([to])).await;
+        self.find_successor(room, token, HashSet::from([to]), true)
+            .await;
     }
 
     /// Leaves the room. A host hands it to the next member, or with `end` (or
     /// alone) ends it for everyone.
     pub(crate) fn jam_leave(&self, end: bool) {
-        let Some(r) = lock(&self.jams.room).take() else {
+        let Some(mut r) = lock(&self.jams.room).take() else {
             return;
         };
+        if !end {
+            r.prefer_v2_successor();
+        }
         let (reason, was_host) = match &r.role {
             Role::Host { links } => {
                 let ending = end || links.is_empty();
@@ -512,7 +690,11 @@ impl Shared {
                         let _ = link.tx.try_send(Bytes::from(wire.clone()));
                     }
                 }
-                if ending {
+                if ending && !end && r.took_over {
+                    // Alone in a room I only took over because its host stopped answering:
+                    // it may go on there, so it isn't over for everyone.
+                    (JamEndReason::Left, false)
+                } else if ending {
                     (JamEndReason::Ended, true)
                 } else {
                     (JamEndReason::Left, false)
@@ -605,15 +787,20 @@ impl Shared {
                             if !r.members.contains(&remote) {
                                 r.members.push(remote);
                             }
+                            // Someone came to me: I host this room for real now.
+                            r.took_over = false;
                             let welcome = Frame::Welcome(r.welcome());
                             let control = Frame::Control(r.control.clone());
                             let presence = r.presence();
                             // The newcomer gets the Welcome first (and on hop/jam/2 the
                             // control setting), everyone else the new list.
+                            // A queue too long for the Welcome follows in parts.
+                            let rest = v2 && r.state.queue.len() > MAX_QUEUE;
                             if let Role::Host { links } = &r.role
                                 && let Some(l) = links.get(&remote)
                                 && (send_on(l, &welcome).is_err()
-                                    || (v2 && send_on(l, &control).is_err()))
+                                    || (v2 && send_on(l, &control).is_err())
+                                    || (rest && r.send_state(l).is_err()))
                             {
                                 cancel.cancel();
                             }
@@ -693,19 +880,41 @@ impl Shared {
             if !mine {
                 return;
             }
+            let v2 =
+                matches!(&r.role, Role::Host { links } if links.get(&remote).is_some_and(|l| l.v2));
             match frame {
-                Frame::Command(cmd) => {
+                Frame::Command(mut cmd) => {
+                    // A hop/jam/1 member sees a window: its indices start there.
+                    if let Command::Move { to, .. } = &mut cmd
+                        && !v2
+                    {
+                        *to = to.saturating_add(r.state.window_start() as u32);
+                    }
                     if !r.may(&cmd, remote) {
                         tracing::debug!(peer = ?remote, "jam: command without control ignored");
                         // Their screen may have moved ahead of the room: show them the room.
                         if let Role::Host { links } = &r.role
                             && let Some(l) = links.get(&remote)
                         {
-                            let _ = send_on(l, &Frame::State(r.state.clone()));
+                            let _ = r.send_state(l);
                         }
-                    } else if r.state.apply(&cmd, remote.0, now_ms()) {
-                        r.broadcast(&Frame::State(r.state.clone()));
-                        self.jam_changed(r);
+                    } else {
+                        let now = now_ms();
+                        let controls = r.control.can_control(&remote.0, &r.host.0);
+                        let before = title_before(&cmd, &r.state);
+                        if r.state.apply_as(&cmd, remote.0, now, controls) {
+                            r.broadcast_change(&cmd, remote, now);
+                            self.jam_changed(r);
+                            self.jam_did(remote, cmd, before, &r.state);
+                        }
+                    }
+                }
+                Frame::Resync => {
+                    if let Role::Host { links } = &r.role
+                        && let Some(l) = links.get(&remote)
+                        && l.v2
+                    {
+                        let _ = r.send_state(l);
                     }
                 }
                 Frame::Chat(line) => {
@@ -823,10 +1032,25 @@ impl Shared {
     /// Knocks on `peer`, following redirects (never back to anyone in `avoid`).
     async fn knock_following(
         &self,
+        peer: PublicKey,
+        room: RoomId,
+        token: Token,
+        avoid: &HashSet<PublicKey>,
+    ) -> Answer {
+        self.knock_claiming(peer, room, token, avoid, None).await
+    }
+
+    /// As [`Self::knock_following`]; with `claimed`, shared by asks running at once, a
+    /// redirect is followed only to a peer no other ask has claimed. Two joins to the same
+    /// host would leave it keeping one link (the last it admitted) and me the other (the
+    /// first Welcome to arrive): its frames, an End among them, would go where I'm not.
+    async fn knock_claiming(
+        &self,
         mut peer: PublicKey,
         room: RoomId,
         token: Token,
         avoid: &HashSet<PublicKey>,
+        claimed: Option<&std::sync::Mutex<HashSet<PublicKey>>>,
     ) -> Answer {
         let mut seen = HashSet::new();
         for _ in 0..=MAX_REDIRECTS {
@@ -835,6 +1059,12 @@ impl Shared {
                 Answer::Redirect(h)
                     if h != self.me && !seen.contains(&h) && !avoid.contains(&h) =>
                 {
+                    if let Some(c) = claimed
+                        && !lock(c).insert(h)
+                    {
+                        // Another ask has that host already.
+                        return Answer::Failed("asked already".into());
+                    }
                     peer = h;
                 }
                 Answer::Redirect(_) => return Answer::Failed("redirect loop".into()),
@@ -871,30 +1101,49 @@ impl Shared {
         token: Token,
         candidates: Vec<PublicKey>,
     ) -> Result<Box<Joined>, String> {
+        // Only the invite's host can say the room is gone: another member not being in
+        // it says nothing while the host is out of reach. If that host is me, I know.
+        let mut refused = (candidates.first() == Some(&self.me)).then_some(Refusal::NoRoom);
         let mut seen = HashSet::new();
         let list: Vec<PublicKey> = candidates
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|c| *c != self.me && seen.insert(*c))
             .collect();
-        let Some((&first, rest)) = list.split_first() else {
-            return Err("nobody to ask".into());
-        };
         let none = HashSet::new();
-        let mut refused = None;
-        match self.knock_following(first, room, token, &none).await {
-            Answer::Welcome(j) => return Ok(j),
-            Answer::Refused(Refusal::BadToken) => return Err("this invite is not valid".into()),
-            Answer::Refused(Refusal::Full) => return Err("this Jam is full".into()),
-            Answer::Refused(Refusal::NoRoom) => refused = Some(Refusal::NoRoom),
-            Answer::Failed(e) => {
-                tracing::debug!(peer = ?first, "jam: invite's host did not answer: {e}")
+        let rest = if refused.is_some() {
+            &list[..]
+        } else {
+            let Some((&first, rest)) = list.split_first() else {
+                return Err("nobody to ask".into());
+            };
+            match self.knock_following(first, room, token, &none).await {
+                Answer::Welcome(j) => return Ok(j),
+                Answer::Refused(Refusal::BadToken) => {
+                    return Err("this invite is not valid".into());
+                }
+                Answer::Refused(Refusal::Full) => return Err("this Jam is full".into()),
+                Answer::Refused(Refusal::NoRoom) => refused = Some(Refusal::NoRoom),
+                Answer::Failed(e) => {
+                    tracing::debug!(peer = ?first, "jam: invite's host did not answer: {e}")
+                }
+                Answer::Redirect(_) => {}
             }
-            Answer::Redirect(_) => {}
-        }
+            rest
+        };
         let mut asks = tokio::task::JoinSet::new();
-        for peer in rest.iter().copied().take(MAX_PARALLEL_DIALS) {
+        let asked: Vec<PublicKey> = rest.iter().copied().take(MAX_PARALLEL_DIALS).collect();
+        // Everyone asked directly answers for themselves; a redirect never adds a second ask.
+        let claimed = Arc::new(std::sync::Mutex::new(
+            asked.iter().copied().collect::<HashSet<_>>(),
+        ));
+        for peer in asked {
             let me = self.clone();
-            asks.spawn(async move { me.knock_following(peer, room, token, &HashSet::new()).await });
+            let claimed = claimed.clone();
+            asks.spawn(async move {
+                me.knock_claiming(peer, room, token, &HashSet::new(), Some(&claimed))
+                    .await
+            });
         }
         let mut found = None;
         while let Some(done) = asks.join_next().await {
@@ -914,7 +1163,11 @@ impl Shared {
         match (found, refused) {
             (Some(f), _) => Ok(f),
             (None, Some(Refusal::Full)) => Err("this Jam is full".into()),
-            _ => Err("this Jam has ended".into()),
+            // Its host answered that the room isn't there (and no one else has it): it ended.
+            (None, Some(Refusal::NoRoom)) => Err("this Jam has ended".into()),
+            // Nobody answered at all: the host may only be out of reach for now (a phone
+            // asleep, a network change). Not "ended", or the invite would say so for good.
+            _ => Err(JAM_UNREACHABLE.into()),
         }
     }
 
@@ -951,6 +1204,8 @@ impl Shared {
                     host,
                     members: w.members.into_iter().map(PublicKey).collect(),
                     state: w.state,
+                    sync: SyncAssembler::default(),
+                    resyncing: false,
                     chat: w.chat.into_iter().collect(),
                     next_chat_id,
                     role: Role::Member {
@@ -966,6 +1221,7 @@ impl Shared {
                     offset_ms: 0,
                     samples: VecDeque::new(),
                     cancel: room_cancel,
+                    took_over: false,
                 });
             }
             (Some(r), Some(room)) if r.room == room => {
@@ -976,6 +1232,8 @@ impl Shared {
                 r.host = host;
                 r.members = w.members.into_iter().map(PublicKey).collect();
                 r.state = w.state;
+                r.sync = SyncAssembler::default();
+                r.resyncing = false;
                 r.title = w.title;
                 // Keep my log; add lines I missed while away.
                 for line in w.chat {
@@ -1098,11 +1356,53 @@ impl Shared {
         }
         match frame {
             Frame::State(s) => {
-                if s.rev > r.state.rev {
+                if s.rev > r.state.rev || (r.resyncing && s.rev == r.state.rev) {
                     r.state = s;
+                    r.resyncing = false;
                     self.jam_changed(r);
                 }
             }
+            Frame::Applied {
+                cmd,
+                by,
+                at_ms,
+                rev,
+            } => {
+                let before = title_before(&cmd, &r.state);
+                if rev <= r.state.rev || r.resyncing {
+                    // Old news, or the whole state is on its way.
+                } else if rev == r.state.rev + 1
+                    && r.state
+                        .apply_as(&cmd, by, at_ms, r.control.can_control(&by, &r.host.0))
+                    && r.state.rev == rev
+                {
+                    self.jam_changed(r);
+                    self.jam_did(PublicKey(by), cmd, before, &r.state);
+                } else {
+                    // Missed something: ask for the whole state.
+                    tracing::debug!("jam: out of step with the host; resyncing");
+                    r.resyncing = true;
+                    if let Role::Member { link } = &r.role {
+                        let _ = send_on(link, &Frame::Resync);
+                    }
+                }
+            }
+            Frame::Sync(head) => r.sync.head(head),
+            Frame::Tracks { rev, tracks } => match r.sync.tracks(rev, tracks) {
+                Some(Ok(s)) if s.rev >= r.state.rev => {
+                    r.state = s;
+                    r.resyncing = false;
+                    self.jam_changed(r);
+                }
+                Some(Err(e)) => {
+                    tracing::debug!("jam: bad sync from the host: {e}");
+                    r.resyncing = true;
+                    if let Role::Member { link } = &r.role {
+                        let _ = send_on(link, &Frame::Resync);
+                    }
+                }
+                _ => {}
+            },
             Frame::Presence { members } => {
                 r.members = members.into_iter().map(PublicKey).collect();
                 self.jam_changed(r);
@@ -1178,7 +1478,8 @@ impl Shared {
                 tokio::time::sleep(RETRY_GAP).await;
             }
         }
-        self.find_successor(room, token, HashSet::from([old])).await;
+        self.find_successor(room, token, HashSet::from([old]), !graceful)
+            .await;
     }
 
     /// Reconnecting: joins the first member in join order (not in `skipped`)
@@ -1188,6 +1489,8 @@ impl Shared {
         room: RoomId,
         token: Token,
         mut skipped: HashSet<PublicKey>,
+        // The host stopped answering (rather than handing the room over).
+        lost: bool,
     ) {
         loop {
             let successor = {
@@ -1211,6 +1514,7 @@ impl Shared {
                         r.role = Role::Host {
                             links: HashMap::new(),
                         };
+                        r.took_over = lost;
                         tracing::debug!("jam: now hosting");
                         self.jam_changed(r);
                         return;

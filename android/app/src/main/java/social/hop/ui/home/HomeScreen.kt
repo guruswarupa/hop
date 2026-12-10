@@ -18,7 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -74,13 +75,22 @@ enum class Reach { Offline, Alone, Waiting }
 class HomeViewModel(container: AppContainer) : PostListViewModel(container) {
     /** Everything, posts or photos (Home's dropdown). */
     val filter = container.prefs.settings.map { it.feedFilter }.stateIn(viewModelScope, SharingStarted.Eagerly, social.hop.data.FeedFilter.Everything)
+    /**
+     * The filter each tab's rows were last loaded with; null before its first load. A tab reloads
+     * only when the chosen filter differs from what it shows, never because the saved filter
+     * arrived after the first page (which then already used it).
+     */
+    private var followingFilter: social.hop.data.FeedFilter? = null
+    private var networkFilter: social.hop.data.FeedFilter? = null
     val following = PostPager(viewModelScope) { limit, before ->
         val f = filter.value
+        followingFilter = f
         // 0.6: me, friends, and people I asked (their posts show while the request waits).
         social.hop.ui.common.loadFiltered(limit, before, { n, b -> backend.friendsTimeline(n, b) }, f::keep)
     }
     val network = PostPager(viewModelScope) { limit, before ->
         val f = filter.value
+        networkFilter = f
         social.hop.ui.common.loadFiltered(limit, before, { n, b -> backend.networkTimeline(n, b) }, f::keep)
     }
 
@@ -102,13 +112,9 @@ class HomeViewModel(container: AppContainer) : PostListViewModel(container) {
         // Reload whenever the filter changes, including when the saved one arrives after the
         // first page was fetched with the default.
         viewModelScope.launch {
-            var last = filter.value
             filter.collect { f ->
-                if (f != last) {
-                    last = f
-                    following.retry()
-                    network.retry()
-                }
+                followingFilter?.let { if (it != f) following.retry() }
+                networkFilter?.let { if (it != f) network.retry() }
             }
         }
         following.start()
@@ -205,13 +211,10 @@ fun HomeScreen() {
     Column(Modifier.fillMaxSize().background(HopTheme.colors.background)) {
         HopTopBar(
             showDivider = false,
-            // The mark's stem lines up with the page's content below it (Space.page from the edge). The
-            // bar already insets its title by 16dp, and the glyph has 4/24 of its width as side bearing.
-            titleContent = { HopMark(size = 26.dp, modifier = Modifier.offset(x = Space.page - 16.dp - 26.dp * 4 / 24)) },
-            actions = {
-                FeedFilterMenu(vm)
-                HopIconButton(HopIcons.PersonAdd, "Invite a friend", { nav.go(Routes.INVITE) })
-            },
+            // The mark sits in the middle of the bar. Inviting a friend lives on your profile's bar.
+            centered = true,
+            titleContent = { HopMark(size = 26.dp) },
+            actions = { FeedFilterMenu(vm) },
         )
         HopTabs(
             tabs = listOf("Friends", "Network"),
@@ -231,7 +234,7 @@ fun HomeScreen() {
         // A phone can keep Hop alive for days: look for updates again when Home comes back.
         val updates = social.hop.ui.common.LocalAppContainer.current.updates
         androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
-            if (social.hop.BuildConfig.UPDATER) updates.checkIfDue()
+            if (social.hop.Edition.updater) updates.checkIfDue()
             onPauseOrDispose { }
         }
         AnimatedVisibility(visible = reach != null) {
@@ -239,6 +242,9 @@ fun HomeScreen() {
         }
         Box(Modifier.weight(1f).tabSwipeAtEdges { pager.currentPage }) {
             HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it }) { page ->
+                // Each page keeps its drawing to itself: the neighbouring page is composed beside it, and
+                // anything drawn past a page's edge (an animating image, a ripple) would show on the other.
+                Box(Modifier.fillMaxSize().clipToBounds()) {
                 if (page == 0) {
                     PostList(
                         state = following,
@@ -252,7 +258,14 @@ fun HomeScreen() {
                         testTag = "home-following",
                         fold = true,
                         // The starter checklist (or the backup card) scrolls with the posts.
-                        header = { item("starter", contentType = "starter") { StarterArea(starter) } },
+                        // Never zero height: a list whose first item has no height counts its first post as
+                        // the top (index 1). A card arriving in the header then lands above the screen, and
+                        // the first pull scrolls back to it instead of refreshing (#79).
+                        header = {
+                            item("starter", contentType = "starter") {
+                                Box(Modifier.fillMaxWidth().heightIn(min = 1.dp)) { StarterArea(starter) }
+                            }
+                        },
                         empty = {
                             val copy = HomeEmpty.friends(followingCount, reach)
                             val onAction: (() -> Unit)? = when (copy.action) {
@@ -286,6 +299,7 @@ fun HomeScreen() {
                             )
                         },
                     )
+                }
                 }
             }
             ComposeFab(
