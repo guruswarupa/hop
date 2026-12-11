@@ -232,7 +232,7 @@ private fun LiveCard(item: LiveItem, onOpen: () -> Unit, onJoin: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Faces(item.people, LiveFace, overlap = 12.dp, max = 4)
             Spacer(Modifier.weight(1f))
-            LiveBadge(if (item is LiveItem.Jam) "Jam" else "Live")
+            LiveBadge(if (item is LiveItem.Jam) LiveNowCopy.badge(item.jam) else "Live")
         }
         Spacer(Modifier.weight(1f))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -262,7 +262,14 @@ private fun LiveCard(item: LiveItem, onOpen: () -> Unit, onJoin: () -> Unit) {
         )
         Spacer(Modifier.height(Space.s))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            PillButton("Join", onJoin, small = true, modifier = Modifier.testTag("$tag-join"))
+            val action = if (item is LiveItem.Jam) LiveNowCopy.action(item.jam) else "Join"
+            PillButton(
+                action,
+                onJoin,
+                small = true,
+                style = if (action == "Open") ButtonStyle.Outline else ButtonStyle.Ink,
+                modifier = Modifier.testTag(if (action == "Join") "$tag-join" else "$tag-${action.lowercase()}"),
+            )
             if (item is LiveItem.Jam) {
                 Spacer(Modifier.width(Space.s))
                 Text(LiveNowCopy.listening(item.people.size), style = HopTheme.type.caption, color = c.tertiary)
@@ -327,29 +334,29 @@ private val OnlineRing @Composable get() = HopTheme.colors.kind.quote
 @Composable
 internal fun LiveEmpty(onStartJam: () -> Unit) {
     val c = HopTheme.colors
-    Row(
+    // #124: the same calm, centred mascot moment as the other empty states, sized for a section.
+    Column(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = Space.page)
             .clip(CardShape)
             .background(c.surface)
             .border(1.dp, c.hairline, CardShape)
-            .padding(Space.m)
+            .padding(horizontal = Space.l, vertical = Space.l)
             .testTag("live-empty"),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Mascot(MascotPose.LookingAround, width = 84.dp, height = 72.dp, count = 2)
-        Spacer(Modifier.width(Space.m))
-        Column(Modifier.weight(1f)) {
-            Text("Nothing live yet", style = HopTheme.type.headline, color = c.text)
-            Text(
-                "Calls and Jams your friends are in show up here.",
-                style = HopTheme.type.caption,
-                color = c.secondary,
-                modifier = Modifier.padding(top = 2.dp, bottom = Space.s),
-            )
-            StartJamButton(onStartJam)
-        }
+        Mascot(MascotPose.Headphones, width = 168.dp, height = 132.dp, count = 3)
+        Spacer(Modifier.height(Space.m))
+        Text("Nothing live right now", style = HopTheme.type.headline, color = c.text, textAlign = TextAlign.Center)
+        Text(
+            "When friends are on a call or in a Jam, you can drop in from here.",
+            style = HopTheme.type.callout,
+            color = c.secondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = Space.xs, bottom = Space.m),
+        )
+        StartJamButton(onStartJam)
     }
 }
 

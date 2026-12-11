@@ -39,7 +39,7 @@ class JamResolverTest {
 
     @Test
     fun youtubePlaylistNeedsNoSearch() = runBlocking {
-        val r = JamResolver(fetch = { url -> if (url.contains("/playlist?list=")) page("yt_playlist.html") else error("no search: $url") })
+        val r = JamResolver(fetch = { url -> if (url.contains("/playlist?list=")) page("yt_playlist.html") else error("no search: $url") }, post = { _, _ -> null })
         val out = r.resolve(JamSource.YouTubePlaylist("PL6NdkXsPL07KN01gH2vucrHCEyyNmVEx4"))
         assertEquals(5, out.tracks.size)
         assertTrue(out.unmatched.isEmpty())
@@ -50,6 +50,8 @@ class JamResolverTest {
         fetch = { url -> if (url.contains("/playlist?list=")) page("yt_playlist_long.html") else error("no fetch: $url") },
         post = { url, body ->
             assertEquals(JamResolver.CONTINUATION_URL, url)
+            // The browse request for the whole list goes unanswered here: the page is read instead.
+            if (!org.json.JSONObject(body).has("continuation")) return@JamResolver null
             posted += body
             val token = org.json.JSONObject(body).getString("continuation")
             when {
@@ -146,6 +148,22 @@ class JamResolverTest {
     @Test(expected = JamResolveException::class)
     fun aPageThatWontLoadSaysSo() {
         runBlocking { JamResolver(fetch = { null }).resolve(JamSource.AppleMusic("https://music.apple.com/us/album/x/1", null)) }
+    }
+
+    @Test
+    fun searchOffersTheTopFewResultsInOrder() = runBlocking {
+        val video = { id: String, title: String, by: String, len: String ->
+            """{"videoRenderer":{"videoId":"$id","title":{"runs":[{"text":"$title"}]},"ownerText":{"runs":[{"text":"$by"}]},"lengthText":{"simpleText":"$len"}}}"""
+        }
+        val items = (1..6).joinToString(",") { video("vid000000${it}A", "Song $it", "Channel $it", "3:0$it") }
+        val html = "<script>var ytInitialData = {\"contents\":[$items]};</script>"
+        val r = JamResolver(fetch = { url -> if (url.startsWith("https://www.youtube.com/results?")) html else null })
+        val out = r.choices("some song")!!
+        assertEquals(listOf("Song 1", "Song 2", "Song 3", "Song 4"), out.map { it.title })
+        assertEquals("Channel 2", out[1].artist)
+        assertEquals(182_000L, out[1].durationMs)
+        assertEquals(emptyList<Any>(), JamResolver(fetch = { "<html></html>" }).choices("nothing"))
+        assertEquals(null, JamResolver(fetch = { null }).choices("offline"))
     }
 
     @Test

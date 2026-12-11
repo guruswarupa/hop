@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -49,6 +50,11 @@ class AppContainer(
     val feedLocal: social.hop.data.feed.FeedLocalStore =
         context?.let { social.hop.data.feed.FeedLocalStore.persistent(it, scope) } ?: social.hop.data.feed.FeedLocalStore()
 
+    /** #124: doodles of saved post drafts (nothing kept without a context: tests, previews). */
+    val doodleDrafts: social.hop.data.feed.DoodleDrafts by lazy {
+        social.hop.data.feed.DoodleDrafts(context?.filesDir?.let { java.io.File(it, "draft-doodles") })
+    }
+
     /** Everything the UI reads, with blocked accounts and muted words filtered out (feed). */
     val backend: HopBackend = social.hop.data.feed.FilteredBackend(backend, feedLocal)
 
@@ -74,7 +80,12 @@ class AppContainer(
     /** Karma totals for what is on screen, and my tier-ups. */
     val karma = social.hop.data.KarmaRepository(this.backend, scope).also { it.start() }
 
-    val session = Session(backend, prefs) { applyMediaSettings(); syncDefaultPubs() }
+    /** fix091: game moves on their way, kept on disk until the core has them. */
+    val gameOutbox = social.hop.data.GameOutbox(
+        this.backend, scope, context?.filesDir?.let { java.io.File(it, "game-outbox.json") }, clock,
+    ) { chat -> social.hop.ui.messages.ChatApps.touched(chat) }
+
+    val session = Session(backend, prefs) { applyMediaSettings(); syncDefaultPubs(); gameOutbox.resume() }
 
     /** Default pubs (baked list, refreshed daily from GitHub). Not in demo mode. */
     val defaultPubs = social.hop.data.DefaultPubs(
@@ -100,10 +111,21 @@ class AppContainer(
     /** Metered or not, reported to the core whenever it changes. */
     val network: NetworkMeter? = context?.let { NetworkMeter(it).also { m -> m.start() } }
 
+    /** reconnect (#124): un-sticks the node's networking (driven by [SyncController] and [HopService]). */
+    val watchdog = social.hop.service.NetworkWatchdog(
+        backend = this.backend,
+        hasNetwork = { network?.hasValidatedNetwork() ?: true },
+        clock = clock,
+    )
+
     init {
         network?.let { meter ->
             scope.launch {
                 meter.metered.collect { m -> if (session.opened) runCatching { backend.setNetworkMetered(m) } }
+            }
+            // reconnect (#124): the core cannot see network changes on Android.
+            scope.launch {
+                meter.changes.collect { why -> if (session.opened) watchdog.networkEvent(why) }
             }
         }
         // money lane (#94): finishes downloads and resumes transfers after a restart.
@@ -146,6 +168,34 @@ class AppContainer(
             scope.launch { m.mode.collect { p.edit().putString("mode", it.name).apply() } }
         }
     }
+    /** jam (#125): my music library (saved songs, playlists, Recently played), on this phone only. */
+    val music = social.hop.jam.MusicLibrary(
+        context?.let { social.hop.jam.MusicLibrary.Store.FileStore(java.io.File(it.filesDir, "music_library.json")) } ?: social.hop.jam.MusicLibrary.Store.Memory(),
+        clock,
+        writer = if (context != null) ({ r -> scope.launch(Dispatchers.IO) { r.run() } }) else ({ r -> r.run() }),
+    )
+    /** jam (#125): suggestions from YouTube's radio, asked by this phone; never in unit tests. */
+    val radio: social.hop.jam.JamRadio = if (context != null) social.hop.jam.JamRadio(clock = clock) else social.hop.jam.JamRadio.Offline
+    /** jam (#125): Keep it going, when this phone acts for the room. */
+    val autoplay = social.hop.jam.JamAutoplay(jam, radio, scope) { context == null || !social.hop.jam.JamPlayback.heldHere }.also { it.start() }
+
+    init {
+        // jam (#125): Recently played, every song a Jam I'm in plays.
+        scope.launch {
+            jam.jam
+                .map { j -> j?.takeIf { it.playing && !it.finished }?.let { it.room to it.currentTrack } }
+                .distinctUntilChanged { a, b -> a?.first == b?.first && a?.second?.id == b?.second?.id }
+                .collect { p ->
+                    val t = p?.second ?: return@collect
+                    music.played(social.hop.jam.Song.of(t), by = if (t.addedBy.isMe) "" else t.addedBy.name, byMe = t.addedBy.isMe)
+                }
+        }
+    }
+
+    /** jam (#116): Continue in Jam, what another app is playing, offered on Home. */
+    val nowPlaying: social.hop.jam.NowPlayingSource = context?.let { social.hop.jam.AndroidNowPlaying(it.applicationContext) } ?: social.hop.jam.NowPlayingSource.None
+    val continueJam = social.hop.jam.ContinueJam(jam, this.backend, nowPlaying, scope, clock, enabled = { prefs.current().jamContinue })
+        .also { social.hop.jam.ContinueJam.watch(context, it) }
     /** profile: birthdays (#101): mine, friends' for the Home banner, and reminders. */
     val birthdays = social.hop.data.BirthdayRepository(
         backend,

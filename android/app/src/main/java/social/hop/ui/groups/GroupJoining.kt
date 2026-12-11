@@ -251,7 +251,7 @@ fun GroupInviteScreen(id: String) {
                             modifier = Modifier.padding(horizontal = Space.xxl).testTag("invite-url"),
                         )
                         Spacer(Modifier.height(Space.m))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = Space.page).testTag("invite-actions"), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                             PillButton("Share", { shareText(context, GroupLinks.shareMessage(s.name, link.code)) }, small = true, modifier = Modifier.weight(1f).testTag("invite-share"))
                             PillButton("Copy link", {
                                 copyText(context, url)
@@ -350,7 +350,7 @@ private fun RequestRow(r: GroupJoinRequest, onProfile: () -> Unit, onApprove: ()
         Spacer(Modifier.width(Space.m))
         Column(Modifier.weight(1f)) {
             Text(r.from.name, style = HopTheme.type.headline, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("@${r.from.handle}", style = HopTheme.type.caption, color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("@${r.from.handle}", style = HopTheme.meta(HopTheme.type.caption), color = c.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         PillButton("Decline", onDecline, small = true, style = ButtonStyle.Quiet, modifier = Modifier.widthIn(min = 88.dp).testTag("join-decline"))
         Spacer(Modifier.width(Space.xs))

@@ -1,6 +1,7 @@
 package social.hop.ui.messages
 
 import android.graphics.Bitmap
+import social.hop.data.withOutbox
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -43,6 +44,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -185,7 +187,43 @@ sealed interface ChatRow {
         override val ts get() = maxOf(invites.maxOfOrNull { it.ts } ?: 0L, logs.maxOfOrNull { it.endedAt } ?: 0L)
     }
 
+    /** #124: pings on one game, consecutive ones folded into one line that counts up. */
+    data class GamePings(val card: String, val type: social.hop.data.GameType, val pings: List<GameNotice>) : ChatRow {
+        override val key get() = "pings-" + pings.first().key
+        override val ts get() = pings.maxOf { it.ts }
+    }
+
+    /** #124: someone left (or resigned) a game. */
+    data class GameLeft(val leave: GameLeave) : ChatRow {
+        override val key get() = leave.key
+        override val ts get() = leave.ts
+    }
+
     companion object {
+        /**
+         * #124: consecutive [GamePings] (nothing else between them) folded into one line per game,
+         * each where its newest ping is.
+         */
+        fun foldPings(rows: List<ChatRow>): List<ChatRow> {
+            if (rows.none { it is GamePings }) return rows
+            val out = ArrayList<ChatRow>(rows.size)
+            val run = LinkedHashMap<String, GamePings>()
+            fun flush() {
+                out += run.values.sortedBy { it.ts }
+                run.clear()
+            }
+            for (r in rows) {
+                if (r is GamePings) {
+                    run[r.card] = run[r.card]?.let { it.copy(pings = it.pings + r.pings) } ?: r
+                } else {
+                    flush()
+                    out += r
+                }
+            }
+            flush()
+            return out
+        }
+
         /** [rows] with ended Jams' invites and saved Jam chats folded into [JamsEnded] lines. */
         fun foldEndedJams(rows: List<ChatRow>): List<ChatRow> {
             val out = ArrayList<ChatRow>(rows.size)
@@ -244,13 +282,26 @@ data class ChatThreadState(
     /** My newest message, where a group shows "Seen by N". */
     val lastMineId: String? get() = items.lastOrNull { it.fromMe && it.event == null && !it.removed }?.id
 
+    /** My newest message they have seen: the only one that says "Seen" (#124). */
+    val lastSeenMineId: String? get() = lastSeenMine(items)
+
     val rows: List<ChatRow> get() {
+        // #124: game pings (records, or 0.9's texts) and leaves read as quiet lines.
+        val (pings, legacyPings) = GameNotices.pings(items)
+        val leaves = GameNotices.leaves(items)
         val messages = (items + pending.filter { p -> items.none { it.id == p.id } }).map { item ->
-            if (item.event != null || item.nudge) ChatRow.System(item) else ChatRow.Message(item, pending = item.id.startsWith("pending-"))
+            val legacy = legacyPings[item.id]
+            when {
+                legacy != null -> ChatRow.GamePings(legacy.card, legacy.type, listOf(legacy))
+                item.event != null || item.nudge -> ChatRow.System(item)
+                else -> ChatRow.Message(item, pending = item.id.startsWith("pending-"))
+            }
         }
-        if (calls.isEmpty() && jamLogs.isEmpty()) return ChatRow.foldEndedJams(messages)
-        // Stable sort: messages keep their order, calls and saved Jams slot in at their time.
-        return ChatRow.foldEndedJams((messages + calls.map { ChatRow.Call(it) } + jamLogs.map { ChatRow.Jam(it) }).sortedBy { it.ts })
+        val extra = calls.map { ChatRow.Call(it) } + jamLogs.map { ChatRow.Jam(it) } +
+            pings.map { ChatRow.GamePings(it.card, it.type, listOf(it)) } + leaves.map { ChatRow.GameLeft(it) }
+        if (extra.isEmpty()) return ChatRow.foldPings(ChatRow.foldEndedJams(messages))
+        // Stable sort: messages keep their order; calls, saved Jams and game lines slot in at their time.
+        return ChatRow.foldPings(ChatRow.foldEndedJams((messages + extra).sortedBy { it.ts }))
     }
 
     /** Ids of messages whose text contains [query], newest first. */
@@ -265,6 +316,10 @@ data class ChatThreadState(
         return t.isNotEmpty() && t.hopLength() <= Limits.DM_MAX_CHARS
     }
 }
+
+/** My newest plain message (not a card, event or nudge) that they have seen, if any. */
+internal fun lastSeenMine(items: List<ChatItem>): String? =
+    items.lastOrNull { it.fromMe && it.tick == ChatTick.Seen && it.event == null && !it.nudge && !it.removed && it.appCard == null }?.id
 
 /** The double-tap reaction. */
 internal const val HEART = "❤️"
@@ -369,7 +424,12 @@ class ChatThreadViewModel(private val container: AppContainer, val chat: String)
 
     fun cancelStrip() = _state.update { s -> s.copy(replyTo = null, editing = null, draft = if (s.editing != null) "" else s.draft, draftVersion = s.draftVersion + 1) }
 
-    fun send() {
+    /**
+     * Sends what's in the box. [typed] is the field's own text at the moment Send was tapped: the draft
+     * copy can lag a keystroke behind, and the last letters must not be lost.
+     */
+    fun send(typed: String? = null) {
+        if (typed != null && typed != _state.value.draft) _state.update { it.copy(draft = typed) }
         val s = _state.value
         if (!s.canSend) return
         val text = s.draft.trim()
@@ -399,7 +459,7 @@ class ChatThreadViewModel(private val container: AppContainer, val chat: String)
                 tick = ChatTick.Pending,
             )
         }
-        _state.update { it.copy(draft = if (restoreDraft != null) "" else it.draft, draftVersion = it.draftVersion + 1, replyTo = null, pending = it.pending + listOfNotNull(temp)) }
+        _state.update { it.copy(draft = if (restoreDraft != null) "" else it.draft, draftVersion = if (restoreDraft != null) it.draftVersion else it.draftVersion + 1, replyTo = null, pending = it.pending + listOfNotNull(temp)) }
         viewModelScope.launch {
             runCatching { container.backend.chatSend(chat, input) }
                 .onSuccess { sent ->
@@ -408,7 +468,11 @@ class ChatThreadViewModel(private val container: AppContainer, val chat: String)
                     }
                 }
                 .onFailure { e ->
-                    _state.update { it.copy(pending = it.pending - listOfNotNull(temp).toSet(), draft = restoreDraft ?: it.draft, draftVersion = it.draftVersion + 1, replyTo = reply) }
+                    // Put the failed text back only if nothing new has been typed since; never overwrite it.
+                    _state.update {
+                        val restore = restoreDraft != null && it.draft.isBlank()
+                        it.copy(pending = it.pending - listOfNotNull(temp).toSet(), draft = if (restore) restoreDraft!! else it.draft, draftVersion = if (restore) it.draftVersion + 1 else it.draftVersion, replyTo = reply)
+                    }
                     container.toast(e.friendly())
                 }
         }
@@ -618,11 +682,16 @@ fun ChatThread(
     val reminderBook by rememberReminders().book.collectAsState()
     val callBack = social.hop.ui.call.rememberCallLogCallBack()
     val lastMine = state.lastMineId
+    val lastSeen = state.lastSeenMineId
     // chat lane (#99): nudge-war counts and high-five combos, from this chat's own nudges.
     val nudges = remember(state.items) { nudgeStates(state.items) }
     val gameAsk by GameOpen.pending.collectAsState()
     // chat lane (#103): lists and countdowns.
     val names = remember(state.items) { chatNames(state.items) }
+    // #124: game lines name people who may not have written here yet.
+    val noticeNames = remember(names, members, peerName) {
+        members.associate { it.feed to it.name } + (if (!vm.isGroup && peerName != null) mapOf(vm.chat to peerName) else emptyMap()) + names
+    }
     val admins = rememberChatAdmins(vm.chat)
     val myFeed = rememberMyFeed()
     var listFor by remember { mutableStateOf<String?>(null) }
@@ -663,13 +732,17 @@ fun ChatThread(
     }
     // chat lane (#104): the game open full screen (from its card, or just started).
     var gameFor by remember { mutableStateOf<String?>(null) }
+    // fix091: moves on their way, and cards started twice (each opens the game it continues in).
+    val gameOutbox by container.gameOutbox.entries.collectAsState()
+    val gameDups = remember(state.items) { social.hop.data.GameSessions.duplicates(gameCards(state.items)) }
     LaunchedEffect(gameAsk, state.items) {
         val a = gameAsk ?: return@LaunchedEffect
         if (a.first == vm.chat && state.items.any { it.id == a.second && it.appCard == social.hop.data.model.ChatAppKind.GAME }) { gameFor = a.second; GameOpen.clear() }
     }
-    gameFor?.let { id ->
+    gameFor?.let { asked ->
+        val id = gameDups[asked] ?: asked
         val live = state.items.firstOrNull { it.id == id }
-        if (live == null) gameFor = null else GameScreen(vm.chat, live, state.items, myFeed, names, onDismiss = { gameFor = null })
+        if (live == null) gameFor = null else GameScreen(vm.chat, live, state.items, myFeed, noticeNames, onDismiss = { gameFor = null })
     }
     listFor?.let { id ->
         val live = state.items.firstOrNull { it.id == id }
@@ -729,6 +802,8 @@ fun ChatThread(
                             is ChatRow.Call -> social.hop.ui.call.CallLogRow(row.entry, callBack)
                             is ChatRow.Jam -> social.hop.ui.jam.JamLogRow(row.log)
                             is ChatRow.JamsEnded -> social.hop.ui.jam.JamsEndedRow(row.invites.size.coerceAtLeast(row.logs.size), row.ts, row.logs)
+                            is ChatRow.GamePings -> GameNoticeLine(pingText(row.pings, myFeed, noticeNames, if (vm.isGroup) null else vm.chat), row.type, "game-pings") { gameFor = row.card }
+                            is ChatRow.GameLeft -> GameNoticeLine(leaveText(row.leave, myFeed, noticeNames), row.leave.type, "game-left") { gameFor = row.leave.card }
                             is ChatRow.Message -> {
                                 val m = row.item
                                 fun same(o: ChatRow?) = o is ChatRow.Message && o.item.author.feed == m.author.feed && abs(o.ts - m.ts) <= 10 * 60_000
@@ -736,7 +811,7 @@ fun ChatThread(
                                 val cardLongPress = { b: androidx.compose.ui.geometry.Rect -> if (!row.pending && !m.removed) { haptics.longPress(); overlay = OverlayTarget(m, b) } }
                                 val list = if (m.appCard == social.hop.data.model.ChatAppKind.LIST) m.sharedList() else null
                                 val countdown = if (m.appCard == social.hop.data.model.ChatAppKind.COUNTDOWN) m.countdown(admins) else null
-                                val game = if (m.appCard == social.hop.data.model.ChatAppKind.GAME) m.game() else null
+                                val game = if (m.appCard == social.hop.data.model.ChatAppKind.GAME) m.withOutbox(gameOutbox, myFeed).game() else null
                                 val canvas = if (m.appCard == social.hop.data.model.ChatAppKind.CANVAS) m.canvasStrokes() else null
                                 if (moneyPeople.inFileBurst(m.id)) {
                                     // money lane (#94): drawn in the grouped card of the files sent with it.
@@ -747,10 +822,19 @@ fun ChatThread(
                                     CardRow(m, vm.isGroup && !m.fromMe, cardLongPress) {
                                         ViewOnceCardFor(vm.chat, m, once, myFeed, names, if (vm.isGroup) members.count { !it.isMe } else 1)
                                     }
+                                } else if (social.hop.jam.PlaylistCards.of(m) != null) { // jam (#125): a shared playlist
+                                    val card = social.hop.jam.PlaylistCards.of(m)!!
+                                    CardRow(m, vm.isGroup && !m.fromMe, cardLongPress) { social.hop.ui.jam.PlaylistCardFor(vm.chat, m, card) }
                                 } else if (canvas != null) {
                                     CardRow(m, vm.isGroup && !m.fromMe, cardLongPress) { CanvasCard(canvas) { canvasFor = m.id } }
                                 } else if (game != null) {
-                                    CardRow(m, vm.isGroup && !m.fromMe, cardLongPress) { GameCardView(m, game, myFeed, names, if (vm.isGroup) null else vm.chat) { gameFor = m.id } }
+                                    val winner = gameDups[m.id]
+                                    if (winner != null) {
+                                        DuplicateGameNote(game.card.type) { gameFor = winner }
+                                    } else {
+                                        val delivery = social.hop.data.GameDelivery.mine(m.id, m.apps, gameOutbox)
+                                        CardRow(m, vm.isGroup && !m.fromMe, cardLongPress) { GameCardView(m, game, myFeed, noticeNames, if (vm.isGroup) null else vm.chat, delivery) { gameFor = m.id } }
+                                    }
                                 } else if (list != null) {
                                     CardRow(m, vm.isGroup && !m.fromMe, cardLongPress) { ListCard(vm.chat, m, list, names) { listFor = m.id } }
                                 } else if (countdown != null) {
@@ -765,6 +849,7 @@ fun ChatThread(
                                     lifted = overlay?.item?.id == m.id,
                                     query = if (state.searchOpen) state.query.trim() else "",
                                     seenBy = if (vm.isGroup && m.id == lastMine && state.receiptsOn) m.seenBy else 0,
+                                    seenLabel = m.id == lastSeen,
                                     onReply = { if (enabled && !m.removed) { haptics.threshold(); vm.reply(m) } },
                                     onLongPress = { bounds -> if (!row.pending && !m.removed) { haptics.longPress(); overlay = OverlayTarget(m, bounds) } },
                                     onDoubleTap = if (enabled && !row.pending && !m.removed) {
@@ -803,7 +888,8 @@ fun ChatThread(
         // chat lane (#121): a view-once photo is never quoted, copied, forwarded or drawn on.
         val viewOnce = social.hop.data.ViewOnce.isViewOnce(item)
         val cardMoney = social.hop.ui.money.moneyCardReads(item) // money lane (#95)
-        val isCard = cardList != null || cardCountdown != null || cardGame != null || cardCanvas != null || viewOnce || cardMoney
+        val cardPlaylist = social.hop.jam.PlaylistCards.of(item) != null // jam (#125)
+        val isCard = cardList != null || cardCountdown != null || cardGame != null || cardCanvas != null || viewOnce || cardMoney || cardPlaylist
         MessageOverlay(
             target.copy(item = item),
             OverlayActions(
@@ -873,6 +959,8 @@ private fun MessageRow(
     lifted: Boolean,
     query: String,
     seenBy: Int,
+    /** The newest of my messages they have seen: it alone says "Seen". */
+    seenLabel: Boolean,
     onReply: () -> Unit,
     onLongPress: (Rect) -> Unit,
     /** Toggles ❤️; true when it was added (the heart pops). */
@@ -987,7 +1075,7 @@ private fun MessageRow(
                 }
                 if (m.reactions.isNotEmpty()) ReactionChips(m.id, m.reactions, onToggle = onReact, onOpen = onReactions)
                 if (reminderAt != null) ReminderChip(reminderAt, onReminder)
-                if (m.fromMe && endsGroup) MetaLine(m, pending, seenBy)
+                if (m.fromMe && (endsGroup || seenLabel)) MetaLine(m, pending, seenBy, seenLabel)
                 else if (m.edited && endsGroup) Text("edited", style = HopTheme.type.caption, color = c.tertiary, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
             }
         }
@@ -1014,8 +1102,8 @@ private fun Bubble(
     } else {
         RoundedCornerShape(topStart = if (startsGroup) big else small, topEnd = big, bottomEnd = big, bottomStart = if (endsGroup) big else small)
     }
-    val ink = if (m.fromMe) c.background else c.text
-    val fill = if (m.fromMe) c.text.copy(alpha = if (pending) 0.6f else 1f) else c.raised
+    val ink = if (m.fromMe) c.onBubbleMine else c.onBubbleTheirs
+    val fill = if (m.fromMe) c.bubbleMine.copy(alpha = if (pending) 0.6f else 1f) else c.bubbleTheirs
     if (m.removed) {
         Text(
             "Message removed",
@@ -1129,11 +1217,16 @@ private fun ReplyQuote(author: String?, text: String?, removed: Boolean, ink: Co
 }
 
 @Composable
-private fun MetaLine(m: ChatItem, pending: Boolean, seenBy: Int) {
+private fun MetaLine(m: ChatItem, pending: Boolean, seenBy: Int, seenLabel: Boolean) {
     val c = HopTheme.colors
+    val tick = if (pending) ChatTick.Pending else m.tick ?: ChatTick.Pending
+    // An older message they've seen says nothing: "Seen" sits under the newest one only (#124).
+    if (tick == ChatTick.Seen && !seenLabel) {
+        if (m.edited) Text("edited", style = HopTheme.type.caption, color = c.tertiary, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+        return
+    }
     Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         if (m.edited) Text("edited · ", style = HopTheme.type.caption, color = c.tertiary)
-        val tick = if (pending) ChatTick.Pending else m.tick ?: ChatTick.Pending
         Ticks(tick)
         // Groups: who has read my newest message so far.
         if (seenBy > 0 && tick != ChatTick.Seen) {
@@ -1144,7 +1237,7 @@ private fun MetaLine(m: ChatItem, pending: Boolean, seenBy: Int) {
 
 /** One tick: a pub has it. Two: their phone has it (every member's). Two in accent: seen (by everyone). */
 @Composable
-internal fun Ticks(tick: ChatTick, modifier: Modifier = Modifier) {
+internal fun Ticks(tick: ChatTick, modifier: Modifier = Modifier, seenText: Boolean = true) {
     val c = HopTheme.colors
     val label = when (tick) {
         ChatTick.Pending -> "Sending"
@@ -1166,7 +1259,7 @@ internal fun Ticks(tick: ChatTick, modifier: Modifier = Modifier) {
                 }
             }
         }
-        if (tick == ChatTick.Seen) Text(" Seen", style = HopTheme.type.caption, color = c.tertiary)
+        if (tick == ChatTick.Seen && seenText) Text(" Seen", style = HopTheme.type.caption, color = c.tertiary)
     }
 }
 
@@ -1228,14 +1321,14 @@ private fun ChatPhoto(media: ChatMedia, shape: RoundedCornerShape) {
         }
         // A GIF plays over its first frame once its frames are ready.
         moving?.let { Image(it, "GIF", Modifier.fillMaxSize().testTag("chat-gif"), contentScale = ContentScale.Crop) }
-        if (decoded == null && slow) ThinSpinner(18.dp, Color.White)
+        if (decoded == null && slow) ThinSpinner(18.dp, HopTheme.colors.onStage)
     }
     if (open && bitmap != null) {
         Dialog(onDismissRequest = { open = false }, properties = androidx.compose.ui.window.DialogProperties(
             usePlatformDefaultWidth = false,
         )) {
             Box(
-                Modifier.fillMaxSize().background(Color.Black).clickable { open = false }.testTag("chat-photo-viewer"),
+                Modifier.fillMaxSize().background(HopTheme.colors.stage).clickable { open = false }.testTag("chat-photo-viewer"),
                 contentAlignment = Alignment.Center,
             ) {
                 if (moving != null) {
@@ -1347,7 +1440,7 @@ private fun SharedPostCard(post: SharedPost, ink: Color, onOpen: () -> Unit, onA
             Avatar(post.author, 20.dp)
             Spacer(Modifier.width(6.dp))
             Text(post.author.name, style = HopTheme.type.caption.copy(fontWeight = FontWeight.Medium), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, false))
-            Text(" @${post.author.handle}", style = HopTheme.type.caption, color = ink.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(" @${post.author.handle}", style = HopTheme.meta(HopTheme.type.caption), color = ink.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (post.text.isNotEmpty()) {
             Text(post.text, style = HopTheme.type.callout, color = ink, maxLines = 6, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
@@ -1369,6 +1462,7 @@ private fun SharedPostCard(post: SharedPost, ink: Color, onOpen: () -> Unit, onA
 
 @Composable
 private fun ChatComposer(vm: ChatThreadViewModel, state: ChatThreadState, enabled: Boolean, members: List<Profile>) {
+    val composerMe = rememberMyFeed()
     val c = HopTheme.colors
     val context = LocalContext.current
     val haptics = rememberHaptics()
@@ -1448,10 +1542,15 @@ private fun ChatComposer(vm: ChatThreadViewModel, state: ChatThreadState, enable
         PlusAction.Game -> GamePickerSheet(
             onPick = { t ->
                 plusAction = null
-                if (t == social.hop.data.GameType.CHESS) { chessSetup = true; return@GamePickerSheet }
-                // Today's Hop Words: one per chat a day, so open it if it's there.
+                // fix091: one game of each kind per chat. One going opens instead (asking first
+                // if it has gone quiet); today's Hop Words is one per chat a day.
                 val today = java.time.LocalDate.now().toEpochDay()
-                val existing = if (t == social.hop.data.GameType.WORDS) state.items.lastOrNull { (it.game() as? GameView.Words)?.card?.day == today } else null
+                val going = social.hop.data.GameSessions.going(gameCards(state.items), t, today)
+                // A quiet game I can't abandon (a group game I'm not in) doesn't hold up a new one.
+                val existing = going?.takeIf { e ->
+                    !e.staleAt(GameClock.now(container)) || state.items.firstOrNull { it.id == e.id }?.game()?.leaveLabel(composerMe, vm.isGroup) != null
+                }
+                if (existing == null && t == social.hop.data.GameType.CHESS) { chessSetup = true; return@GamePickerSheet }
                 if (existing != null) {
                     GameOpen.request(vm.chat, existing.id)
                 } else {
@@ -1559,7 +1658,12 @@ private fun ChatComposer(vm: ChatThreadViewModel, state: ChatThreadState, enable
                     Modifier
                         .size(40.dp)
                         .background(if (state.canSend) c.accent else c.raised, CircleShape)
-                        .clickable(remember { MutableInteractionSource() }, ripple(bounded = false, radius = 20.dp), enabled = state.canSend) { haptics.send(); vm.send() }
+                        .clickable(remember { MutableInteractionSource() }, ripple(bounded = false, radius = 20.dp), enabled = state.canSend) {
+                            haptics.send()
+                            val typed = field.text.toString()
+                            if (state.editing == null && typed.isNotBlank()) field.clearText()
+                            vm.send(typed)
+                        }
                         .semantics { contentDescription = if (state.editing != null) "Save" else "Send" }
                         .testTag("chat-send"),
                     contentAlignment = Alignment.Center,
@@ -1668,4 +1772,4 @@ fun ChatSearchBar(state: ChatThreadState, onQuery: (String) -> Unit, onOlder: ()
 
 /** Kept for the time divider used by both chat screens. */
 @Composable
-internal fun ChatTime(ts: Long) = Text(Format.chat(ts, LocalNow.current), style = HopTheme.type.caption, color = HopTheme.colors.secondary)
+internal fun ChatTime(ts: Long) = Text(Format.chat(ts, LocalNow.current), style = HopTheme.meta(HopTheme.type.caption), color = HopTheme.colors.secondary)

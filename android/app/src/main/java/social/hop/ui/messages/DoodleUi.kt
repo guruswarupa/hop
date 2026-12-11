@@ -278,10 +278,16 @@ private fun ToolBar(
  * and stickers (tap where they go). [onSend] gets the finished picture.
  */
 @Composable
-internal fun DoodleEditor(background: Bitmap?, onSend: (Bitmap) -> Unit, onDismiss: () -> Unit) {
+internal fun DoodleEditor(
+    background: Bitmap?,
+    onSend: (Bitmap) -> Unit,
+    onDismiss: () -> Unit,
+    /** #124: the post composer keeps the strokes, so a doodle can be opened again and changed. */
+    history: DoodleHistory = remember { DoodleHistory() },
+    doneLabel: String = "Send",
+) {
     val c = HopTheme.colors
     val haptics = rememberHaptics()
-    val history = remember { DoodleHistory() }
     var version by remember { mutableIntStateOf(0) }
     val live = remember { mutableStateListOf<Pair<Float, Float>>() }
     var ink by remember { mutableStateOf(0xFFE8453C) }
@@ -300,7 +306,7 @@ internal fun DoodleEditor(background: Bitmap?, onSend: (Bitmap) -> Unit, onDismi
                 Text("Doodle", style = HopTheme.type.headline, color = c.text, modifier = Modifier.weight(1f))
                 HopIconButton(ChatIcons.Undo, "Undo", { if (history.undo()) { haptics.tick(); version++ } }, enabled = version >= 0 && history.size > 0, modifier = Modifier.testTag("doodle-undo"))
                 PlayfulButton(
-                    "Send",
+                    doneLabel,
                     {
                         haptics.send()
                         val w = background?.width?.coerceAtMost(1600) ?: 1200
@@ -452,9 +458,9 @@ internal fun CanvasCard(strokes: List<Stroke>, onOpen: () -> Unit) {
             .padding(10.dp)
             .testTag("canvas-card"),
     ) {
-        Box(Modifier.width(220.dp).aspectRatio(0.75f).clip(RoundedCornerShape(12.dp)).background(Color.White)) {
+        Box(Modifier.width(220.dp).aspectRatio(0.75f).clip(RoundedCornerShape(12.dp)).background(social.hop.ui.theme.Fixed.DoodlePaper)) {
             Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) { drawStrokes(strokes) }
-            if (strokes.isEmpty()) Text("A blank page", style = HopTheme.type.caption, color = Color(0xFF888888), modifier = Modifier.align(Alignment.Center))
+            if (strokes.isEmpty()) Text("A blank page", style = HopTheme.type.caption, color = social.hop.ui.theme.Fixed.DoodleHint, modifier = Modifier.align(Alignment.Center))
         }
         Spacer(Modifier.height(8.dp))
         Text("Live canvas", style = HopTheme.type.callout.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.padding(horizontal = 4.dp))

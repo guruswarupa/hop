@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -69,15 +70,12 @@ import kotlin.math.roundToInt
 private const val GLYPHS = " ♟♞♝♜♛♚"
 private val PIECE_NAMES = listOf("", "pawn", "knight", "bishop", "rook", "queen", "king")
 
+/** A crisp two-tone board in the theme's colours (Hop: paper and a soft warm persimmon). */
 @Composable
-private fun boardColors(): Pair<Color, Color> {
-    val c = HopTheme.colors
-    // A crisp two-tone board in Hop's colours: paper and a soft warm persimmon.
-    return if (c.isDark) Color(0xFF2B2725) to Color(0xFF5A3A2E) else Color(0xFFFFFAF3) to Color(0xFFF6C3AC)
-}
+private fun boardColors(): Pair<Color, Color> = HopTheme.colors.game.let { it.boardLight to it.boardDark }
 
-private val PAPER = Color(0xFFFFFDF8)
-private val INK = Color(0xFF1A1513)
+private val PAPER: Color @Composable get() = HopTheme.colors.game.pieceLight
+private val INK: Color @Composable get() = HopTheme.colors.game.pieceDark
 
 /** A piece: solid paper-white with an ink outline, or solid ink. */
 @Composable
@@ -176,7 +174,7 @@ internal fun ChessBoard(
                         val tint = when {
                             s == check -> c.danger.copy(alpha = 0.55f)
                             s == from -> c.accent.copy(alpha = 0.45f)
-                            last != null && (s == last.from || s == last.to) -> Color(0xFFF2C94C).copy(alpha = 0.45f)
+                            last != null && (s == last.from || s == last.to) -> c.game.lastMove.copy(alpha = 0.45f)
                             else -> Color.Transparent
                         }
                         Box(
@@ -286,7 +284,7 @@ private fun Captured(game: ChessGame, color: Int, name: String, toMove: Boolean)
 
 /** The chess screen's body: players, the board, and draw / resign / PGN. */
 @Composable
-internal fun ChessPlay(chat: String, item: ChatItem, g: GameView.Chess, me: FeedId?, names: Map<FeedId, String>, onRematch: () -> Unit) {
+internal fun ChessPlay(chat: String, item: ChatItem, g: GameView.Chess, me: FeedId?, names: Map<FeedId, String>, onRematch: () -> Unit, onResign: () -> Unit, boardMax: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Unspecified, delivery: social.hop.data.MoveState? = null) {
     val c = HopTheme.colors
     val container = LocalAppContainer.current
     val clipboard = LocalClipboardManager.current
@@ -307,12 +305,12 @@ internal fun ChessPlay(chat: String, item: ChatItem, g: GameView.Chess, me: Feed
             else -> names[f] ?: "Someone"
         }
     }
-    var confirmResign by remember { mutableStateOf(false) }
     var myName by remember { mutableStateOf("You") }
     LaunchedEffect(Unit) { myName = ChatApps.myName(container) }
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    // #124: on a short screen the board (and the rows with it) narrows so the controls fit under it.
+    Column(Modifier.widthIn(max = boardMax).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         val top = if (flipped) 1 else -1
-        Text(g.status(me, names, if (social.hop.data.model.ChatIds.isGroup(chat)) null else chat), style = HopTheme.type.title.copy(fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.padding(bottom = Space.s).testTag("game-turn"))
+        Text(g.turnLine(me, names, if (social.hop.data.model.ChatIds.isGroup(chat)) null else chat, delivery), style = HopTheme.type.title.copy(fontWeight = FontWeight.Bold), color = c.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(bottom = Space.s).testTag("game-turn"))
         Captured(game, top, nameOf(top), shown.side == top && !game.over)
         ChessBoard(
             shown,
@@ -338,28 +336,28 @@ internal fun ChessPlay(chat: String, item: ChatItem, g: GameView.Chess, me: Feed
         Spacer(Modifier.height(Space.m))
         val mine = myColor != 0 && game.colorOf(me) != 0
         if (!game.over && pending == null && (me == null || !game.canMove(me))) {
-            WaitingFor(chat, social.hop.data.GameType.CHESS, game.playerOf(game.position.side), me, names, Modifier.padding(bottom = Space.m))
+            WaitingFor(chat, item.id, social.hop.data.GameType.CHESS, game.playerOf(game.position.side), me, names, Modifier.padding(bottom = Space.m), compact = true)
         }
         when {
             game.over -> PlayfulButton("Rematch", onRematch, Modifier.testTag("game-rematch"), leading = "🔁")
             game.drawOffer != null && game.drawOffer != me && mine -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PlayfulButton("Accept draw", { move(JSONObject().put("g", "chess").put("draw", "accept")) }, Modifier.testTag("chess-draw-accept"), small = true)
-                PlayfulButton("No thanks", { move(JSONObject().put("g", "chess").put("draw", "decline")) }, Modifier.testTag("chess-draw-decline"), tone = PlayfulTone.Soft, small = true)
+                PlayfulButton("Accept draw", { move(JSONObject().put("g", "chess").put("draw", "accept").put("ply", game.ucis.size)) }, Modifier.testTag("chess-draw-accept"), small = true)
+                PlayfulButton("No thanks", { move(JSONObject().put("g", "chess").put("draw", "decline").put("ply", game.ucis.size)) }, Modifier.testTag("chess-draw-decline"), tone = PlayfulTone.Soft, small = true)
             }
             mine -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val claim = game.flagged(now) && game.position.side != game.colorOf(me)
                 if (claim) {
-                    PlayfulButton("Claim the win", { move(JSONObject().put("g", "chess").put("claim", "time")) }, Modifier.testTag("chess-claim"), small = true)
+                    PlayfulButton("Claim the win", { move(JSONObject().put("g", "chess").put("claim", "time").put("ply", game.ucis.size)) }, Modifier.testTag("chess-claim"), small = true)
                 }
                 PlayfulButton(
                     if (game.drawOffer == me) "Draw offered" else "Offer draw",
-                    { haptics.tick(); move(JSONObject().put("g", "chess").put("draw", "offer")) },
+                    { haptics.tick(); move(JSONObject().put("g", "chess").put("draw", "offer").put("ply", game.ucis.size)) },
                     Modifier.testTag("chess-draw"),
                     tone = PlayfulTone.Soft,
                     small = true,
                     enabled = game.drawOffer == null && game.ucis.size >= 2,
                 )
-                PlayfulButton("Resign", { confirmResign = true }, Modifier.testTag("chess-resign"), tone = PlayfulTone.Soft, small = true)
+                PlayfulButton("Resign", onResign, Modifier.testTag("chess-resign"), tone = PlayfulTone.Soft, small = true)
             }
         }
         if (game.sans.isNotEmpty()) {
@@ -379,18 +377,6 @@ internal fun ChessPlay(chat: String, item: ChatItem, g: GameView.Chess, me: Feed
                     container.toast("PGN copied")
                 }.padding(6.dp).testTag("chess-pgn"),
             )
-        }
-    }
-    if (confirmResign) {
-        Dialog(onDismissRequest = { confirmResign = false }) {
-            Column(Modifier.background(c.surface, RoundedCornerShape(24.dp)).padding(Space.l), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Resign this game?", style = HopTheme.type.headline, color = c.text)
-                Spacer(Modifier.height(Space.m))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PlayfulButton("Keep playing", { confirmResign = false }, tone = PlayfulTone.Soft, small = true)
-                    PlayfulButton("Resign", { confirmResign = false; move(JSONObject().put("g", "chess").put("resign", true)) }, Modifier.testTag("chess-resign-yes"), tone = PlayfulTone.Danger, small = true)
-                }
-            }
         }
     }
 }
