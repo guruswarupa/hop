@@ -70,6 +70,7 @@ import social.hop.data.model.Profile
 import social.hop.media.ImageCodec
 import social.hop.ui.LocalNavigator
 import social.hop.ui.Routes
+import social.hop.ui.messages.info.chatInfoTabs
 import social.hop.ui.avatar.Avatar
 import social.hop.ui.common.friendly
 import social.hop.ui.common.hopViewModel
@@ -204,6 +205,10 @@ fun GroupInfoScreen(id: String) {
     var photoSheet by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    val shared = hopViewModel(key = "chat-shared-$id") { social.hop.ui.messages.info.ChatSharedViewModel(it, id) }
+    val sharedState by shared.state.collectAsStateWithLifecycle()
+    var infoTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val infoActions = social.hop.ui.messages.info.rememberChatInfoActions(id)
 
     Column(Modifier.fillMaxSize().background(c.background).imePadding().testTag("group-info-screen")) {
         HopTopBar("Group info", onBack = nav::back)
@@ -217,6 +222,7 @@ fun GroupInfoScreen(id: String) {
             return@Column
         }
         val member = g.iAmMember
+        val infoCtx = social.hop.ui.messages.info.ChatInfoContext(id, sharedState.items, sharedState.me, admins = g.admins.toSet() + g.owner, actions = infoActions)
         LazyColumn(Modifier.weight(1f)) {
             item("head") {
                 Column(Modifier.fillMaxWidth().padding(top = Space.xl, bottom = Space.l), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -317,6 +323,8 @@ fun GroupInfoScreen(id: String) {
                     onOptions = if (memberHasOptions(g, p)) ({ sheetFor = p }) else null,
                 )
             }
+            // profile (#68, #97): the invite link and Discover, on their own page.
+            if (member) item("joining") { social.hop.ui.groups.GroupJoiningRow(id, g.isAdmin) }
             if (member && g.isAdmin) {
                 item("settings") {
                     Spacer(Modifier.height(Space.l))
@@ -358,8 +366,11 @@ fun GroupInfoScreen(id: String) {
                         Text("Delete chat", style = HopTheme.type.headline, color = c.danger)
                     }
                 }
-                Spacer(Modifier.height(Space.xxl))
+                Spacer(Modifier.height(Space.l))
+                Hairline()
             }
+            // chat: everything shared in the group, in tabs (Media, Links, Lists…).
+            chatInfoTabs(infoCtx, infoTab) { infoTab = it }
         }
 
         sheetFor?.let { p ->
@@ -411,9 +422,9 @@ private fun InlineEditor(initial: String, max: Int, singleLine: Boolean, tag: St
         }
         Row(Modifier.fillMaxWidth().padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
             Text("${text.hopLength()}/$max", style = HopTheme.type.caption, color = c.tertiary, modifier = Modifier.weight(1f))
-            PillButton("Cancel", onCancel, small = true, style = ButtonStyle.Quiet)
+            PillButton("Cancel", onCancel, small = true, style = ButtonStyle.Quiet, modifier = Modifier.widthIn(min = 88.dp))
             Spacer(Modifier.width(Space.s))
-            PillButton("Save", { onSave(text) }, small = true, style = ButtonStyle.Ink, enabled = !singleLine || text.isNotBlank(), modifier = Modifier.testTag("$tag-save"))
+            PillButton("Save", { onSave(text) }, small = true, style = ButtonStyle.Ink, enabled = !singleLine || text.isNotBlank(), modifier = Modifier.widthIn(min = 88.dp).testTag("$tag-save"))
         }
     }
 }
@@ -549,8 +560,8 @@ internal fun DeleteChatSheet(name: String, onDismiss: () -> Unit, onDelete: () -
             modifier = Modifier.padding(top = Space.xs, bottom = Space.m),
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            PillButton("Delete", onDelete, small = true, style = ButtonStyle.Ink, modifier = Modifier.testTag("delete-chat-confirm"))
-            PillButton("Cancel", onDismiss, small = true, style = ButtonStyle.Outline)
+            PillButton("Delete", onDelete, small = true, style = ButtonStyle.Ink, modifier = Modifier.weight(1f).testTag("delete-chat-confirm"))
+            PillButton("Cancel", onDismiss, small = true, style = ButtonStyle.Outline, modifier = Modifier.weight(1f))
         }
     }
 }
@@ -597,9 +608,9 @@ private fun LeaveSheet(g: Group, onDismiss: () -> Unit, onLeave: (heir: Profile?
                 { onLeave(if (owner) heir else null) },
                 small = true,
                 style = ButtonStyle.Ink,
-                modifier = Modifier.testTag("leave-confirm"),
+                modifier = Modifier.weight(1f).testTag("leave-confirm"),
             )
-            PillButton("Stay", onDismiss, small = true, style = ButtonStyle.Outline)
+            PillButton("Stay", onDismiss, small = true, style = ButtonStyle.Outline, modifier = Modifier.weight(1f))
         }
     }
 }

@@ -115,7 +115,7 @@ private fun AccountSettings() {
                 }
             }
         }
-        SettingsNavRow("Edit profile", "Name, photo and bio", tag = "settings-edit-profile") { nav.go(Routes.EDIT_PROFILE) }
+        SettingsNavRow("Edit profile", "Name, photo, bio, privacy and layout", tag = "settings-edit-profile") { nav.go(Routes.EDIT_PROFILE) }
 
         SettingsHeader("Backup words")
         SettingsFootnote("You are a key pair on this phone. There's no password and no account to recover: these 24 words are the only backup.")
@@ -132,8 +132,8 @@ private fun AccountSettings() {
         } else {
             var revealed by remember(words) { mutableStateOf(false) }
             WordGrid(words, revealed) { revealed = true }
-            Row(Modifier.padding(horizontal = Space.page, vertical = Space.m), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                PillButton("Hide", vm::hideWords, style = ButtonStyle.Ink, small = true)
+            Row(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.m), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                PillButton("Hide", vm::hideWords, style = ButtonStyle.Ink, small = true, modifier = Modifier.weight(1f))
                 PillButton(
                     "Copy",
                     {
@@ -143,6 +143,7 @@ private fun AccountSettings() {
                     style = ButtonStyle.Outline,
                     small = true,
                     enabled = revealed,
+                    modifier = Modifier.weight(1f),
                 )
                 val activity = androidx.activity.compose.LocalActivity.current
                 if (social.hop.ui.backup.WordsVault.available && activity != null) {
@@ -162,6 +163,7 @@ private fun AccountSettings() {
                         style = ButtonStyle.Outline,
                         small = true,
                         enabled = revealed,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -243,6 +245,7 @@ private fun PrivacySettings() {
         SettingsHeader("Chats", first = true)
         social.hop.ui.messages.ChatPrivacySettings() // chat: read receipts ("Seen")
         social.hop.ui.components.LinkPreviewSetting() // links: pref `link_previews`, default on
+        social.hop.ui.money.ExchangeRatesSetting() // money lane (#95): rates for splits, default on
 
         SettingsHeader("Media")
         val container = LocalAppContainer.current
@@ -346,10 +349,18 @@ private fun NetworkSettings() {
             if (batteryOk) "Allowed. Android won't put Hop to sleep while it relays." else "Android may pause Hop to save battery. Allow it so friends' posts keep moving.",
         ) { if (batteryOk) SettingsStatus("Allowed") else PillButton("Allow", { requestBatteryExemption(context) }, small = true, style = ButtonStyle.Outline) }
 
+        SettingsHeader("Jam")
+        val jamContainer = LocalAppContainer.current
+        val jamPrefsScope = rememberCoroutineScope()
+        SettingsSwitchRow(
+            "Show my Jams to friends",
+            "When you start a Jam of your own, your friends see what's playing on Home, your profile and your chat, and can join if you let them. Only friends can see it.",
+            checked = settings.jamShowFriends,
+            tag = "jam-show-friends",
+        ) { v -> jamPrefsScope.launch { jamContainer.prefs.setJamShowFriends(v) } }
         if (social.hop.Edition.jamBackgroundPlay) {
-            SettingsHeader("Jam")
-            val container = LocalAppContainer.current
-            val jamScope = rememberCoroutineScope()
+            val container = jamContainer
+            val jamScope = jamPrefsScope
             SettingsSwitchRow(
                 "Keep playing in the background",
                 "A Jam goes on with Hop in the background or the screen locked, with its controls in the notification and on the lock screen. Off: it pauses on this phone when Hop is hidden, unless it's in a picture-in-picture window.",
@@ -437,6 +448,10 @@ private fun AboutSettings() {
         SettingsNavRow("Get support", "Report a problem or ask a question on GitHub", tag = "settings-support") { openLink(context, SUPPORT_URL) }
         SettingsNavRow("Privacy policy", "What Hop keeps, where, and how to delete it", tag = "settings-privacy-policy") { openLink(context, PRIVACY_URL) }
         SettingsNavRow("Website", "hop.nareshkarthigeyan.com", tag = "settings-website") { openLink(context, WEBSITE_URL) }
+        SettingsNavRow("What you agreed to", "The five points you accepted before entering Hop", tag = "settings-consent") { nav.go(SettingsRoutes.CONSENT) }
+        if (BuildConfig.DEBUG) {
+            SettingsNavRow("Mascot gallery", "Debug builds: every pose and 40 avatars", tag = "settings-mascot-gallery") { nav.go(SettingsRoutes.MASCOT_GALLERY) }
+        }
 
         SettingsHeader("Credits")
         SettingsFootnote("Hop is built in the open by these people. Thank you for every line, fix and idea.")
@@ -452,7 +467,7 @@ private fun AboutSettings() {
         SettingsNavRow("Host a pub", "One command on any always-on computer", tag = "settings-run-pub") { openLink(context, RUN_A_PUB_URL) }
 
         SettingsHeader("Licences")
-        SettingsNavRow("Licence", "Hop is open source under the Apache License 2.0", tag = "settings-licence") { openLink(context, LICENCE_URL) }
+        SettingsNavRow("Licence", "Hop is free software under the GNU GPL v3", tag = "settings-licence") { openLink(context, LICENCE_URL) }
         SettingsFootnote("Hop has no servers. Posts are signed on your phone and carried friend to friend. Set in Inter, licensed under the SIL Open Font License.")
     }
 }

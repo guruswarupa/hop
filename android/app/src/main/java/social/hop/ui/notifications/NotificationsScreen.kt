@@ -1,5 +1,7 @@
 package social.hop.ui.notifications
 
+import social.hop.ui.mascot.MascotPose
+import social.hop.ui.mascot.MascotEmptyState
 import social.hop.ui.tabSwipe
 import social.hop.ui.Routes
 import androidx.compose.foundation.background
@@ -60,7 +62,6 @@ import social.hop.ui.avatar.Avatar
 import social.hop.ui.common.friendly
 import social.hop.ui.common.hopViewModel
 import social.hop.ui.components.CenteredLoader
-import social.hop.ui.components.EmptyState
 import social.hop.ui.components.ErrorState
 import social.hop.ui.components.Hairline
 import social.hop.ui.components.HopIcons
@@ -167,9 +168,9 @@ fun NotificationsScreen() {
                     Column(Modifier.fillMaxSize()) { FriendRequestsRow(requestsTitle, state.requests) { nav.go(Routes.friendRequests) } }
                 } else if (sections.isEmpty()) {
                     if (state.filter == NotificationFilter.Mentions) {
-                        EmptyState("No mentions yet", "Replies, mentions and quotes of your posts gather here.")
+                        MascotEmptyState(MascotPose.LookingAround, "No mentions yet", "Replies, mentions and quotes of your posts gather here.")
                     } else {
-                        EmptyState("Nothing yet", "Likes, replies and friend requests arrive here as your friends' phones sync with yours.")
+                        MascotEmptyState(MascotPose.Sleeping, "No notifications yet", "Likes, replies and friend requests arrive here as your friends' phones sync with yours.")
                     }
                 } else {
                     LazyColumn(Modifier.fillMaxSize().testTag("notifications"), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -208,9 +209,9 @@ fun NotificationsScreen() {
 private fun SectionHeader(title: String, modifier: Modifier = Modifier) {
     Text(
         title,
-        style = HopTheme.type.label.copy(fontWeight = FontWeight.SemiBold),
+        style = HopTheme.type.section,
         color = HopTheme.colors.secondary,
-        modifier = modifier.fillMaxWidth().padding(start = Space.page, end = Space.page, top = 20.dp, bottom = 8.dp).testTag("section-$title"),
+        modifier = modifier.fillMaxWidth().padding(start = Space.page, end = Space.page, top = Space.xl, bottom = Space.s).testTag("section-$title"),
     )
 }
 
@@ -405,7 +406,7 @@ private fun NotificationQuietRow(n: NotificationGroup, onClick: () -> Unit) {
                     append(" ${NotificationLogic.verb(n.kind)}")
                     withStyle(SpanStyle(color = c.tertiary)) { append(" · ${Format.relative(n.ts, now)}") }
                 },
-                style = HopTheme.type.caption.copy(fontSize = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                style = HopTheme.type.callout,
                 color = c.secondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

@@ -347,6 +347,15 @@ class CallManager(
         }
     }
 
+    /** Closes an ended call's screen now (the no-answer screen's Close, Try again, Send a message). */
+    fun dismissEnded() {
+        val s = _state.value ?: return
+        if (!s.ended) return
+        clearJob?.cancel()
+        _state.value = null
+        minimized.value = false
+    }
+
     fun end() {
         val s = _state.value ?: return
         if (s.isGroup) return endGroup(s)
@@ -590,7 +599,8 @@ class CallManager(
         _state.value = ended
         clearJob?.cancel()
         clearJob = scope.launch {
-            delay(ENDED_LINGER_MS)
+            // An unanswered call of mine waits for Try again, Send a message or Close.
+            delay(if (waitsForChoice(ended)) NO_ANSWER_LINGER_MS else ENDED_LINGER_MS)
             if (_state.value?.callId == ended.callId && _state.value?.ended == true) {
                 _state.value = null
                 minimized.value = false
@@ -820,6 +830,12 @@ class CallManager(
      * (rings it declined or missed, a call it left) with what members report ([refreshOngoing]);
      * null while I'm in that call (or any call). For the group chat's join banner.
      */
+    /** profile (#97): every group call running that I'm not in, newest first (Discover's "Live now"). */
+    val ongoingCalls: Flow<List<OngoingGroupCall>>
+        get() = combine(ongoing, _state) { map, cur ->
+            if (cur != null && !cur.ended) emptyList() else map.values.sortedByDescending { it.seenAt }
+        }.distinctUntilChanged()
+
     fun ongoingGroupCall(groupId: String): Flow<OngoingGroupCall?> =
         combine(ongoing, _state) { map, cur ->
             val live = map[groupId] ?: return@combine null
@@ -922,6 +938,22 @@ class CallManager(
 
         /** How long "Call ended" stays on screen. */
         const val ENDED_LINGER_MS = 1_600L
+
+        /** How long the no-answer screen waits for a choice before closing on its own. */
+        const val NO_ANSWER_LINGER_MS = 30_000L
+
+        /** End reasons that mean the other side never picked up. */
+        val NO_ANSWER_REASONS = setOf("missed", "timeout", "no answer", "no_answer", "declined", "busy", "unreachable")
+
+        /**
+         * A one-to-one call I placed that never connected: its ended screen stays (with Try
+         * again and Send a message) until I choose, or [NO_ANSWER_LINGER_MS]. Every other end
+         * clears after [ENDED_LINGER_MS].
+         */
+        fun waitsForChoice(call: CallUi): Boolean {
+            val reason = (call.state as? CallState.Ended)?.reason ?: return false
+            return call.outgoing && !call.isGroup && call.activeSince == null && reason in NO_ANSWER_REASONS
+        }
 
         /** At most one "tried to call you" notification per caller in this long. */
         const val REFUSED_NOTE_GAP_MS = 10 * 60_000L

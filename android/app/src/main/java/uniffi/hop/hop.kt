@@ -895,6 +895,36 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_voice_note_max_ms(
     ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_chat_app_send(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_chat_card_send(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_nudge_with(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_file_accept(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_file_accept_path(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_file_cancel(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_file_decline(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_file_forget(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_file_offer(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_file_offer_path(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_file_pause(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_file_peek(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_file_reopen(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_file_resume(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_file_transfers(
+    ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_friend_requests(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_friend_requests_sent(
@@ -910,6 +940,26 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_hop_core_checksum_method_hopnode_nudge(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_nudge_interval_ms(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_approve_group_join(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_cancel_group_join(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_create_group_invite_link(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_decline_group_join(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_group_invite_link(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_group_join_requests(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_group_link_preview(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_join_group_by_link(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_pending_group_joins(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_revoke_group_invite_link(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_network_health(
     ): Int
@@ -934,6 +984,12 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_hop_core_checksum_method_hopnode_jam_set_control(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_jam_start(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_friends_jams(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_jam_join_friend(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_jam_start_personal(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_karma(
     ): Int
@@ -1013,6 +1069,32 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_vote_poll(
     ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_birthday(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_friend_birthdays(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_profile_links(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_profile_private(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_sealed_photo_count(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_set_birthday(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_set_profile_links(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_set_profile_private(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_friends_online(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_group_public(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_popular_with_friends(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_public_groups(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_set_group_public(
+    ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_auto_pubs_enabled(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_join_pub(
@@ -1078,6 +1160,16 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_hop_core_checksum_method_hopnode_set_network_metered(
     ): Int
     external fun uniffi_hop_core_checksum_method_hopnode_storage_usage(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_chat_view_once_send(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_view_once_fetch(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_view_once_forget(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_view_once_held(
+    ): Int
+    external fun uniffi_hop_core_checksum_method_hopnode_view_once_open(
     ): Int
     external fun uniffi_hop_core_checksum_constructor_hopnode_open(
     ): Int
@@ -1216,6 +1308,36 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_voice_note_max_ms(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Int
+    external fun uniffi_hop_core_fn_method_hopnode_chat_app_send(`ptr`: Long,`chat`: RustBuffer.ByValue,`target`: RustBuffer.ByValue,`kind`: Byte,`data`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_chat_card_send(`ptr`: Long,`chat`: RustBuffer.ByValue,`kind`: Byte,`text`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_nudge_with(`ptr`: Long,`feed`: RustBuffer.ByValue,`kind`: Byte,`data`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_hop_core_fn_method_hopnode_file_accept(`ptr`: Long,`chat`: RustBuffer.ByValue,`card`: RustBuffer.ByValue,`fd`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_file_accept_path(`ptr`: Long,`chat`: RustBuffer.ByValue,`card`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_file_cancel(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_file_decline(`ptr`: Long,`chat`: RustBuffer.ByValue,`card`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_file_forget(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_file_offer(`ptr`: Long,`chat`: RustBuffer.ByValue,`fd`: Int,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_file_offer_path(`ptr`: Long,`chat`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`mime`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_file_pause(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_file_peek(`ptr`: Long,`chat`: RustBuffer.ByValue,`card`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_file_reopen(`ptr`: Long,`id`: RustBuffer.ByValue,`fd`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_file_resume(`ptr`: Long,`id`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_file_transfers(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_friend_requests(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_friend_requests_sent(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1232,6 +1354,26 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_hop_core_fn_method_hopnode_nudge_interval_ms(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_hop_core_fn_method_hopnode_approve_group_join(`ptr`: Long,`groupId`: RustBuffer.ByValue,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_cancel_group_join(`ptr`: Long,`groupId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_create_group_invite_link(`ptr`: Long,`groupId`: RustBuffer.ByValue,`approval`: Byte,`expiresAt`: Long,`maxUses`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_decline_group_join(`ptr`: Long,`groupId`: RustBuffer.ByValue,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_group_invite_link(`ptr`: Long,`groupId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_group_join_requests(`ptr`: Long,`groupId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_group_link_preview(`ptr`: Long,`code`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_join_group_by_link(`ptr`: Long,`code`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_pending_group_joins(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_revoke_group_invite_link(`ptr`: Long,`groupId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_network_health(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_jam_chat(`ptr`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1255,6 +1397,12 @@ internal object UniffiLib {
     external fun uniffi_hop_core_fn_method_hopnode_jam_set_control(`ptr`: Long,`mode`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_jam_start(`ptr`: Long,`chat`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_friends_jams(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_jam_join_friend(`ptr`: Long,`hostFeed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_jam_start_personal(`ptr`: Long,`title`: RustBuffer.ByValue,`friendsCanJoin`: Byte,`showToFriends`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_karma(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1334,6 +1482,32 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_method_hopnode_vote_poll(`ptr`: Long,`postId`: RustBuffer.ByValue,`choice`: Byte,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_birthday(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_friend_birthdays(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_profile_links(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_profile_private(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_hop_core_fn_method_hopnode_sealed_photo_count(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_hop_core_fn_method_hopnode_set_birthday(`ptr`: Long,`date`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_set_profile_links(`ptr`: Long,`links`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_set_profile_private(`ptr`: Long,`private`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_friends_online(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_group_public(`ptr`: Long,`groupId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_hop_core_fn_method_hopnode_popular_with_friends(`ptr`: Long,`limit`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_public_groups(`ptr`: Long,`limit`: Int,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_set_group_public(`ptr`: Long,`groupId`: RustBuffer.ByValue,`public`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_auto_pubs_enabled(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_hop_core_fn_method_hopnode_join_pub(`ptr`: Long,`feed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1399,6 +1573,16 @@ internal object UniffiLib {
     external fun uniffi_hop_core_fn_method_hopnode_set_network_metered(`ptr`: Long,`metered`: Byte,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_hop_core_fn_method_hopnode_storage_usage(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_chat_view_once_send(`ptr`: Long,`chat`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`media`: RustBuffer.ByValue,`details`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hop_core_fn_method_hopnode_view_once_fetch(`ptr`: Long,`hash`: RustBuffer.ByValue,`size`: Int,`author`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_hop_core_fn_method_hopnode_view_once_forget(`ptr`: Long,`hash`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_hop_core_fn_method_hopnode_view_once_held(`ptr`: Long,`hash`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_hop_core_fn_method_hopnode_view_once_open(`ptr`: Long,`hash`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_hop_core_fn_init_callback_vtable_callmedialistener(`vtable`: UniffiVTableCallbackInterfaceCallMediaListener,
     ): Unit
@@ -1681,6 +1865,51 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hop_core_checksum_method_hopnode_voice_note_max_ms() and 0xFFFF) != 44159) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_chat_app_send() and 0xFFFF) != 35016) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_chat_card_send() and 0xFFFF) != 12162) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_nudge_with() and 0xFFFF) != 32099) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_file_accept() and 0xFFFF) != 46440) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_file_accept_path() and 0xFFFF) != 40875) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_file_cancel() and 0xFFFF) != 24301) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_file_decline() and 0xFFFF) != 48912) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_file_forget() and 0xFFFF) != 9114) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_file_offer() and 0xFFFF) != 52862) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_file_offer_path() and 0xFFFF) != 16918) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_file_pause() and 0xFFFF) != 18842) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_file_peek() and 0xFFFF) != 59365) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_file_reopen() and 0xFFFF) != 10529) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_file_resume() and 0xFFFF) != 60716) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_file_transfers() and 0xFFFF) != 59464) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_friend_requests() and 0xFFFF) != 12421) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1699,10 +1928,40 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hop_core_checksum_method_hopnode_last_nudge_sent() and 0xFFFF) != 45614) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hop_core_checksum_method_hopnode_nudge() and 0xFFFF) != 5455) {
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_nudge() and 0xFFFF) != 33824) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_nudge_interval_ms() and 0xFFFF) != 63266) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_approve_group_join() and 0xFFFF) != 31099) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_cancel_group_join() and 0xFFFF) != 17122) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_create_group_invite_link() and 0xFFFF) != 35178) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_decline_group_join() and 0xFFFF) != 4718) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_group_invite_link() and 0xFFFF) != 108) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_group_join_requests() and 0xFFFF) != 24338) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_group_link_preview() and 0xFFFF) != 20617) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_join_group_by_link() and 0xFFFF) != 42538) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_pending_group_joins() and 0xFFFF) != 41365) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_revoke_group_invite_link() and 0xFFFF) != 27054) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_network_health() and 0xFFFF) != 21279) {
@@ -1739,6 +1998,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_jam_start() and 0xFFFF) != 23128) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_friends_jams() and 0xFFFF) != 62761) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_jam_join_friend() and 0xFFFF) != 17456) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_jam_start_personal() and 0xFFFF) != 17457) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_karma() and 0xFFFF) != 28436) {
@@ -1858,6 +2126,45 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hop_core_checksum_method_hopnode_vote_poll() and 0xFFFF) != 42467) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_birthday() and 0xFFFF) != 65511) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_friend_birthdays() and 0xFFFF) != 50145) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_profile_links() and 0xFFFF) != 22941) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_profile_private() and 0xFFFF) != 1095) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_sealed_photo_count() and 0xFFFF) != 51301) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_set_birthday() and 0xFFFF) != 23856) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_set_profile_links() and 0xFFFF) != 32443) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_set_profile_private() and 0xFFFF) != 29448) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_friends_online() and 0xFFFF) != 61146) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_group_public() and 0xFFFF) != 50640) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_popular_with_friends() and 0xFFFF) != 26617) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_public_groups() and 0xFFFF) != 13682) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_set_group_public() and 0xFFFF) != 16227) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_auto_pubs_enabled() and 0xFFFF) != 9635) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1955,6 +2262,21 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_method_hopnode_storage_usage() and 0xFFFF) != 40389) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_chat_view_once_send() and 0xFFFF) != 24651) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_view_once_fetch() and 0xFFFF) != 21787) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_view_once_forget() and 0xFFFF) != 51110) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_view_once_held() and 0xFFFF) != 6139) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hop_core_checksum_method_hopnode_view_once_open() and 0xFFFF) != 39485) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hop_core_checksum_constructor_hopnode_open() and 0xFFFF) != 63211) {
@@ -2236,6 +2558,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
     }
 }
 
@@ -2768,6 +3113,90 @@ public interface HopNodeInterface {
     fun `voiceNoteMaxMs`(): kotlin.UInt
     
     /**
+     * chat lane: sends an app record of `kind` (30-49) about message `target` in a chat (a move,
+     * an edit to a list, a nudge's kind). Delivered like any chat body.
+     */
+    fun `chatAppSend`(`chat`: kotlin.String, `target`: kotlin.String, `kind`: kotlin.UByte, `data`: kotlin.ByteArray)
+    
+    /**
+     * chat lane: starts a card in a chat: `text` (shown as is by apps that predate cards, its
+     * first line by newer ones in the inbox) followed by a card record of `kind` (30-39) with
+     * `data`. Plain text goes in the oldest format every app reads. Returns the card.
+     */
+    fun `chatCardSend`(`chat`: kotlin.String, `kind`: kotlin.UByte, `text`: kotlin.String, `data`: kotlin.ByteArray): ChatItemView
+    
+    /**
+     * chat lane: nudges a friend with a kind (an app record of `kind` 40-49 and `data` right
+     * after the nudge; apps before it see a plain nudge). Besides the hourly nudge, a reply to
+     * their newest nudge is always allowed while it is under [`WAR_WINDOW_MS`] old, at most one
+     * every [`WAR_REPLY_GAP_MS`] (nudge wars). Returns when it was sent.
+     */
+    fun `nudgeWith`(`feed`: kotlin.String, `kind`: kotlin.UByte, `data`: kotlin.ByteArray): kotlin.Long
+    
+    /**
+     * money lane: accepts the offer on `card` from `chat`, writing into `fd` (opened for
+     * reading and writing). Starts the download; progress comes as `FileTransfer` events.
+     */
+    fun `fileAccept`(`chat`: kotlin.String, `card`: kotlin.String, `fd`: kotlin.Int): FileTransferView
+    
+    /**
+     * money lane: accepts into the file at `path` (created if missing).
+     */
+    fun `fileAcceptPath`(`chat`: kotlin.String, `card`: kotlin.String, `path`: kotlin.String): FileTransferView
+    
+    /**
+     * money lane: cancels a transfer for both of us (the other phone hears it).
+     */
+    fun `fileCancel`(`id`: kotlin.String)
+    
+    fun `fileDecline`(`chat`: kotlin.String, `card`: kotlin.String)
+    
+    /**
+     * money lane: forgets a finished transfer (the received file stays where it was saved).
+     */
+    fun `fileForget`(`id`: kotlin.String)
+    
+    /**
+     * money lane (#94): offers a file to a friend (`chat` is their feed id). `fd` is an open
+     * file descriptor the app hands over (it's closed when the offer ends). Hashes the file,
+     * then posts the offer card in our private chat.
+     */
+    fun `fileOffer`(`chat`: kotlin.String, `fd`: kotlin.Int, `name`: kotlin.String, `mime`: kotlin.String): FileTransferView
+    
+    /**
+     * money lane: offers the file at `path` (desktop, tests).
+     */
+    fun `fileOfferPath`(`chat`: kotlin.String, `path`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String): FileTransferView
+    
+    /**
+     * money lane: pauses a transfer (mine or theirs). Nothing is lost.
+     */
+    fun `filePause`(`id`: kotlin.String)
+    
+    /**
+     * money lane: declines the offer on `card`.
+     * The first bytes of the file offered on `card` (up to 4 KiB), fetched from the sender and
+     * checked against the offer, so the app can tell what it really is before accepting.
+     */
+    fun `filePeek`(`chat`: kotlin.String, `card`: kotlin.String): kotlin.ByteArray
+    
+    /**
+     * money lane: hands a transfer its file again after a restart (the original for an
+     * offer, the destination for a download), and resumes it unless it was paused.
+     */
+    fun `fileReopen`(`id`: kotlin.String, `fd`: kotlin.Int): FileTransferView
+    
+    /**
+     * money lane: resumes a paused transfer.
+     */
+    fun `fileResume`(`id`: kotlin.String)
+    
+    /**
+     * money lane: every transfer on this phone, newest offers first.
+     */
+    fun `fileTransfers`(): List<FileTransferView>
+    
+    /**
      * People who follow me and whom I do not follow (friend requests to
      * me), newest first. Pubs and blocked feeds are left out.
      */
@@ -2803,7 +3232,8 @@ public interface HopNodeInterface {
     
     /**
      * Nudges a friend: a nudge in our private chat. Friends only, once an
-     * hour per friend. Returns the time it was sent (Unix ms).
+     * hour per friend, or as a reply in a nudge war (see `nudge_with`).
+     * Returns the time it was sent (Unix ms).
      */
     fun `nudge`(`feed`: kotlin.String): kotlin.Long
     
@@ -2811,6 +3241,68 @@ public interface HopNodeInterface {
      * Shortest time between two nudges to one friend, in milliseconds.
      */
     fun `nudgeIntervalMs`(): kotlin.Long
+    
+    /**
+     * 0.8: approves a join request (admins): adds the person the normal
+     * way, so they get the group like anyone added.
+     */
+    fun `approveGroupJoin`(`groupId`: kotlin.String, `feed`: kotlin.String)
+    
+    /**
+     * 0.8: stops waiting to join a group (this phone stops reaching its
+     * admins). An admin who already has the request may still add me.
+     */
+    fun `cancelGroupJoin`(`groupId`: kotlin.String)
+    
+    /**
+     * 0.8: makes a new invite link (admins only). It replaces the current
+     * one, which stops working. `expires_at`: Unix ms, 0 = never.
+     * `max_uses`: 0 = no limit. `approval`: an admin approves each request.
+     */
+    fun `createGroupInviteLink`(`groupId`: kotlin.String, `approval`: kotlin.Boolean, `expiresAt`: kotlin.Long, `maxUses`: kotlin.UInt): GroupInviteLinkView
+    
+    /**
+     * 0.8: declines a join request (admins). Only hidden on this phone;
+     * nothing is sent. A new request from them shows again.
+     */
+    fun `declineGroupJoin`(`groupId`: kotlin.String, `feed`: kotlin.String)
+    
+    /**
+     * 0.8: the group's current invite link. `None` if there is none, or I
+     * am not an admin.
+     */
+    fun `groupInviteLink`(`groupId`: kotlin.String): GroupInviteLinkView?
+    
+    /**
+     * 0.8: people waiting to join a group I am an admin of, oldest first
+     * (empty if I am not an admin).
+     */
+    fun `groupJoinRequests`(`groupId`: kotlin.String): List<GroupJoinRequestView>
+    
+    /**
+     * 0.8: what a group link says, for the join screen. Fails on anything
+     * that is not a valid, signed group link.
+     */
+    fun `groupLinkPreview`(`code`: kotlin.String): GroupLinkPreview
+    
+    /**
+     * 0.8: asks to join the group a link is for: a `JoinRequest` sealed for
+     * the admins the link names, handed to them directly. Returns
+     * `Requested` (an admin, or an admin's phone, adds me later) or
+     * `Member` if I am in already.
+     */
+    fun `joinGroupByLink`(`code`: kotlin.String): GroupJoinState
+    
+    /**
+     * 0.8: groups I asked to join and am not in yet, newest first.
+     */
+    fun `pendingGroupJoins`(): List<PendingGroupJoinView>
+    
+    /**
+     * 0.8: turns the group's invite link off (admins only). People already
+     * waiting stay in the requests list.
+     */
+    fun `revokeGroupInviteLink`(`groupId`: kotlin.String)
     
     /**
      * Kotlin: `networkHealth`. How reachable this phone and its posts are.
@@ -2871,6 +3363,24 @@ public interface HopNodeInterface {
      * Starts a Jam hosted on this phone and invites `chat` (a private chat or a group).
      */
     fun `jamStart`(`chat`: kotlin.String, `title`: kotlin.String): JamView
+    
+    /**
+     * My friends' personal Jams going on now, most recently active first.
+     */
+    fun `friendsJams`(): List<FriendJamView>
+    
+    /**
+     * Joins `host_feed`'s personal Jam (it must let friends join). Blocks
+     * while someone in it is found: up to ~30 s.
+     */
+    fun `jamJoinFriend`(`hostFeed`: kotlin.String): JamView
+    
+    /**
+     * Starts a personal Jam (#92): not tied to a chat. With `show_to_friends`
+     * my friends see it (sealed to them); with `friends_can_join` any of them
+     * can join, otherwise they only see it.
+     */
+    fun `jamStartPersonal`(`title`: kotlin.String, `friendsCanJoin`: kotlin.Boolean, `showToFriends`: kotlin.Boolean): JamView
     
     /**
      * Kotlin: `karma`. Someone's karma as computed from what this phone
@@ -3001,6 +3511,89 @@ public interface HopNodeInterface {
      * Voting again changes the vote; votes after the poll ends are refused.
      */
     fun `votePoll`(`postId`: kotlin.String, `choice`: kotlin.UByte): PostView
+    
+    /**
+     * `feed`'s birthday: mine, or a current friend's who shares it.
+     */
+    fun `birthday`(`feed`: kotlin.String): BirthdayView?
+    
+    /**
+     * My current friends' birthdays, for reminders.
+     */
+    fun `friendBirthdays`(): List<FriendBirthdayView>
+    
+    /**
+     * `feed`'s latest link list, in their order (empty if none).
+     */
+    fun `profileLinks`(`feed`: kotlin.String): List<ProfileLinkView>
+    
+    /**
+     * Whether `feed`'s profile is private. Anyone holding their feed can
+     * tell; only their friends can open the photos.
+     */
+    fun `profilePrivate`(`feed`: kotlin.String): kotlin.Boolean
+    
+    /**
+     * `feed`'s private photos on this phone that I can't open (I'm not
+     * their friend, or their key hasn't reached me yet).
+     */
+    fun `sealedPhotoCount`(`feed`: kotlin.String): kotlin.UInt
+    
+    /**
+     * Shares my birthday (day and month) with my friends, or stops sharing
+     * it (`None`). Sealed so only my friends (mutual follows) can read it:
+     * never public, never friends of friends. Publishes only on change.
+     */
+    fun `setBirthday`(`date`: BirthdayView?)
+    
+    /**
+     * Publishes my link list (#106): at most 10 links, each `https`, `http`,
+     * `mailto` or `upi`, at most 512 bytes, with an optional title of at most
+     * 40 characters. Titles are trimmed. An empty list clears it. Publishes
+     * only when the list changes. Public: anyone who holds my feed sees it.
+     */
+    fun `setProfileLinks`(`links`: List<ProfileLinkView>)
+    
+    /**
+     * Makes my profile private (`true`) or public (#76). Private: photos I
+     * share from now on are sealed so only my friends can open them (see
+     * `post_photo`). Text posts stay public, and going public again doesn't
+     * unseal what was shared privately. Publishes only on change.
+     */
+    fun `setProfilePrivate`(`private`: kotlin.Boolean)
+    
+    /**
+     * profile (#97): friends whose phones are connected to mine right now.
+     */
+    fun `friendsOnline`(): List<ProfileView>
+    
+    /**
+     * profile (#97): whether the group is public (listed in Discover for the
+     * admins' friends and friends of friends).
+     */
+    fun `groupPublic`(`groupId`: kotlin.String): kotlin.Boolean
+    
+    /**
+     * profile (#97): posts my friends liked or reposted this week, the most
+     * friends first. Not my own posts, not replies; blocked people are left
+     * out, as likers and as authors.
+     */
+    fun `popularWithFriends`(`limit`: kotlin.UInt): List<PopularPostView>
+    
+    /**
+     * profile (#97): public groups listed by people around me (friends and
+     * friends of friends), newest first. Groups whose link is past its
+     * expiry, or listed by someone I blocked, are left out.
+     */
+    fun `publicGroups`(`limit`: kotlin.UInt): List<PublicGroupView>
+    
+    /**
+     * profile (#97): makes the group public or private (admins only). A
+     * public group needs an invite link: if it has none, one is made that
+     * asks an admin to approve each request. Making it private takes it off
+     * the list and keeps the link (people it was shared with can still ask).
+     */
+    fun `setGroupPublic`(`groupId`: kotlin.String, `public`: kotlin.Boolean)
     
     fun `autoPubsEnabled`(): kotlin.Boolean
     
@@ -3166,6 +3759,36 @@ public interface HopNodeInterface {
     fun `setNetworkMetered`(`metered`: kotlin.Boolean)
     
     fun `storageUsage`(): StorageUsage
+    
+    /**
+     * chat lane (#121): sends a view-once photo or video. `media` is the plaintext (it is sealed
+     * here and only the ciphertext is kept); `details` is the app's JSON (kind, size, mime;
+     * never a preview). `text` is the line older apps show. Returns the card.
+     */
+    fun `chatViewOnceSend`(`chat`: kotlin.String, `text`: kotlin.String, `media`: kotlin.ByteArray, `details`: kotlin.ByteArray): ChatItemView
+    
+    /**
+     * chat lane (#121): asks the sender (`author`) for a view-once attachment again.
+     */
+    fun `viewOnceFetch`(`hash`: kotlin.String, `size`: kotlin.UInt, `author`: kotlin.String)
+    
+    /**
+     * chat lane (#121): drops a view-once attachment's ciphertext (the sender, once it was
+     * opened or after 14 days; the recipient, when the card goes away).
+     */
+    fun `viewOnceForget`(`hash`: kotlin.String): kotlin.Boolean
+    
+    /**
+     * chat lane (#121): the view-once ciphertext is on this phone.
+     */
+    fun `viewOnceHeld`(`hash`: kotlin.String): kotlin.Boolean
+    
+    /**
+     * chat lane (#121): opens a view-once attachment once. The ciphertext is read, deleted from
+     * disk, then decrypted in memory; the plaintext is only ever returned, never stored. `None`
+     * if it isn't here (already opened, or not downloaded) or the key doesn't match.
+     */
+    fun `viewOnceOpen`(`hash`: kotlin.String, `key`: kotlin.ByteArray): kotlin.ByteArray?
     
     companion object
 }
@@ -4139,6 +4762,298 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
 
     
     /**
+     * chat lane: sends an app record of `kind` (30-49) about message `target` in a chat (a move,
+     * an edit to a list, a nudge's kind). Delivered like any chat body.
+     */
+    @Throws(HopException::class)override fun `chatAppSend`(`chat`: kotlin.String, `target`: kotlin.String, `kind`: kotlin.UByte, `data`: kotlin.ByteArray)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_chat_app_send(
+        it,
+        
+        FfiConverterString.lower(`chat`),
+        FfiConverterString.lower(`target`),
+        FfiConverterUByte.lower(`kind`),
+        FfiConverterByteArray.lower(`data`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * chat lane: starts a card in a chat: `text` (shown as is by apps that predate cards, its
+     * first line by newer ones in the inbox) followed by a card record of `kind` (30-39) with
+     * `data`. Plain text goes in the oldest format every app reads. Returns the card.
+     */
+    @Throws(HopException::class)override fun `chatCardSend`(`chat`: kotlin.String, `kind`: kotlin.UByte, `text`: kotlin.String, `data`: kotlin.ByteArray): ChatItemView {
+            return FfiConverterTypeChatItemView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_chat_card_send(
+        it,
+        
+        FfiConverterString.lower(`chat`),
+        FfiConverterUByte.lower(`kind`),
+        FfiConverterString.lower(`text`),
+        FfiConverterByteArray.lower(`data`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * chat lane: nudges a friend with a kind (an app record of `kind` 40-49 and `data` right
+     * after the nudge; apps before it see a plain nudge). Besides the hourly nudge, a reply to
+     * their newest nudge is always allowed while it is under [`WAR_WINDOW_MS`] old, at most one
+     * every [`WAR_REPLY_GAP_MS`] (nudge wars). Returns when it was sent.
+     */
+    @Throws(HopException::class)override fun `nudgeWith`(`feed`: kotlin.String, `kind`: kotlin.UByte, `data`: kotlin.ByteArray): kotlin.Long {
+            return FfiConverterLong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_nudge_with(
+        it,
+        
+        FfiConverterString.lower(`feed`),
+        FfiConverterUByte.lower(`kind`),
+        FfiConverterByteArray.lower(`data`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * money lane: accepts the offer on `card` from `chat`, writing into `fd` (opened for
+     * reading and writing). Starts the download; progress comes as `FileTransfer` events.
+     */
+    @Throws(HopException::class)override fun `fileAccept`(`chat`: kotlin.String, `card`: kotlin.String, `fd`: kotlin.Int): FileTransferView {
+            return FfiConverterTypeFileTransferView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_file_accept(
+        it,
+        
+        FfiConverterString.lower(`chat`),
+        FfiConverterString.lower(`card`),
+        FfiConverterInt.lower(`fd`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * money lane: accepts into the file at `path` (created if missing).
+     */
+    @Throws(HopException::class)override fun `fileAcceptPath`(`chat`: kotlin.String, `card`: kotlin.String, `path`: kotlin.String): FileTransferView {
+            return FfiConverterTypeFileTransferView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_file_accept_path(
+        it,
+        
+        FfiConverterString.lower(`chat`),
+        FfiConverterString.lower(`card`),
+        FfiConverterString.lower(`path`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * money lane: cancels a transfer for both of us (the other phone hears it).
+     */
+    @Throws(HopException::class)override fun `fileCancel`(`id`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_file_cancel(
+        it,
+        
+        FfiConverterString.lower(`id`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(HopException::class)override fun `fileDecline`(`chat`: kotlin.String, `card`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_file_decline(
+        it,
+        
+        FfiConverterString.lower(`chat`),
+        FfiConverterString.lower(`card`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * money lane: forgets a finished transfer (the received file stays where it was saved).
+     */
+    @Throws(HopException::class)override fun `fileForget`(`id`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_file_forget(
+        it,
+        
+        FfiConverterString.lower(`id`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * money lane (#94): offers a file to a friend (`chat` is their feed id). `fd` is an open
+     * file descriptor the app hands over (it's closed when the offer ends). Hashes the file,
+     * then posts the offer card in our private chat.
+     */
+    @Throws(HopException::class)override fun `fileOffer`(`chat`: kotlin.String, `fd`: kotlin.Int, `name`: kotlin.String, `mime`: kotlin.String): FileTransferView {
+            return FfiConverterTypeFileTransferView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_file_offer(
+        it,
+        
+        FfiConverterString.lower(`chat`),
+        FfiConverterInt.lower(`fd`),
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`mime`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * money lane: offers the file at `path` (desktop, tests).
+     */
+    @Throws(HopException::class)override fun `fileOfferPath`(`chat`: kotlin.String, `path`: kotlin.String, `name`: kotlin.String, `mime`: kotlin.String): FileTransferView {
+            return FfiConverterTypeFileTransferView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_file_offer_path(
+        it,
+        
+        FfiConverterString.lower(`chat`),
+        FfiConverterString.lower(`path`),
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`mime`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * money lane: pauses a transfer (mine or theirs). Nothing is lost.
+     */
+    @Throws(HopException::class)override fun `filePause`(`id`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_file_pause(
+        it,
+        
+        FfiConverterString.lower(`id`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * money lane: declines the offer on `card`.
+     * The first bytes of the file offered on `card` (up to 4 KiB), fetched from the sender and
+     * checked against the offer, so the app can tell what it really is before accepting.
+     */
+    @Throws(HopException::class)override fun `filePeek`(`chat`: kotlin.String, `card`: kotlin.String): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_file_peek(
+        it,
+        
+        FfiConverterString.lower(`chat`),
+        FfiConverterString.lower(`card`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * money lane: hands a transfer its file again after a restart (the original for an
+     * offer, the destination for a download), and resumes it unless it was paused.
+     */
+    @Throws(HopException::class)override fun `fileReopen`(`id`: kotlin.String, `fd`: kotlin.Int): FileTransferView {
+            return FfiConverterTypeFileTransferView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_file_reopen(
+        it,
+        
+        FfiConverterString.lower(`id`),
+        FfiConverterInt.lower(`fd`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * money lane: resumes a paused transfer.
+     */
+    @Throws(HopException::class)override fun `fileResume`(`id`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_file_resume(
+        it,
+        
+        FfiConverterString.lower(`id`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * money lane: every transfer on this phone, newest offers first.
+     */override fun `fileTransfers`(): List<FileTransferView> {
+            return FfiConverterSequenceTypeFileTransferView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_file_transfers(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * People who follow me and whom I do not follow (friend requests to
      * me), newest first. Pubs and blocked feeds are left out.
      */
@@ -4251,7 +5166,8 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
     
     /**
      * Nudges a friend: a nudge in our private chat. Friends only, once an
-     * hour per friend. Returns the time it was sent (Unix ms).
+     * hour per friend, or as a reply in a nudge war (see `nudge_with`).
+     * Returns the time it was sent (Unix ms).
      */
     @Throws(HopException::class)override fun `nudge`(`feed`: kotlin.String): kotlin.Long {
             return FfiConverterLong.lift(
@@ -4281,6 +5197,198 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
     }
     )
     }
+    
+
+    
+    /**
+     * 0.8: approves a join request (admins): adds the person the normal
+     * way, so they get the group like anyone added.
+     */
+    @Throws(HopException::class)override fun `approveGroupJoin`(`groupId`: kotlin.String, `feed`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_approve_group_join(
+        it,
+        
+        FfiConverterString.lower(`groupId`),
+        FfiConverterString.lower(`feed`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * 0.8: stops waiting to join a group (this phone stops reaching its
+     * admins). An admin who already has the request may still add me.
+     */
+    @Throws(HopException::class)override fun `cancelGroupJoin`(`groupId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_cancel_group_join(
+        it,
+        
+        FfiConverterString.lower(`groupId`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * 0.8: makes a new invite link (admins only). It replaces the current
+     * one, which stops working. `expires_at`: Unix ms, 0 = never.
+     * `max_uses`: 0 = no limit. `approval`: an admin approves each request.
+     */
+    @Throws(HopException::class)override fun `createGroupInviteLink`(`groupId`: kotlin.String, `approval`: kotlin.Boolean, `expiresAt`: kotlin.Long, `maxUses`: kotlin.UInt): GroupInviteLinkView {
+            return FfiConverterTypeGroupInviteLinkView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_create_group_invite_link(
+        it,
+        
+        FfiConverterString.lower(`groupId`),
+        FfiConverterBoolean.lower(`approval`),
+        FfiConverterLong.lower(`expiresAt`),
+        FfiConverterUInt.lower(`maxUses`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * 0.8: declines a join request (admins). Only hidden on this phone;
+     * nothing is sent. A new request from them shows again.
+     */
+    @Throws(HopException::class)override fun `declineGroupJoin`(`groupId`: kotlin.String, `feed`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_decline_group_join(
+        it,
+        
+        FfiConverterString.lower(`groupId`),
+        FfiConverterString.lower(`feed`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * 0.8: the group's current invite link. `None` if there is none, or I
+     * am not an admin.
+     */
+    @Throws(HopException::class)override fun `groupInviteLink`(`groupId`: kotlin.String): GroupInviteLinkView? {
+            return FfiConverterOptionalTypeGroupInviteLinkView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_group_invite_link(
+        it,
+        
+        FfiConverterString.lower(`groupId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * 0.8: people waiting to join a group I am an admin of, oldest first
+     * (empty if I am not an admin).
+     */
+    @Throws(HopException::class)override fun `groupJoinRequests`(`groupId`: kotlin.String): List<GroupJoinRequestView> {
+            return FfiConverterSequenceTypeGroupJoinRequestView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_group_join_requests(
+        it,
+        
+        FfiConverterString.lower(`groupId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * 0.8: what a group link says, for the join screen. Fails on anything
+     * that is not a valid, signed group link.
+     */
+    @Throws(HopException::class)override fun `groupLinkPreview`(`code`: kotlin.String): GroupLinkPreview {
+            return FfiConverterTypeGroupLinkPreview.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_group_link_preview(
+        it,
+        
+        FfiConverterString.lower(`code`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * 0.8: asks to join the group a link is for: a `JoinRequest` sealed for
+     * the admins the link names, handed to them directly. Returns
+     * `Requested` (an admin, or an admin's phone, adds me later) or
+     * `Member` if I am in already.
+     */
+    @Throws(HopException::class)override fun `joinGroupByLink`(`code`: kotlin.String): GroupJoinState {
+            return FfiConverterTypeGroupJoinState.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_join_group_by_link(
+        it,
+        
+        FfiConverterString.lower(`code`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * 0.8: groups I asked to join and am not in yet, newest first.
+     */
+    @Throws(HopException::class)override fun `pendingGroupJoins`(): List<PendingGroupJoinView> {
+            return FfiConverterSequenceTypePendingGroupJoinView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_pending_group_joins(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * 0.8: turns the group's invite link off (admins only). People already
+     * waiting stay in the requests list.
+     */
+    @Throws(HopException::class)override fun `revokeGroupInviteLink`(`groupId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_revoke_group_invite_link(
+        it,
+        
+        FfiConverterString.lower(`groupId`),_status)
+}
+    }
+    
     
 
     
@@ -4485,6 +5593,64 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
         
         FfiConverterString.lower(`chat`),
         FfiConverterString.lower(`title`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * My friends' personal Jams going on now, most recently active first.
+     */
+    @Throws(HopException::class)override fun `friendsJams`(): List<FriendJamView> {
+            return FfiConverterSequenceTypeFriendJamView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_friends_jams(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Joins `host_feed`'s personal Jam (it must let friends join). Blocks
+     * while someone in it is found: up to ~30 s.
+     */
+    @Throws(HopException::class)override fun `jamJoinFriend`(`hostFeed`: kotlin.String): JamView {
+            return FfiConverterTypeJamView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_jam_join_friend(
+        it,
+        
+        FfiConverterString.lower(`hostFeed`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Starts a personal Jam (#92): not tied to a chat. With `show_to_friends`
+     * my friends see it (sealed to them); with `friends_can_join` any of them
+     * can join, otherwise they only see it.
+     */
+    @Throws(HopException::class)override fun `jamStartPersonal`(`title`: kotlin.String, `friendsCanJoin`: kotlin.Boolean, `showToFriends`: kotlin.Boolean): JamView {
+            return FfiConverterTypeJamView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_jam_start_personal(
+        it,
+        
+        FfiConverterString.lower(`title`),
+        FfiConverterBoolean.lower(`friendsCanJoin`),
+        FfiConverterBoolean.lower(`showToFriends`),_status)
 }
     }
     )
@@ -5119,6 +6285,253 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
     }
     
 
+    
+    /**
+     * `feed`'s birthday: mine, or a current friend's who shares it.
+     */
+    @Throws(HopException::class)override fun `birthday`(`feed`: kotlin.String): BirthdayView? {
+            return FfiConverterOptionalTypeBirthdayView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_birthday(
+        it,
+        
+        FfiConverterString.lower(`feed`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * My current friends' birthdays, for reminders.
+     */
+    @Throws(HopException::class)override fun `friendBirthdays`(): List<FriendBirthdayView> {
+            return FfiConverterSequenceTypeFriendBirthdayView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_friend_birthdays(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * `feed`'s latest link list, in their order (empty if none).
+     */
+    @Throws(HopException::class)override fun `profileLinks`(`feed`: kotlin.String): List<ProfileLinkView> {
+            return FfiConverterSequenceTypeProfileLinkView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_profile_links(
+        it,
+        
+        FfiConverterString.lower(`feed`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Whether `feed`'s profile is private. Anyone holding their feed can
+     * tell; only their friends can open the photos.
+     */
+    @Throws(HopException::class)override fun `profilePrivate`(`feed`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_profile_private(
+        it,
+        
+        FfiConverterString.lower(`feed`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * `feed`'s private photos on this phone that I can't open (I'm not
+     * their friend, or their key hasn't reached me yet).
+     */
+    @Throws(HopException::class)override fun `sealedPhotoCount`(`feed`: kotlin.String): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_sealed_photo_count(
+        it,
+        
+        FfiConverterString.lower(`feed`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Shares my birthday (day and month) with my friends, or stops sharing
+     * it (`None`). Sealed so only my friends (mutual follows) can read it:
+     * never public, never friends of friends. Publishes only on change.
+     */
+    @Throws(HopException::class)override fun `setBirthday`(`date`: BirthdayView?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_set_birthday(
+        it,
+        
+        FfiConverterOptionalTypeBirthdayView.lower(`date`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Publishes my link list (#106): at most 10 links, each `https`, `http`,
+     * `mailto` or `upi`, at most 512 bytes, with an optional title of at most
+     * 40 characters. Titles are trimmed. An empty list clears it. Publishes
+     * only when the list changes. Public: anyone who holds my feed sees it.
+     */
+    @Throws(HopException::class)override fun `setProfileLinks`(`links`: List<ProfileLinkView>)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_set_profile_links(
+        it,
+        
+        FfiConverterSequenceTypeProfileLinkView.lower(`links`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Makes my profile private (`true`) or public (#76). Private: photos I
+     * share from now on are sealed so only my friends can open them (see
+     * `post_photo`). Text posts stay public, and going public again doesn't
+     * unseal what was shared privately. Publishes only on change.
+     */
+    @Throws(HopException::class)override fun `setProfilePrivate`(`private`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_set_profile_private(
+        it,
+        
+        FfiConverterBoolean.lower(`private`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * profile (#97): friends whose phones are connected to mine right now.
+     */
+    @Throws(HopException::class)override fun `friendsOnline`(): List<ProfileView> {
+            return FfiConverterSequenceTypeProfileView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_friends_online(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * profile (#97): whether the group is public (listed in Discover for the
+     * admins' friends and friends of friends).
+     */
+    @Throws(HopException::class)override fun `groupPublic`(`groupId`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_group_public(
+        it,
+        
+        FfiConverterString.lower(`groupId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * profile (#97): posts my friends liked or reposted this week, the most
+     * friends first. Not my own posts, not replies; blocked people are left
+     * out, as likers and as authors.
+     */
+    @Throws(HopException::class)override fun `popularWithFriends`(`limit`: kotlin.UInt): List<PopularPostView> {
+            return FfiConverterSequenceTypePopularPostView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_popular_with_friends(
+        it,
+        
+        FfiConverterUInt.lower(`limit`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * profile (#97): public groups listed by people around me (friends and
+     * friends of friends), newest first. Groups whose link is past its
+     * expiry, or listed by someone I blocked, are left out.
+     */
+    @Throws(HopException::class)override fun `publicGroups`(`limit`: kotlin.UInt): List<PublicGroupView> {
+            return FfiConverterSequenceTypePublicGroupView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_public_groups(
+        it,
+        
+        FfiConverterUInt.lower(`limit`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * profile (#97): makes the group public or private (admins only). A
+     * public group needs an invite link: if it has none, one is made that
+     * asks an admin to approve each request. Making it private takes it off
+     * the list and keeps the link (people it was shared with can still ask).
+     */
+    @Throws(HopException::class)override fun `setGroupPublic`(`groupId`: kotlin.String, `public`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_set_group_public(
+        it,
+        
+        FfiConverterString.lower(`groupId`),
+        FfiConverterBoolean.lower(`public`),_status)
+}
+    }
+    
+    
+
     override fun `autoPubsEnabled`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {
@@ -5696,6 +7109,103 @@ open class HopNode: Disposable, AutoCloseable, HopNodeInterface
     
 
     
+    /**
+     * chat lane (#121): sends a view-once photo or video. `media` is the plaintext (it is sealed
+     * here and only the ciphertext is kept); `details` is the app's JSON (kind, size, mime;
+     * never a preview). `text` is the line older apps show. Returns the card.
+     */
+    @Throws(HopException::class)override fun `chatViewOnceSend`(`chat`: kotlin.String, `text`: kotlin.String, `media`: kotlin.ByteArray, `details`: kotlin.ByteArray): ChatItemView {
+            return FfiConverterTypeChatItemView.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_chat_view_once_send(
+        it,
+        
+        FfiConverterString.lower(`chat`),
+        FfiConverterString.lower(`text`),
+        FfiConverterByteArray.lower(`media`),
+        FfiConverterByteArray.lower(`details`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * chat lane (#121): asks the sender (`author`) for a view-once attachment again.
+     */
+    @Throws(HopException::class)override fun `viewOnceFetch`(`hash`: kotlin.String, `size`: kotlin.UInt, `author`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HopException) { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_view_once_fetch(
+        it,
+        
+        FfiConverterString.lower(`hash`),
+        FfiConverterUInt.lower(`size`),
+        FfiConverterString.lower(`author`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * chat lane (#121): drops a view-once attachment's ciphertext (the sender, once it was
+     * opened or after 14 days; the recipient, when the card goes away).
+     */override fun `viewOnceForget`(`hash`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_view_once_forget(
+        it,
+        
+        FfiConverterString.lower(`hash`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * chat lane (#121): the view-once ciphertext is on this phone.
+     */override fun `viewOnceHeld`(`hash`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_view_once_held(
+        it,
+        
+        FfiConverterString.lower(`hash`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * chat lane (#121): opens a view-once attachment once. The ciphertext is read, deleted from
+     * disk, then decrypted in memory; the plaintext is only ever returned, never stored. `None`
+     * if it isn't here (already opened, or not downloaded) or the key doesn't match.
+     */override fun `viewOnceOpen`(`hash`: kotlin.String, `key`: kotlin.ByteArray): kotlin.ByteArray? {
+            return FfiConverterOptionalByteArray.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hop_core_fn_method_hopnode_view_once_open(
+        it,
+        
+        FfiConverterString.lower(`hash`),
+        FfiConverterByteArray.lower(`key`),_status)
+}
+    }
+    )
+    }
+    
+
+    
 
     
 
@@ -5881,6 +7391,47 @@ public object FfiConverterTypeAlbumView: FfiConverterRustBuffer<AlbumView> {
 
 
 
+/**
+ * A day of the year (#101): never the year.
+ */
+data class BirthdayView (
+    var `day`: kotlin.UByte
+    , 
+    var `month`: kotlin.UByte
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBirthdayView: FfiConverterRustBuffer<BirthdayView> {
+    override fun read(buf: ByteBuffer): BirthdayView {
+        return BirthdayView(
+            FfiConverterUByte.read(buf),
+            FfiConverterUByte.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BirthdayView) = (
+            FfiConverterUByte.allocationSize(value.`day`) +
+            FfiConverterUByte.allocationSize(value.`month`)
+    )
+
+    override fun write(value: BirthdayView, buf: ByteBuffer) {
+            FfiConverterUByte.write(value.`day`, buf)
+            FfiConverterUByte.write(value.`month`, buf)
+    }
+}
+
+
+
 data class CallStats (
     var `rttMs`: kotlin.UInt
     , 
@@ -5943,6 +7494,73 @@ public object FfiConverterTypeCallStats: FfiConverterRustBuffer<CallStats> {
             FfiConverterUInt.write(value.`audioKbps`, buf)
             FfiConverterUInt.write(value.`videoKbps`, buf)
             FfiConverterBoolean.write(value.`direct`, buf)
+    }
+}
+
+
+
+/**
+ * One app record on a chat item.
+ */
+data class ChatAppView (
+    var `authorFeed`: kotlin.String
+    , 
+    var `fromMe`: kotlin.Boolean
+    , 
+    /**
+     * When its author sent it (their clock, Unix ms).
+     */
+    var `ts`: kotlin.Long
+    , 
+    /**
+     * Its author's feed seq (orders one person's records).
+     */
+    var `seq`: kotlin.ULong
+    , 
+    var `kind`: kotlin.UByte
+    , 
+    var `data`: kotlin.ByteArray
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatAppView: FfiConverterRustBuffer<ChatAppView> {
+    override fun read(buf: ByteBuffer): ChatAppView {
+        return ChatAppView(
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChatAppView) = (
+            FfiConverterString.allocationSize(value.`authorFeed`) +
+            FfiConverterBoolean.allocationSize(value.`fromMe`) +
+            FfiConverterLong.allocationSize(value.`ts`) +
+            FfiConverterULong.allocationSize(value.`seq`) +
+            FfiConverterUByte.allocationSize(value.`kind`) +
+            FfiConverterByteArray.allocationSize(value.`data`)
+    )
+
+    override fun write(value: ChatAppView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`authorFeed`, buf)
+            FfiConverterBoolean.write(value.`fromMe`, buf)
+            FfiConverterLong.write(value.`ts`, buf)
+            FfiConverterULong.write(value.`seq`, buf)
+            FfiConverterUByte.write(value.`kind`, buf)
+            FfiConverterByteArray.write(value.`data`, buf)
     }
 }
 
@@ -6058,6 +7676,18 @@ data class ChatItemView (
      * 0.7: a forwarded copy: show a small "Forwarded" label.
      */
     var `forwarded`: kotlin.Boolean
+    , 
+    /**
+     * chat lane: the message is a card of this kind (30-39); `text` is then the line for
+     * older apps, and `apps` holds the card's records.
+     */
+    var `appCard`: kotlin.UByte?
+    , 
+    /**
+     * chat lane: app records on this item (card data, moves, edits, a nudge's kind), in
+     * (ts, author, seq) order.
+     */
+    var `apps`: List<ChatAppView>
     
 ){
     
@@ -6091,6 +7721,8 @@ public object FfiConverterTypeChatItemView: FfiConverterRustBuffer<ChatItemView>
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeJamInviteView.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalUByte.read(buf),
+            FfiConverterSequenceTypeChatAppView.read(buf),
         )
     }
 
@@ -6111,7 +7743,9 @@ public object FfiConverterTypeChatItemView: FfiConverterRustBuffer<ChatItemView>
             FfiConverterUInt.allocationSize(value.`seenBy`) +
             FfiConverterBoolean.allocationSize(value.`nudge`) +
             FfiConverterOptionalTypeJamInviteView.allocationSize(value.`jam`) +
-            FfiConverterBoolean.allocationSize(value.`forwarded`)
+            FfiConverterBoolean.allocationSize(value.`forwarded`) +
+            FfiConverterOptionalUByte.allocationSize(value.`appCard`) +
+            FfiConverterSequenceTypeChatAppView.allocationSize(value.`apps`)
     )
 
     override fun write(value: ChatItemView, buf: ByteBuffer) {
@@ -6132,6 +7766,8 @@ public object FfiConverterTypeChatItemView: FfiConverterRustBuffer<ChatItemView>
             FfiConverterBoolean.write(value.`nudge`, buf)
             FfiConverterOptionalTypeJamInviteView.write(value.`jam`, buf)
             FfiConverterBoolean.write(value.`forwarded`, buf)
+            FfiConverterOptionalUByte.write(value.`appCard`, buf)
+            FfiConverterSequenceTypeChatAppView.write(value.`apps`, buf)
     }
 }
 
@@ -6805,6 +8441,488 @@ public object FfiConverterTypeDefaultPub: FfiConverterRustBuffer<DefaultPub> {
             FfiConverterString.write(value.`name`, buf)
             FfiConverterString.write(value.`invite`, buf)
             FfiConverterString.write(value.`feed`, buf)
+    }
+}
+
+
+
+/**
+ * A transfer as the app shows it.
+ */
+data class FileTransferView (
+    /**
+     * The offer id (hex).
+     */
+    var `id`: kotlin.String
+    , 
+    /**
+     * The other person's feed id (the private chat).
+     */
+    var `chat`: kotlin.String
+    , 
+    /**
+     * The offer card's message id.
+     */
+    var `card`: kotlin.String
+    , 
+    var `incoming`: kotlin.Boolean
+    , 
+    var `name`: kotlin.String
+    , 
+    var `size`: kotlin.ULong
+    , 
+    var `mime`: kotlin.String
+    , 
+    /**
+     * Bytes received (incoming) or served (outgoing, approximate).
+     */
+    var `done`: kotlin.ULong
+    , 
+    var `bytesPerSec`: kotlin.ULong
+    , 
+    /**
+     * "offered", "waiting" (connecting), "receiving", "sending", "paused", "done",
+     * "cancelled", "declined", "failed", "needs_file" (open the file again after a restart).
+     */
+    var `state`: kotlin.String
+    , 
+    /**
+     * Over a direct path (`Some(true)`), through a relay (`Some(false)`), or not connected.
+     */
+    var `direct`: kotlin.Boolean?
+    , 
+    var `error`: kotlin.String?
+    , 
+    /**
+     * Bytes that crossed the network for `done` (less when compressed).
+     */
+    var `wire`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFileTransferView: FfiConverterRustBuffer<FileTransferView> {
+    override fun read(buf: ByteBuffer): FileTransferView {
+        return FileTransferView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FileTransferView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`chat`) +
+            FfiConverterString.allocationSize(value.`card`) +
+            FfiConverterBoolean.allocationSize(value.`incoming`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterULong.allocationSize(value.`size`) +
+            FfiConverterString.allocationSize(value.`mime`) +
+            FfiConverterULong.allocationSize(value.`done`) +
+            FfiConverterULong.allocationSize(value.`bytesPerSec`) +
+            FfiConverterString.allocationSize(value.`state`) +
+            FfiConverterOptionalBoolean.allocationSize(value.`direct`) +
+            FfiConverterOptionalString.allocationSize(value.`error`) +
+            FfiConverterULong.allocationSize(value.`wire`)
+    )
+
+    override fun write(value: FileTransferView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`chat`, buf)
+            FfiConverterString.write(value.`card`, buf)
+            FfiConverterBoolean.write(value.`incoming`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterULong.write(value.`size`, buf)
+            FfiConverterString.write(value.`mime`, buf)
+            FfiConverterULong.write(value.`done`, buf)
+            FfiConverterULong.write(value.`bytesPerSec`, buf)
+            FfiConverterString.write(value.`state`, buf)
+            FfiConverterOptionalBoolean.write(value.`direct`, buf)
+            FfiConverterOptionalString.write(value.`error`, buf)
+            FfiConverterULong.write(value.`wire`, buf)
+    }
+}
+
+
+
+/**
+ * A friend's birthday, for reminders.
+ */
+data class FriendBirthdayView (
+    var `feed`: kotlin.String
+    , 
+    var `day`: kotlin.UByte
+    , 
+    var `month`: kotlin.UByte
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFriendBirthdayView: FfiConverterRustBuffer<FriendBirthdayView> {
+    override fun read(buf: ByteBuffer): FriendBirthdayView {
+        return FriendBirthdayView(
+            FfiConverterString.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterUByte.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FriendBirthdayView) = (
+            FfiConverterString.allocationSize(value.`feed`) +
+            FfiConverterUByte.allocationSize(value.`day`) +
+            FfiConverterUByte.allocationSize(value.`month`)
+    )
+
+    override fun write(value: FriendBirthdayView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`feed`, buf)
+            FfiConverterUByte.write(value.`day`, buf)
+            FfiConverterUByte.write(value.`month`, buf)
+    }
+}
+
+
+
+/**
+ * A friend's personal Jam, as my phone sees it.
+ */
+data class FriendJamView (
+    /**
+     * Hex room id.
+     */
+    var `room`: kotlin.String
+    , 
+    var `host`: ProfileView
+    , 
+    var `title`: kotlin.String
+    , 
+    /**
+     * What's playing (None before the first song).
+     */
+    var `track`: JamTrackView?
+    , 
+    var `playing`: kotlin.Boolean
+    , 
+    /**
+     * Who's in, the host first.
+     */
+    var `listeners`: List<ProfileView>
+    , 
+    /**
+     * The host lets friends join ("Friends can join").
+     */
+    var `canJoin`: kotlin.Boolean
+    , 
+    /**
+     * I'm in it.
+     */
+    var `joined`: kotlin.Boolean
+    , 
+    var `startedMs`: kotlin.Long
+    , 
+    /**
+     * When something last happened in it.
+     */
+    var `activeMs`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFriendJamView: FfiConverterRustBuffer<FriendJamView> {
+    override fun read(buf: ByteBuffer): FriendJamView {
+        return FriendJamView(
+            FfiConverterString.read(buf),
+            FfiConverterTypeProfileView.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalTypeJamTrackView.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeProfileView.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FriendJamView) = (
+            FfiConverterString.allocationSize(value.`room`) +
+            FfiConverterTypeProfileView.allocationSize(value.`host`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterOptionalTypeJamTrackView.allocationSize(value.`track`) +
+            FfiConverterBoolean.allocationSize(value.`playing`) +
+            FfiConverterSequenceTypeProfileView.allocationSize(value.`listeners`) +
+            FfiConverterBoolean.allocationSize(value.`canJoin`) +
+            FfiConverterBoolean.allocationSize(value.`joined`) +
+            FfiConverterLong.allocationSize(value.`startedMs`) +
+            FfiConverterLong.allocationSize(value.`activeMs`)
+    )
+
+    override fun write(value: FriendJamView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`room`, buf)
+            FfiConverterTypeProfileView.write(value.`host`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterOptionalTypeJamTrackView.write(value.`track`, buf)
+            FfiConverterBoolean.write(value.`playing`, buf)
+            FfiConverterSequenceTypeProfileView.write(value.`listeners`, buf)
+            FfiConverterBoolean.write(value.`canJoin`, buf)
+            FfiConverterBoolean.write(value.`joined`, buf)
+            FfiConverterLong.write(value.`startedMs`, buf)
+            FfiConverterLong.write(value.`activeMs`, buf)
+    }
+}
+
+
+
+/**
+ * The group's current invite link, as an admin sees it.
+ */
+data class GroupInviteLinkView (
+    /**
+     * `hopg1.…`; the app wraps it in a web link or a QR code.
+     */
+    var `code`: kotlin.String
+    , 
+    /**
+     * Each request waits for an admin (otherwise people join directly).
+     */
+    var `approval`: kotlin.Boolean
+    , 
+    /**
+     * Unix ms; 0 = never.
+     */
+    var `expiresAt`: kotlin.Long
+    , 
+    /**
+     * 0 = no limit.
+     */
+    var `maxUses`: kotlin.UInt
+    , 
+    /**
+     * People who joined through it so far.
+     */
+    var `uses`: kotlin.UInt
+    , 
+    /**
+     * Still lets people in (not expired, not used up).
+     */
+    var `open`: kotlin.Boolean
+    , 
+    var `createdBy`: ProfileView
+    , 
+    var `createdAt`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGroupInviteLinkView: FfiConverterRustBuffer<GroupInviteLinkView> {
+    override fun read(buf: ByteBuffer): GroupInviteLinkView {
+        return GroupInviteLinkView(
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeProfileView.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GroupInviteLinkView) = (
+            FfiConverterString.allocationSize(value.`code`) +
+            FfiConverterBoolean.allocationSize(value.`approval`) +
+            FfiConverterLong.allocationSize(value.`expiresAt`) +
+            FfiConverterUInt.allocationSize(value.`maxUses`) +
+            FfiConverterUInt.allocationSize(value.`uses`) +
+            FfiConverterBoolean.allocationSize(value.`open`) +
+            FfiConverterTypeProfileView.allocationSize(value.`createdBy`) +
+            FfiConverterLong.allocationSize(value.`createdAt`)
+    )
+
+    override fun write(value: GroupInviteLinkView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`code`, buf)
+            FfiConverterBoolean.write(value.`approval`, buf)
+            FfiConverterLong.write(value.`expiresAt`, buf)
+            FfiConverterUInt.write(value.`maxUses`, buf)
+            FfiConverterUInt.write(value.`uses`, buf)
+            FfiConverterBoolean.write(value.`open`, buf)
+            FfiConverterTypeProfileView.write(value.`createdBy`, buf)
+            FfiConverterLong.write(value.`createdAt`, buf)
+    }
+}
+
+
+
+/**
+ * A request to join a group I am an admin of.
+ */
+data class GroupJoinRequestView (
+    var `groupId`: kotlin.String
+    , 
+    var `from`: ProfileView
+    , 
+    var `ts`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGroupJoinRequestView: FfiConverterRustBuffer<GroupJoinRequestView> {
+    override fun read(buf: ByteBuffer): GroupJoinRequestView {
+        return GroupJoinRequestView(
+            FfiConverterString.read(buf),
+            FfiConverterTypeProfileView.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GroupJoinRequestView) = (
+            FfiConverterString.allocationSize(value.`groupId`) +
+            FfiConverterTypeProfileView.allocationSize(value.`from`) +
+            FfiConverterLong.allocationSize(value.`ts`)
+    )
+
+    override fun write(value: GroupJoinRequestView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`groupId`, buf)
+            FfiConverterTypeProfileView.write(value.`from`, buf)
+            FfiConverterLong.write(value.`ts`, buf)
+    }
+}
+
+
+
+/**
+ * What the join screen shows for a link, before joining.
+ */
+data class GroupLinkPreview (
+    var `groupId`: kotlin.String
+    , 
+    /**
+     * The group's name and size when the link was made (I cannot see the
+     * group itself before joining).
+     */
+    var `name`: kotlin.String
+    , 
+    var `memberCount`: kotlin.UInt
+    , 
+    var `approval`: kotlin.Boolean
+    , 
+    /**
+     * The admin who made the link.
+     */
+    var `admin`: ProfileView
+    , 
+    /**
+     * Unix ms; 0 = never.
+     */
+    var `expiresAt`: kotlin.Long
+    , 
+    /**
+     * Past its expiry by this phone's clock.
+     */
+    var `expired`: kotlin.Boolean
+    , 
+    var `state`: GroupJoinState
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGroupLinkPreview: FfiConverterRustBuffer<GroupLinkPreview> {
+    override fun read(buf: ByteBuffer): GroupLinkPreview {
+        return GroupLinkPreview(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeProfileView.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeGroupJoinState.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GroupLinkPreview) = (
+            FfiConverterString.allocationSize(value.`groupId`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterUInt.allocationSize(value.`memberCount`) +
+            FfiConverterBoolean.allocationSize(value.`approval`) +
+            FfiConverterTypeProfileView.allocationSize(value.`admin`) +
+            FfiConverterLong.allocationSize(value.`expiresAt`) +
+            FfiConverterBoolean.allocationSize(value.`expired`) +
+            FfiConverterTypeGroupJoinState.allocationSize(value.`state`)
+    )
+
+    override fun write(value: GroupLinkPreview, buf: ByteBuffer) {
+            FfiConverterString.write(value.`groupId`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterUInt.write(value.`memberCount`, buf)
+            FfiConverterBoolean.write(value.`approval`, buf)
+            FfiConverterTypeProfileView.write(value.`admin`, buf)
+            FfiConverterLong.write(value.`expiresAt`, buf)
+            FfiConverterBoolean.write(value.`expired`, buf)
+            FfiConverterTypeGroupJoinState.write(value.`state`, buf)
     }
 }
 
@@ -7667,6 +9785,11 @@ data class JamView (
     var `control`: JamControlMode
     , 
     /**
+     * A personal Jam (#92): not tied to a chat (`chat` is empty).
+     */
+    var `personal`: kotlin.Boolean
+    , 
+    /**
      * Feed ids the host chose (counts while `control` is `Chosen`).
      */
     var `controllers`: List<kotlin.String>
@@ -7705,6 +9828,7 @@ public object FfiConverterTypeJamView: FfiConverterRustBuffer<JamView> {
             FfiConverterULong.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterTypeJamControlMode.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterSequenceString.read(buf),
             FfiConverterBoolean.read(buf),
         )
@@ -7725,6 +9849,7 @@ public object FfiConverterTypeJamView: FfiConverterRustBuffer<JamView> {
             FfiConverterULong.allocationSize(value.`rev`) +
             FfiConverterBoolean.allocationSize(value.`connected`) +
             FfiConverterTypeJamControlMode.allocationSize(value.`control`) +
+            FfiConverterBoolean.allocationSize(value.`personal`) +
             FfiConverterSequenceString.allocationSize(value.`controllers`) +
             FfiConverterBoolean.allocationSize(value.`canControl`)
     )
@@ -7744,6 +9869,7 @@ public object FfiConverterTypeJamView: FfiConverterRustBuffer<JamView> {
             FfiConverterULong.write(value.`rev`, buf)
             FfiConverterBoolean.write(value.`connected`, buf)
             FfiConverterTypeJamControlMode.write(value.`control`, buf)
+            FfiConverterBoolean.write(value.`personal`, buf)
             FfiConverterSequenceString.write(value.`controllers`, buf)
             FfiConverterBoolean.write(value.`canControl`, buf)
     }
@@ -8313,6 +10439,57 @@ public object FfiConverterTypeNotificationView: FfiConverterRustBuffer<Notificat
 
 
 /**
+ * A group I asked to join and am not in yet.
+ */
+data class PendingGroupJoinView (
+    var `groupId`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    var `approval`: kotlin.Boolean
+    , 
+    var `requestedAt`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePendingGroupJoinView: FfiConverterRustBuffer<PendingGroupJoinView> {
+    override fun read(buf: ByteBuffer): PendingGroupJoinView {
+        return PendingGroupJoinView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PendingGroupJoinView) = (
+            FfiConverterString.allocationSize(value.`groupId`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterBoolean.allocationSize(value.`approval`) +
+            FfiConverterLong.allocationSize(value.`requestedAt`)
+    )
+
+    override fun write(value: PendingGroupJoinView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`groupId`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterBoolean.write(value.`approval`, buf)
+            FfiConverterLong.write(value.`requestedAt`, buf)
+    }
+}
+
+
+
+/**
  * A poll on a post. Counts include every vote this phone holds (votes are
  * public feed messages); each voter's latest vote before `closes_at` counts.
  */
@@ -8386,6 +10563,52 @@ public object FfiConverterTypePollView: FfiConverterRustBuffer<PollView> {
             FfiConverterLong.write(value.`closesAt`, buf)
             FfiConverterBoolean.write(value.`ended`, buf)
             FfiConverterOptionalUByte.write(value.`myVote`, buf)
+    }
+}
+
+
+
+/**
+ * profile (#97): a post friends liked or reposted lately, and who did.
+ */
+data class PopularPostView (
+    var `post`: PostView
+    , 
+    var `likedBy`: List<ProfileView>
+    , 
+    var `repostedBy`: List<ProfileView>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePopularPostView: FfiConverterRustBuffer<PopularPostView> {
+    override fun read(buf: ByteBuffer): PopularPostView {
+        return PopularPostView(
+            FfiConverterTypePostView.read(buf),
+            FfiConverterSequenceTypeProfileView.read(buf),
+            FfiConverterSequenceTypeProfileView.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PopularPostView) = (
+            FfiConverterTypePostView.allocationSize(value.`post`) +
+            FfiConverterSequenceTypeProfileView.allocationSize(value.`likedBy`) +
+            FfiConverterSequenceTypeProfileView.allocationSize(value.`repostedBy`)
+    )
+
+    override fun write(value: PopularPostView, buf: ByteBuffer) {
+            FfiConverterTypePostView.write(value.`post`, buf)
+            FfiConverterSequenceTypeProfileView.write(value.`likedBy`, buf)
+            FfiConverterSequenceTypeProfileView.write(value.`repostedBy`, buf)
     }
 }
 
@@ -8563,6 +10786,48 @@ public object FfiConverterTypePostView: FfiConverterRustBuffer<PostView> {
             FfiConverterBoolean.write(value.`isPhoto`, buf)
             FfiConverterBoolean.write(value.`isQuiet`, buf)
             FfiConverterOptionalString.write(value.`album`, buf)
+    }
+}
+
+
+
+/**
+ * One link on a profile. An empty `title` means the app shows the site's own
+ * label (from the address).
+ */
+data class ProfileLinkView (
+    var `url`: kotlin.String
+    , 
+    var `title`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeProfileLinkView: FfiConverterRustBuffer<ProfileLinkView> {
+    override fun read(buf: ByteBuffer): ProfileLinkView {
+        return ProfileLinkView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ProfileLinkView) = (
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterString.allocationSize(value.`title`)
+    )
+
+    override fun write(value: ProfileLinkView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterString.write(value.`title`, buf)
     }
 }
 
@@ -8811,6 +11076,89 @@ public object FfiConverterTypePubInfo: FfiConverterRustBuffer<PubInfo> {
             FfiConverterOptionalString.write(value.`name`, buf)
             FfiConverterBoolean.write(value.`auto`, buf)
             FfiConverterBoolean.write(value.`connected`, buf)
+    }
+}
+
+
+
+/**
+ * A public group someone around me listed.
+ */
+data class PublicGroupView (
+    var `groupId`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    /**
+     * Members when its link was made (the current count once I'm in).
+     */
+    var `memberCount`: kotlin.UInt
+    , 
+    /**
+     * An admin approves each request ("Request"); otherwise "Join".
+     */
+    var `approval`: kotlin.Boolean
+    , 
+    /**
+     * The admin who listed it.
+     */
+    var `listedBy`: ProfileView
+    , 
+    var `listedAt`: kotlin.Long
+    , 
+    var `state`: GroupJoinState
+    , 
+    /**
+     * The `hopg1.` code to join with (`join_group_by_link`).
+     */
+    var `code`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePublicGroupView: FfiConverterRustBuffer<PublicGroupView> {
+    override fun read(buf: ByteBuffer): PublicGroupView {
+        return PublicGroupView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeProfileView.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterTypeGroupJoinState.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PublicGroupView) = (
+            FfiConverterString.allocationSize(value.`groupId`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterUInt.allocationSize(value.`memberCount`) +
+            FfiConverterBoolean.allocationSize(value.`approval`) +
+            FfiConverterTypeProfileView.allocationSize(value.`listedBy`) +
+            FfiConverterLong.allocationSize(value.`listedAt`) +
+            FfiConverterTypeGroupJoinState.allocationSize(value.`state`) +
+            FfiConverterString.allocationSize(value.`code`)
+    )
+
+    override fun write(value: PublicGroupView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`groupId`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterUInt.write(value.`memberCount`, buf)
+            FfiConverterBoolean.write(value.`approval`, buf)
+            FfiConverterTypeProfileView.write(value.`listedBy`, buf)
+            FfiConverterLong.write(value.`listedAt`, buf)
+            FfiConverterTypeGroupJoinState.write(value.`state`, buf)
+            FfiConverterString.write(value.`code`, buf)
     }
 }
 
@@ -9371,6 +11719,53 @@ public object FfiConverterTypeGroupExitKind: FfiConverterRustBuffer<GroupExitKin
 
 
 /**
+ * 0.8: where I stand with a group whose link I opened.
+ */
+
+enum class GroupJoinState {
+    
+    /**
+     * Not asked yet.
+     */
+    NONE,
+    /**
+     * Asked; waiting for an admin (or for an admin's phone to add me).
+     */
+    REQUESTED,
+    /**
+     * I am in.
+     */
+    MEMBER;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGroupJoinState: FfiConverterRustBuffer<GroupJoinState> {
+    override fun read(buf: ByteBuffer) = try {
+        GroupJoinState.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: GroupJoinState) = 4UL
+
+    override fun write(value: GroupJoinState, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * 0.6: my place in a group.
  */
 
@@ -9712,6 +12107,13 @@ sealed class HopEvent {
     }
     
     /**
+     * jam (#92): a friend's personal Jam started, changed or ended: read
+     * `friends_jams` again.
+     */
+    object FriendsJamsChanged : HopEvent()
+    
+    
+    /**
      * jam: someone invited me to a Jam (ring like a call: "Aria started a Jam").
      */
     data class JamInvited(
@@ -9734,6 +12136,50 @@ sealed class HopEvent {
     data class Typing(
         val `chat`: kotlin.String, 
         val `fromFeed`: kotlin.String) : HopEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * chat lane: an app record from someone else arrived in `chat` (a move, a list edit, a
+     * nudge's kind): `target` is the message it is about.
+     */
+    data class ChatApp(
+        val `chat`: kotlin.String, 
+        val `fromFeed`: kotlin.String, 
+        val `kind`: kotlin.UByte, 
+        val `target`: kotlin.String, 
+        val `data`: kotlin.ByteArray) : HopEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * groups (0.8): someone asked to join a group I am an admin of through
+     * its invite link and waits for approval (`group_join_requests`).
+     */
+    data class GroupJoinRequested(
+        val `groupId`: kotlin.String, 
+        val `groupName`: kotlin.String, 
+        val `from`: uniffi.hop.ProfileView) : HopEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * money lane (#94): a file transfer changed (progress, state); see `file_transfers`.
+     */
+    data class FileTransfer(
+        val `id`: kotlin.String) : HopEvent()
         
     {
         
@@ -9805,14 +12251,30 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 )
-            15 -> HopEvent.JamInvited(
+            15 -> HopEvent.FriendsJamsChanged
+            16 -> HopEvent.JamInvited(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterTypeProfileView.read(buf),
                 FfiConverterString.read(buf),
                 )
-            16 -> HopEvent.Typing(
+            17 -> HopEvent.Typing(
                 FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                )
+            18 -> HopEvent.ChatApp(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterUByte.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterByteArray.read(buf),
+                )
+            19 -> HopEvent.GroupJoinRequested(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterTypeProfileView.read(buf),
+                )
+            20 -> HopEvent.FileTransfer(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -9927,6 +12389,12 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 + FfiConverterString.allocationSize(value.`reason`)
             )
         }
+        is HopEvent.FriendsJamsChanged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
         is HopEvent.JamInvited -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -9943,6 +12411,33 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 4UL
                 + FfiConverterString.allocationSize(value.`chat`)
                 + FfiConverterString.allocationSize(value.`fromFeed`)
+            )
+        }
+        is HopEvent.ChatApp -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`chat`)
+                + FfiConverterString.allocationSize(value.`fromFeed`)
+                + FfiConverterUByte.allocationSize(value.`kind`)
+                + FfiConverterString.allocationSize(value.`target`)
+                + FfiConverterByteArray.allocationSize(value.`data`)
+            )
+        }
+        is HopEvent.GroupJoinRequested -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`groupId`)
+                + FfiConverterString.allocationSize(value.`groupName`)
+                + FfiConverterTypeProfileView.allocationSize(value.`from`)
+            )
+        }
+        is HopEvent.FileTransfer -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`id`)
             )
         }
     }
@@ -10028,8 +12523,12 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 FfiConverterString.write(value.`reason`, buf)
                 Unit
             }
-            is HopEvent.JamInvited -> {
+            is HopEvent.FriendsJamsChanged -> {
                 buf.putInt(15)
+                Unit
+            }
+            is HopEvent.JamInvited -> {
+                buf.putInt(16)
                 FfiConverterString.write(value.`chat`, buf)
                 FfiConverterString.write(value.`messageId`, buf)
                 FfiConverterTypeProfileView.write(value.`from`, buf)
@@ -10037,9 +12536,30 @@ public object FfiConverterTypeHopEvent : FfiConverterRustBuffer<HopEvent>{
                 Unit
             }
             is HopEvent.Typing -> {
-                buf.putInt(16)
+                buf.putInt(17)
                 FfiConverterString.write(value.`chat`, buf)
                 FfiConverterString.write(value.`fromFeed`, buf)
+                Unit
+            }
+            is HopEvent.ChatApp -> {
+                buf.putInt(18)
+                FfiConverterString.write(value.`chat`, buf)
+                FfiConverterString.write(value.`fromFeed`, buf)
+                FfiConverterUByte.write(value.`kind`, buf)
+                FfiConverterString.write(value.`target`, buf)
+                FfiConverterByteArray.write(value.`data`, buf)
+                Unit
+            }
+            is HopEvent.GroupJoinRequested -> {
+                buf.putInt(19)
+                FfiConverterString.write(value.`groupId`, buf)
+                FfiConverterString.write(value.`groupName`, buf)
+                FfiConverterTypeProfileView.write(value.`from`, buf)
+                Unit
+            }
+            is HopEvent.FileTransfer -> {
+                buf.putInt(20)
+                FfiConverterString.write(value.`id`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -10893,6 +13413,38 @@ public object FfiConverterOptionalLong: FfiConverterRustBuffer<kotlin.Long?> {
 /**
  * @suppress
  */
+public object FfiConverterOptionalBoolean: FfiConverterRustBuffer<kotlin.Boolean?> {
+    override fun read(buf: ByteBuffer): kotlin.Boolean? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterBoolean.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Boolean?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterBoolean.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Boolean?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterBoolean.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
     override fun read(buf: ByteBuffer): kotlin.String? {
         if (buf.get().toInt() == 0) {
@@ -10947,6 +13499,38 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
         } else {
             buf.put(1)
             FfiConverterByteArray.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeBirthdayView: FfiConverterRustBuffer<BirthdayView?> {
+    override fun read(buf: ByteBuffer): BirthdayView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeBirthdayView.read(buf)
+    }
+
+    override fun allocationSize(value: BirthdayView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeBirthdayView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: BirthdayView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeBirthdayView.write(value, buf)
         }
     }
 }
@@ -11021,6 +13605,38 @@ public object FfiConverterOptionalTypeChatReplyView: FfiConverterRustBuffer<Chat
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeGroupInviteLinkView: FfiConverterRustBuffer<GroupInviteLinkView?> {
+    override fun read(buf: ByteBuffer): GroupInviteLinkView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeGroupInviteLinkView.read(buf)
+    }
+
+    override fun allocationSize(value: GroupInviteLinkView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeGroupInviteLinkView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: GroupInviteLinkView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeGroupInviteLinkView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeGroupPhotoView: FfiConverterRustBuffer<GroupPhotoView?> {
     override fun read(buf: ByteBuffer): GroupPhotoView? {
         if (buf.get().toInt() == 0) {
@@ -11075,6 +13691,38 @@ public object FfiConverterOptionalTypeJamInviteView: FfiConverterRustBuffer<JamI
         } else {
             buf.put(1)
             FfiConverterTypeJamInviteView.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeJamTrackView: FfiConverterRustBuffer<JamTrackView?> {
+    override fun read(buf: ByteBuffer): JamTrackView? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeJamTrackView.read(buf)
+    }
+
+    override fun allocationSize(value: JamTrackView?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeJamTrackView.allocationSize(value)
+        }
+    }
+
+    override fun write(value: JamTrackView?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeJamTrackView.write(value, buf)
         }
     }
 }
@@ -11517,6 +14165,34 @@ public object FfiConverterSequenceTypeAlbumView: FfiConverterRustBuffer<List<Alb
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeChatAppView: FfiConverterRustBuffer<List<ChatAppView>> {
+    override fun read(buf: ByteBuffer): List<ChatAppView> {
+        val len = buf.getInt()
+        return List<ChatAppView>(len) {
+            FfiConverterTypeChatAppView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ChatAppView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeChatAppView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ChatAppView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeChatAppView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeChatForwardResult: FfiConverterRustBuffer<List<ChatForwardResult>> {
     override fun read(buf: ByteBuffer): List<ChatForwardResult> {
         val len = buf.getInt()
@@ -11787,6 +14463,118 @@ public object FfiConverterSequenceTypeDefaultPub: FfiConverterRustBuffer<List<De
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeDefaultPub.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFileTransferView: FfiConverterRustBuffer<List<FileTransferView>> {
+    override fun read(buf: ByteBuffer): List<FileTransferView> {
+        val len = buf.getInt()
+        return List<FileTransferView>(len) {
+            FfiConverterTypeFileTransferView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FileTransferView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFileTransferView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FileTransferView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFileTransferView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFriendBirthdayView: FfiConverterRustBuffer<List<FriendBirthdayView>> {
+    override fun read(buf: ByteBuffer): List<FriendBirthdayView> {
+        val len = buf.getInt()
+        return List<FriendBirthdayView>(len) {
+            FfiConverterTypeFriendBirthdayView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FriendBirthdayView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFriendBirthdayView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FriendBirthdayView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFriendBirthdayView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFriendJamView: FfiConverterRustBuffer<List<FriendJamView>> {
+    override fun read(buf: ByteBuffer): List<FriendJamView> {
+        val len = buf.getInt()
+        return List<FriendJamView>(len) {
+            FfiConverterTypeFriendJamView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FriendJamView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFriendJamView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FriendJamView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFriendJamView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeGroupJoinRequestView: FfiConverterRustBuffer<List<GroupJoinRequestView>> {
+    override fun read(buf: ByteBuffer): List<GroupJoinRequestView> {
+        val len = buf.getInt()
+        return List<GroupJoinRequestView>(len) {
+            FfiConverterTypeGroupJoinRequestView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<GroupJoinRequestView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeGroupJoinRequestView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<GroupJoinRequestView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeGroupJoinRequestView.write(it, buf)
         }
     }
 }
@@ -12105,6 +14893,62 @@ public object FfiConverterSequenceTypeNotificationView: FfiConverterRustBuffer<L
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypePendingGroupJoinView: FfiConverterRustBuffer<List<PendingGroupJoinView>> {
+    override fun read(buf: ByteBuffer): List<PendingGroupJoinView> {
+        val len = buf.getInt()
+        return List<PendingGroupJoinView>(len) {
+            FfiConverterTypePendingGroupJoinView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PendingGroupJoinView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePendingGroupJoinView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PendingGroupJoinView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePendingGroupJoinView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypePopularPostView: FfiConverterRustBuffer<List<PopularPostView>> {
+    override fun read(buf: ByteBuffer): List<PopularPostView> {
+        val len = buf.getInt()
+        return List<PopularPostView>(len) {
+            FfiConverterTypePopularPostView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PopularPostView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePopularPostView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PopularPostView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePopularPostView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypePostView: FfiConverterRustBuffer<List<PostView>> {
     override fun read(buf: ByteBuffer): List<PostView> {
         val len = buf.getInt()
@@ -12123,6 +14967,34 @@ public object FfiConverterSequenceTypePostView: FfiConverterRustBuffer<List<Post
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypePostView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeProfileLinkView: FfiConverterRustBuffer<List<ProfileLinkView>> {
+    override fun read(buf: ByteBuffer): List<ProfileLinkView> {
+        val len = buf.getInt()
+        return List<ProfileLinkView>(len) {
+            FfiConverterTypeProfileLinkView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ProfileLinkView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeProfileLinkView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ProfileLinkView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeProfileLinkView.write(it, buf)
         }
     }
 }
@@ -12207,6 +15079,34 @@ public object FfiConverterSequenceTypePubInfo: FfiConverterRustBuffer<List<PubIn
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypePubInfo.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypePublicGroupView: FfiConverterRustBuffer<List<PublicGroupView>> {
+    override fun read(buf: ByteBuffer): List<PublicGroupView> {
+        val len = buf.getInt()
+        return List<PublicGroupView>(len) {
+            FfiConverterTypePublicGroupView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<PublicGroupView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypePublicGroupView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<PublicGroupView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypePublicGroupView.write(it, buf)
         }
     }
 }

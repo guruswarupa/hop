@@ -69,7 +69,14 @@ object SettingsIndex {
 
     val entries: List<SettingsEntry> = listOf(
         // Account
-        SettingsEntry("edit-profile", "Edit profile", SettingsSection.Account, listOf("name", "photo", "avatar", "bio", "picture")),
+        SettingsEntry(
+            "edit-profile", "Edit profile", SettingsSection.Account,
+            listOf("name", "photo", "avatar", "bio", "picture", "layout", "grid", "media first", "hide likes", "hide replies", "profile"),
+            route = social.hop.ui.Routes.EDIT_PROFILE,
+        ),
+        SettingsEntry("albums", "Albums", SettingsSection.Account, listOf("album", "media", "photos", "pages", "profile"), route = social.hop.ui.profile.ProfileRoutes.ALBUMS),
+        SettingsEntry("archive", "Archived media", SettingsSection.Account, listOf("archive", "hidden", "restore", "photos", "media"), route = social.hop.ui.profile.ProfileRoutes.ARCHIVE),
+        SettingsEntry("links", "Profile links", SettingsSection.Account, listOf("link", "website", "github", "instagram", "social", "url", "profile"), route = social.hop.ui.profile.ProfileRoutes.LINKS),
         SettingsEntry("backup-words", "Show backup words", SettingsSection.Account, listOf("recovery", "phrase", "mnemonic", "24 words", "key", "backup", "seed", "restore")),
         SettingsEntry("handle", "Handle", SettingsSection.Account, listOf("username", "@")),
         SettingsEntry("delete-account", "Delete account", SettingsSection.Account, listOf("remove", "erase", "close", "deactivate", "data deletion", "leave hop"), route = SettingsRoutes.DELETE_ACCOUNT),
@@ -77,6 +84,7 @@ object SettingsIndex {
         SettingsEntry("read-receipts", "Read receipts", SettingsSection.Privacy, listOf("seen", "ticks", "chat", "messages")),
         SettingsEntry("typing-indicator", "Send typing indicator", SettingsSection.Privacy, listOf("typing", "chat", "messages")),
         SettingsEntry("link-previews", "Link previews", SettingsSection.Privacy, listOf("links", "youtube", "embed", "preview", "browser")),
+        SettingsEntry("exchange-rates", "Exchange rates", SettingsSection.Privacy, listOf("currency", "money", "splits", "convert", "frankfurter")), // money lane (#95)
         SettingsEntry("block-screenshots", "Block screenshots of media", SettingsSection.Privacy, listOf("screenshot", "screen", "capture", "record", "secure", "photos", "media")),
         SettingsEntry("who-can-call", "Who can call you", SettingsSection.Privacy, listOf("calls", "mutual", "follow")),
         SettingsEntry("muted-words", "Muted words", SettingsSection.Privacy, listOf("filter", "hide", "mute")),
@@ -97,6 +105,7 @@ object SettingsIndex {
         SettingsEntry("pubs", "Pubs", SettingsSection.Network, listOf("server", "relay", "invite", "add pub", "always on")),
         SettingsEntry("auto-pubs", "Use community pubs automatically", SettingsSection.Network, listOf("pubs", "auto")),
         SettingsEntry("reach", "How reachable am I", SettingsSection.Network, listOf("network", "peers", "reach", "health")),
+        SettingsEntry("jam-show-friends", "Show my Jams to friends", SettingsSection.Network, listOf("jam", "music", "friends", "listening", "presence", "live")),
         SettingsEntry("jam-background", "Keep playing in the background", SettingsSection.Network, listOf("jam", "music", "lock screen", "screen off", "youtube", "play", "notification"), gates = setOf(SettingsGate.JamBackground)),
         SettingsEntry("storage", "Storage", SettingsSection.Network, listOf("cache", "images", "space", "download", "wi-fi", "data")),
         // Rows on the top-level screen itself ([section] only groups them for search).
@@ -161,4 +170,8 @@ object SettingsRoutes {
 
     /** account: Account → Delete account. */
     const val DELETE_ACCOUNT = "settingsDeleteAccount"
+
+    /** mascot: About → Mascot gallery, debug builds only. */
+    const val MASCOT_GALLERY = "settingsMascotGallery"
+    const val CONSENT = "settingsConsent"
 }

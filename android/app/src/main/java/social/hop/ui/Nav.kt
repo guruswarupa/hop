@@ -38,6 +38,7 @@ object Routes {
     const val DRAFTS = "drafts"
     const val MUTED_WORDS = "mutedWords"
     const val BLOCKED = "blocked"
+    const val MONEY = "money" // money lane (#95)
 
     val tabs = setOf(HOME, DISCOVER, NOTIFICATIONS, MESSAGES, ME)
 
@@ -60,11 +61,19 @@ object Routes {
     fun group(id: String) = "group/${Uri.encode(id)}"
     fun groupInfo(id: String) = "groupInfo/${Uri.encode(id)}"
     fun groupAdd(id: String) = "groupAdd/${Uri.encode(id)}"
+    // profile (#68): a group's invite link (admins), and joining by a link.
+    const val GROUP_INVITE = "groupInvite/{id}"
+    fun groupInvite(id: String) = "groupInvite/${Uri.encode(id)}"
+    const val JOIN_GROUP = "joinGroup?code={code}"
+    fun joinGroup(code: String) = "joinGroup?code=${Uri.encode(code)}"
 
     // chat: pick a chat to send a post to.
     /** chat: forward message {id} of chat {chat} to other chats. */
     const val FORWARD = "forward/{chat}/{id}"
     fun forward(chat: String, id: String) = "forward/${Uri.encode(chat)}/${Uri.encode(id)}"
+    /** chat: a private chat's info page (the person, then what's shared in the chat). */
+    const val CHAT_INFO = "chatInfo/{feed}"
+    fun chatInfo(feed: String) = "chatInfo/${Uri.encode(feed)}"
     const val SHARE_TO_CHAT = "shareToChat/{post}"
     fun shareToChat(post: String) = "shareToChat/${Uri.encode(post)}"
 

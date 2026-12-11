@@ -353,6 +353,88 @@ interface HopBackend {
     /** The media grid layout [feed] chose for others, or null if they haven't published one. */
     suspend fun profileGrid(feed: FeedId): Int? = null
 
+    /** profile: publishes my link list (#106); [social.hop.data.ProfileLinks] has the rules. Empty clears it. */
+    suspend fun setProfileLinks(links: List<social.hop.data.ProfileLink>): Unit =
+        throw social.hop.data.model.HopException.Invalid("Links aren't supported here")
+
+    /** profile: [feed]'s links, in their order. */
+    suspend fun profileLinks(feed: FeedId): List<social.hop.data.ProfileLink> = emptyList()
+
+    /** profile: shares my birthday with my friends (sealed to them), or stops sharing it (null). */
+    suspend fun setBirthday(date: social.hop.data.Birthday?): Unit = Unit
+
+    /** profile: [feed]'s birthday: mine, or a current friend's who shares it. */
+    suspend fun birthday(feed: FeedId): social.hop.data.Birthday? = null
+
+    /** profile: my current friends' birthdays. */
+    suspend fun friendBirthdays(): List<Pair<FeedId, social.hop.data.Birthday>> = emptyList()
+
+    /**
+     * profile: makes my profile private (#76): media I share from now on is sealed so only my friends can open it.
+     * Text posts stay public; going public again doesn't unseal anything.
+     */
+    suspend fun setProfilePrivate(private: Boolean): Unit =
+        throw social.hop.data.model.HopException.Invalid("Private profiles aren't available here")
+
+    /** profile: whether [feed]'s profile is private. */
+    suspend fun profilePrivate(feed: FeedId): Boolean = false
+
+    /** profile: [feed]'s private photos on this phone that I can't open (I'm not their friend, or not yet). */
+    suspend fun sealedPhotoCount(feed: FeedId): Int = 0
+
+    // ---- profile (#68, #97): group invite links and public groups ---------------------------
+
+    /** The group's current invite link; null if it has none or I'm not an admin. */
+    suspend fun groupInviteLink(groupId: String): GroupInviteLink? = null
+
+    /** Makes a new link (admins), replacing the current one. [expiresAt]: Unix ms, 0 = never; [maxUses]: 0 = no limit. */
+    suspend fun createGroupInviteLink(groupId: String, approval: Boolean, expiresAt: Long = 0, maxUses: Int = 0): GroupInviteLink =
+        throw social.hop.data.model.HopException.Invalid(GROUP_LINKS_UNAVAILABLE)
+
+    /** Turns the group's link off (admins). */
+    suspend fun revokeGroupInviteLink(groupId: String): Unit = throw social.hop.data.model.HopException.Invalid(GROUP_LINKS_UNAVAILABLE)
+
+    /** What a link says, for the join screen. Fails on anything that isn't a valid, signed group link. */
+    suspend fun groupLinkPreview(code: String): GroupLinkPreview = throw social.hop.data.model.HopException.Invalid(GROUP_LINKS_UNAVAILABLE)
+
+    /** Asks to join the group [code] is for: [GroupJoinState.Requested], or [GroupJoinState.Member] if I'm in. */
+    suspend fun joinGroupByLink(code: String): GroupJoinState = throw social.hop.data.model.HopException.Invalid(GROUP_LINKS_UNAVAILABLE)
+
+    /** Stops waiting to join. */
+    suspend fun cancelGroupJoin(groupId: String) {}
+
+    /** People waiting to join a group I'm an admin of, oldest first. */
+    suspend fun groupJoinRequests(groupId: String): List<GroupJoinRequest> = emptyList()
+
+    suspend fun approveGroupJoin(groupId: String, feed: FeedId): Unit = throw social.hop.data.model.HopException.Invalid(GROUP_LINKS_UNAVAILABLE)
+
+    /** Hides a request on this phone; nothing is sent. */
+    suspend fun declineGroupJoin(groupId: String, feed: FeedId) {}
+
+    /** Whether the group is public (listed in Discover for people around its admins). */
+    suspend fun groupPublic(groupId: String): Boolean = false
+
+    /** Makes the group public or private (admins). Public makes a link that asks for approval if there's none. */
+    suspend fun setGroupPublic(groupId: String, public: Boolean): Unit = throw social.hop.data.model.HopException.Invalid(GROUP_LINKS_UNAVAILABLE)
+
+    /** Public groups listed by friends and friends of friends, newest first. */
+    suspend fun publicGroups(limit: Int): List<PublicGroup> = emptyList()
+
+    /** profile (#97): posts friends liked or reposted this week, the most friends first. */
+    suspend fun popularWithFriends(limit: Int): List<social.hop.ui.discover.PopularPost> = emptyList()
+
+    /** profile (#97): friends whose phones are connected to mine right now. */
+    suspend fun friendsOnline(): List<social.hop.data.model.Profile> = emptyList()
+
+    /**
+     * profile (#97): Jams I can join right now (in my groups, and friends' personal Jams, #92), for
+     * Discover's Live now. Empty until the Jam lane provides them.
+     */
+    fun liveJams(): kotlinx.coroutines.flow.Flow<List<social.hop.data.model.LiveJam>> = kotlinx.coroutines.flow.flowOf(emptyList())
+
+    /** profile (#97): whether this build can start a personal Jam (#92): `jamStart("", title)`. */
+    val personalJams: Boolean get() = false
+
     /** [feed]'s albums, the one with the newest photo first. */
     suspend fun photoAlbums(feed: FeedId): List<social.hop.data.model.PhotoAlbum> = emptyList()
 
@@ -401,8 +483,82 @@ interface HopBackend {
     /** Nudges a friend (a nudge in our chat). Friends only, once an hour each. Returns when it was sent. */
     suspend fun nudge(feed: FeedId): Long = throw social.hop.data.model.HopException.Invalid("Nudges need a newer version.")
 
+    /**
+     * chat lane: a nudge with a kind ([social.hop.data.model.ChatAppKind.NUDGE_KIND] record, [data]
+     * JSON). Older cores send a plain nudge. Besides the hourly nudge, replying to their fresh nudge
+     * is allowed (nudge wars).
+     */
+    suspend fun nudgeWith(feed: FeedId, kind: Int, data: String): Long = nudge(feed)
+
+    /**
+     * chat lane: starts a card ([kind] 30-39) in [chat]: [text] is what older apps show (its first
+     * line is the card's title in the inbox), [data] the card's JSON.
+     */
+    suspend fun chatCardSend(chat: String, kind: Int, text: String, data: String): social.hop.data.model.ChatItem =
+        throw social.hop.data.model.HopException.Unavailable("This needs a newer Hop core.")
+
+    /** chat lane: an app record ([kind] 30-49) about message [target] in [chat]: a move, a list edit. */
+    suspend fun chatAppSend(chat: String, target: String, kind: Int, data: String): Unit =
+        throw social.hop.data.model.HopException.Unavailable("This needs a newer Hop core.")
+
+    /**
+     * chat lane (#121): sends [media] (plaintext, sealed by the core; only ciphertext is kept) as a
+     * view-once card in [chat]. [details] is [social.hop.data.ViewOnce.details]. The returned card's
+     * record carries no key.
+     */
+    suspend fun viewOnceSend(chat: String, media: ByteArray, details: String): social.hop.data.model.ChatItem =
+        throw social.hop.data.model.HopException.Unavailable("This needs a newer Hop core.")
+
+    /** chat lane (#121): the view-once ciphertext [hash] is on this phone. */
+    suspend fun viewOnceHeld(hash: String): Boolean = false
+
+    /** chat lane (#121): asks [author] for the ciphertext again. */
+    suspend fun viewOnceFetch(hash: String, size: Int, author: FeedId): Unit = Unit
+
+    /**
+     * chat lane (#121): opens it once: the core deletes the ciphertext, then decrypts in memory.
+     * Null if it isn't here or [key] doesn't match. Nothing is written anywhere.
+     */
+    suspend fun viewOnceOpen(hash: String, key: ByteArray): ByteArray? = null
+
+    /** chat lane (#121): deletes the ciphertext (sender: once opened, or after 14 days). */
+    suspend fun viewOnceForget(hash: String): Unit = Unit
+
     /** When I last nudged [feed], if ever. */
     suspend fun lastNudgeSent(feed: FeedId): Long? = null
+
+    // ---- money lane (#94): direct file transfer between friends --------------------
+    // The bytes go phone to phone (directly, or through a relay that sees only encrypted
+    // packets); the pub never gets them. Only the offer and answers travel in the chat.
+
+    /** Offers the open file [fd] (handed over, closed when done) to friend [chat]. */
+    suspend fun fileOffer(chat: FeedId, fd: Int, name: String, mime: String): FileTransfer =
+        throw social.hop.data.model.HopException.Unavailable("Sending files needs a newer Hop core.")
+
+    /** The first bytes of the file offered on [card], fetched before accepting (for its real type). */
+    suspend fun filePeek(chat: FeedId, card: String): ByteArray =
+        throw social.hop.data.model.HopException.Unavailable("This needs a newer Hop core.")
+
+    /** Accepts the offer on [card], writing into [fd] (read-write, from the app's chosen place). */
+    suspend fun fileAccept(chat: FeedId, card: String, fd: Int): FileTransfer =
+        throw social.hop.data.model.HopException.Unavailable("Receiving files needs a newer Hop core.")
+
+    suspend fun fileDecline(chat: FeedId, card: String): Unit =
+        throw social.hop.data.model.HopException.Unavailable("This needs a newer Hop core.")
+
+    /** After an app restart: hands transfer [id] its file again so it can go on. */
+    suspend fun fileReopen(id: String, fd: Int): FileTransfer =
+        throw social.hop.data.model.HopException.Unavailable("This needs a newer Hop core.")
+
+    suspend fun filePause(id: String): Unit = Unit
+    suspend fun fileResume(id: String): Unit = Unit
+    suspend fun fileCancel(id: String): Unit = Unit
+
+    /** Every transfer this phone knows, newest first. */
+    suspend fun fileTransfers(): List<FileTransfer> = emptyList()
+
+    /** Removes a finished transfer from the list (the saved file stays). */
+    suspend fun fileForget(id: String): Unit = Unit
 
     // ---- account: delete account (docs/ARCHITECTURE.md) --------------------------
 
@@ -463,6 +619,21 @@ interface HopBackend {
 
     suspend fun jamCurrent(): social.hop.data.model.Jam? = null
 
+    /**
+     * Starts a personal Jam (#92), not tied to a chat. With [showToFriends] my friends see it;
+     * with [friendsCanJoin] any of them can join.
+     */
+    suspend fun jamStartPersonal(title: String, friendsCanJoin: Boolean, showToFriends: Boolean): social.hop.data.model.Jam =
+        throw social.hop.data.model.HopException.Invalid("This needs a newer version of Hop")
+
+    /** My friends' personal Jams going on now, most recently active first. */
+    suspend fun friendsJams(): List<social.hop.data.model.FriendJam> = emptyList()
+
+
+    /** Joins [host]'s personal Jam (finds someone in it; can take a while). */
+    suspend fun jamJoinFriend(host: FeedId): social.hop.data.model.Jam =
+        throw social.hop.data.model.HopException.Invalid("This needs a newer version of Hop")
+
     suspend fun jamChatLog(): List<social.hop.data.model.JamChatLine> = emptyList()
 
     // ---- links ----------------------------------------------------------------
@@ -496,5 +667,7 @@ interface HopBackend {
 
 /** Number of user-perceived characters, as counted against the 500 limit. */
 fun String.hopLength(): Int = codePointCount(0, length)
+
+private const val GROUP_LINKS_UNAVAILABLE = "Group links need a newer Hop."
 
 private fun needs06(): Nothing = throw social.hop.data.model.HopException.Invalid("This needs a newer Hop core.")

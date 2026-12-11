@@ -78,6 +78,8 @@ pub(crate) struct Inner {
     /// account: the data directory (identity, database, blobs), for
     /// `delete_account`.
     pub(crate) dir: PathBuf,
+    /// money lane (#94): file transfers (offers I made, files I'm receiving).
+    pub(crate) files: Arc<crate::files::Files>,
 }
 
 impl Drop for Inner {
@@ -306,8 +308,10 @@ impl HopNode {
                 jam: Mutex::default(),
                 chat_hidden: Mutex::default(),
                 dir: dir.to_path_buf(),
+                files: crate::files::Files::open(dir.join("files")),
             }),
         });
+        node.inner.files.attach(&node.inner);
         // chat: delivery-tick sampler.
         HopNode::spawn_ack_task(&node.inner);
         // karma: remember my total off the caller's thread, so the first
@@ -524,12 +528,13 @@ impl HopNode {
             tracing::warn!("pub profile: {e}");
         }
         self.requeue_images();
+        self.sync_friend_keys_soon(); // profile
     }
 
     /// My current addresses. Right after `start()` the endpoint may not have
     /// connected to its home relay yet; wait briefly for it so invites carry
     /// a relay URL (the path that works across NATs).
-    fn my_addr_settled(&self) -> hop_proto::InviteAddr {
+    pub(crate) fn my_addr_settled(&self) -> hop_proto::InviteAddr {
         let deadline = Instant::now() + INVITE_ADDR_WAIT;
         loop {
             let addr = lock(&self.inner.net).as_ref().map(|n| n.my_addr());
@@ -666,14 +671,32 @@ impl HopNode {
         let mut profiles: Vec<String> = Vec::new();
         let mut images: Vec<(PublicKey, [u8; 32], u32)> = Vec::new();
         let mut chat_media: Vec<(PublicKey, [u8; 32], u32)> = Vec::new(); // chat
+        let mut join_requests: Vec<([u8; 16], hop_proto::MsgId)> = Vec::new(); // groups (0.8)
         let mut karma = false; // karma: something that may change my karma
+        let mut friends_may_change = false; // profile: friend keys
         for e in batch {
             match e {
                 NetEvent::Ingested(list) => {
                     for i in list {
                         karma |= i.new && crate::karma::affects_karma(i.kind);
+                        friends_may_change |= i.new && crate::profile_lane::affects_friends(i.kind);
+                        // jam: a member's events of the room I am in, carried by a feed.
+                        if i.new
+                            && i.kind == ContentKind::JamRelay
+                            && !self.jam_relay_ingested(&i.id)
+                        {
+                            // Not my room: maybe a friend's personal Jam (#92).
+                            push(&mut out, HopEvent::FriendsJamsChanged);
+                        }
+                        if i.new && i.kind == ContentKind::JamLive {
+                            push(&mut out, HopEvent::FriendsJamsChanged);
+                        }
                         match i.kind {
-                            ContentKind::Dm | ContentKind::Invite | ContentKind::GroupMsg => {}
+                            ContentKind::Dm
+                            | ContentKind::Invite
+                            | ContentKind::GroupMsg
+                            | ContentKind::JamRelay
+                            | ContentKind::JamLive => {}
                             _ => push(&mut out, HopEvent::TimelineChanged),
                         }
                         if i.notified {
@@ -703,6 +726,10 @@ impl HopNode {
                                     group_id: crate::views::hex(&g),
                                 },
                             );
+                            // groups (0.8): someone asked to join through a link.
+                            if i.join_request && i.new {
+                                join_requests.push((g, i.id));
+                            }
                         }
                         if i.profile_changed {
                             let f = i.author.to_feed_id();
@@ -715,6 +742,33 @@ impl HopNode {
                         }
                         // chat: attachments of new chat messages.
                         chat_media.extend(i.chat_media.iter().map(|(h, s)| (i.author, *h, *s)));
+                        // chat lane: app records from others (moves, list edits, nudge kinds).
+                        if !i.chat_apps.is_empty() {
+                            let key = match (i.dm_with, i.group) {
+                                (_, Some(g)) => Some(hop_store::ChatKey::Group(g)),
+                                (Some(p), None) => Some(hop_store::ChatKey::Direct(p)),
+                                _ => None,
+                            };
+                            if let Some(k) = key {
+                                for rec in &i.chat_apps {
+                                    // chat lane (#121): fetch a view-once attachment (ciphertext).
+                                    if let Some((_, h, size)) = rec.view_once() {
+                                        chat_media.push((i.author, h, size));
+                                    }
+                                    // money lane (#94): answers to file offers drive transfers.
+                                    if rec.kind == crate::files::ANSWER_KIND
+                                        && matches!(k, hop_store::ChatKey::Direct(_))
+                                    {
+                                        self.file_answer_on(
+                                            &i.author,
+                                            &rec.target.to_msg_id(),
+                                            &rec.data,
+                                        );
+                                    }
+                                    out.push(self.chat_app_event(&i.author, k, rec));
+                                }
+                            }
+                        }
                         // jam: someone invited me to a Jam.
                         if i.jam_invite {
                             let key = match (i.dm_with, i.group) {
@@ -787,6 +841,17 @@ impl HopNode {
         if !profiles.is_empty() {
             push(&mut out, HopEvent::ProfilesChanged { feeds: profiles });
         }
+        // groups (0.8): let people in through an open link, or tell the app.
+        let mut groups: Vec<[u8; 16]> = join_requests.iter().map(|(g, _)| *g).collect();
+        groups.dedup();
+        for g in groups {
+            let ids: Vec<hop_proto::MsgId> = join_requests
+                .iter()
+                .filter(|(x, _)| *x == g)
+                .map(|(_, id)| *id)
+                .collect();
+            out.extend(self.on_join_requests(g, &ids));
+        }
         if karma && let Some(e) = self.karma_event() {
             out.push(e);
         }
@@ -795,6 +860,9 @@ impl HopNode {
         }
         if !chat_media.is_empty() {
             self.fetch_chat_media_list(chat_media); // chat
+        }
+        if friends_may_change {
+            self.sync_friend_keys_soon(); // profile: new friends get my friend keys
         }
         if restoring.load(Ordering::Relaxed)
             && online_since.is_some_and(|t| t.elapsed() > RESTORE_GRACE)
@@ -909,6 +977,7 @@ impl HopNode {
             .map_err(|e| HopError::Network { msg: e.to_string() })?;
         net.set_media_sink(lock(&self.inner.media).clone());
         net.set_restoring(self.is_restoring());
+        net.jam_set_identity(&self.inner.identity); // jam: signs room events
         for code in &self.inner.config.pubs {
             if let Ok(inv) = Invite::decode(code) {
                 net.add_peer_addr(inv.inviter, &inv.addr);
@@ -916,6 +985,7 @@ impl HopNode {
         }
         let pump = self.spawn_pump(&net);
         *lock(&self.inner.pump) = Some(pump);
+        self.files_started(&net); // money lane (#94)
         let task = self.spawn_pub_task(self.pub_task_every());
         if let Some(old) = lock(&self.inner.pub_task).replace(task) {
             old.abort();
@@ -931,6 +1001,7 @@ impl HopNode {
         drop(guard);
         self.requeue_images();
         self.requeue_chat_media(); // chat
+        self.sync_friend_keys_soon(); // profile
         self.emit(vec![HopEvent::StatusChanged]);
         Ok(())
     }
@@ -943,6 +1014,7 @@ impl HopNode {
         if let Some(p) = lock(&self.inner.pub_task).take() {
             p.abort();
         }
+        self.inner.files.halt();
         let net = lock(&self.inner.net).take();
         if let Some(net) = net {
             self.block_on(net.shutdown());
@@ -1059,6 +1131,7 @@ impl HopNode {
         if let Some(net) = lock(&self.inner.net).as_ref() {
             net.dial_now(pk);
         }
+        self.sync_friend_keys_soon(); // profile: following back makes a friend
         Ok(())
     }
 

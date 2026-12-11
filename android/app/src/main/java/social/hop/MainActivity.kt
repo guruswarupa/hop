@@ -113,11 +113,23 @@ class MainActivity : ComponentActivity() {
     private fun routeFrom(intent: Intent?): String? {
         if (intent == null) return null
         if (intent.hasExtra(EXTRA_CALL)) return null
-        intent.getStringExtra(EXTRA_ROUTE)?.let { return it }
+        intent.getStringExtra(EXTRA_ROUTE)?.let { route ->
+            // chat: a reminder opens its chat at the message.
+            val jumpChat = intent.getStringExtra(social.hop.service.Reminders.EXTRA_JUMP_CHAT)
+            val jumpMessage = intent.getStringExtra(social.hop.service.Reminders.EXTRA_JUMP_MESSAGE)
+            if (jumpChat != null && jumpMessage != null) social.hop.ui.messages.ChatJump.request(jumpChat, jumpMessage)
+            return route
+        }
         val container = (application as HopApp).container
         // growth: text, links and pictures shared into Hop (an invite in the text still opens the invite screen).
         if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) {
             return social.hop.share.ShareRouting.handle(this, intent, container, lifecycleScope) { deepLink = it }
+        }
+        // profile (#105): a profile link opens the profile (it offers Add friend when we aren't friends).
+        if (intent.action == Intent.ACTION_VIEW) {
+            social.hop.data.HandleLinks.parse(intent.dataString)?.let { return social.hop.ui.Routes.profile(it.feed) }
+            // profile (#68): a group link opens the join screen.
+            social.hop.data.GroupLinks.parse(intent.dataString)?.let { return social.hop.ui.Routes.joinGroup(it) }
         }
         val invite = when {
             intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "hop" -> intent.dataString

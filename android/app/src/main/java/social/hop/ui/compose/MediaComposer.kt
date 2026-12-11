@@ -156,9 +156,9 @@ internal fun MediaComposer(
                     modifier = Modifier.padding(top = 6.dp, bottom = Space.l),
                     textAlign = TextAlign.Center,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    PillButton("Choose photos", { pickers.pick(state.roomForMedia) }, style = ButtonStyle.Ink, leading = HopIcons.Photo, modifier = Modifier.testTag("pick-photos"))
-                    PillButton("Take photo", pickers.takePhoto, style = ButtonStyle.Outline, leading = HopIcons.Camera, modifier = Modifier.testTag("take-photo"))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                    PillButton("Choose photos", { pickers.pick(state.roomForMedia) }, style = ButtonStyle.Ink, leading = HopIcons.Photo, modifier = Modifier.weight(1f).testTag("pick-photos"))
+                    PillButton("Take photo", pickers.takePhoto, style = ButtonStyle.Outline, leading = HopIcons.Camera, modifier = Modifier.weight(1f).testTag("take-photo"))
                 }
             }
         } else {
@@ -228,11 +228,13 @@ internal fun MediaComposer(
             Hairline()
             social.hop.ui.settings.SettingsSwitchRow(
                 "Share quietly",
-                "Only on your profile, not in your friends' Home. They still see it on your profile, or with Home set to Media.",
+                "Only on your profile, in Media. It stays out of everyone's Home.",
                 checked = state.quiet,
                 tag = "photo-quiet",
                 onChange = onQuiet,
             )
+            // profile: a private profile's media is sealed to friends (#76).
+            if (state.privateProfile) social.hop.ui.profile.PrivateNote("Only your friends will see this. Your profile is private.")
             Box(Modifier.navigationBarsPadding().height(Space.l))
         }
     }

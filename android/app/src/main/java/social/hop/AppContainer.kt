@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import social.hop.data.HopBackend
@@ -17,7 +18,6 @@ import social.hop.data.MemorySeenStore
 import social.hop.data.DataStoreSeenStore
 import social.hop.media.ImageStore
 import social.hop.media.NetworkMeter
-import kotlinx.coroutines.launch
 import social.hop.data.model.NodeConfig
 import social.hop.data.model.Profile
 import social.hop.service.HopNotifier
@@ -106,6 +106,8 @@ class AppContainer(
                 meter.metered.collect { m -> if (session.opened) runCatching { backend.setNetworkMetered(m) } }
             }
         }
+        // money lane (#94): finishes downloads and resumes transfers after a restart.
+        if (context != null) social.hop.ui.files.FileTransfers.of(this)
     }
 
     /** Pushes the image cache limit, auto-download choice and network cost to an open node. */
@@ -133,7 +135,24 @@ class AppContainer(
     val jam = social.hop.jam.JamManager(
         backend, scope, clock,
         context?.let { social.hop.jam.JamLogStore.FileStore(java.io.File(it.filesDir, "jam_logs.json")) } ?: social.hop.jam.JamLogStore.Memory(),
-    ).also { it.start() }
+        // The head-bob's tempo (Deezer, title and artist only); not in unit tests.
+        tempoSource = context?.let { social.hop.jam.JamTempo() },
+    ).also { m ->
+        m.showToFriends = { prefs.current().jamShowFriends }
+        m.start()
+        // Video or audio is this phone's choice, kept across Jams and restarts.
+        context?.getSharedPreferences("jam", android.content.Context.MODE_PRIVATE)?.let { p ->
+            p.getString("mode", null)?.let { s -> social.hop.jam.JamMode.entries.firstOrNull { it.name == s } }?.let { m.mode.value = it }
+            scope.launch { m.mode.collect { p.edit().putString("mode", it.name).apply() } }
+        }
+    }
+    /** profile: birthdays (#101): mine, friends' for the Home banner, and reminders. */
+    val birthdays = social.hop.data.BirthdayRepository(
+        backend,
+        context?.let { social.hop.data.PrefsBirthdayStore(it) } ?: social.hop.data.MemoryBirthdayStore(),
+        scope, clock,
+        notify = context?.let { c -> { list -> social.hop.service.BirthdayNotifications.show(c, list) } },
+    ).also { if (context != null) { it.start(); social.hop.service.BirthdayWorker.schedule(context) } }
     val sync: SyncController? = context?.let { SyncController(it, this) }
     val notifier: HopNotifier? = context?.let { HopNotifier(it, this) }
 
@@ -185,6 +204,17 @@ class AppContainer(
     }
 
     /** 0.6: declined friend requests and nudge quiet periods, kept on this phone. */
+    /** chat lane (#99): nudge kinds, the pop-up, the shake and nudge wars. */
+    val nudges: social.hop.service.NudgeCenter by lazy { social.hop.service.NudgeCenter(context, this) }
+
+    /** chat lane (#121): view-once keys (keystore-wrapped, in the no-backup dir) and receipts. */
+    val viewOnce: social.hop.service.ViewOnceCenter by lazy {
+        val dir = context?.let { social.hop.service.ViewOnceCenter.dir(it.noBackupFilesDir) }
+            ?: kotlin.io.path.createTempDirectory("viewonce").toFile()
+        val wrap = if (context != null) social.hop.service.KeystoreKeyWrap() else social.hop.service.MemoryKeyWrap()
+        social.hop.service.ViewOnceCenter(this, social.hop.data.ViewOnceVault(dir, wrap, clock))
+    }
+
     val friendPrefs: social.hop.data.FriendPrefs by lazy {
         context?.let { social.hop.data.DataStoreFriendPrefs(it, scope) } ?: social.hop.data.MemoryFriendPrefs()
     }

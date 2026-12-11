@@ -387,7 +387,13 @@ ChatItemView { id, author, from_me, ts, text?, event?, reply: Option<ChatReplyVi
                edited, removed, reactions: Vec<ChatReactionView { emoji, author }>,
                tick: Option<ChatTick { Pending | Sent | Delivered | Seen }>,
                seen_by: u32 /* 0.6: my group messages, members who read it */,
-               forwarded: bool /* 0.7 */ }
+               forwarded: bool /* 0.7 */,
+               app_card: Option<u8> /* chat lane: a card of this kind (30-39) */,
+               apps: Vec<ChatAppView { author_feed, from_me, ts, seq, kind, data }> /* its app records */ }
+fn chat_card_send(chat, kind: u8 /* 30-39, 60-69 */, text: String, data: Vec<u8>) -> ChatItemView
+    // chat lane: plain text for older apps (0.3 format), then a card record naming it
+fn chat_app_send(chat, target: String, kind: u8 /* 30-49, 60-79 */, data: Vec<u8>)   // a move, an edit
+HopEvent::ChatApp { chat, from_feed, kind, target, data }   // a record from someone else arrived
 ChatReceipts { tick, sent_at: i64, seen, delivered, waiting: Vec<ChatReceiptView> }
 ChatReceiptView { person: ProfileView, delivered_at: Option<i64>, seen_at: Option<i64> }  // ms, if recorded
 ```
@@ -419,7 +425,8 @@ fn friends_count(feed) -> Option<u32>        // None unless feed is me or within
 fn friend_requests() -> Vec<Profile>         // follow me, I don't follow back (no pubs), newest first
 fn friend_requests_sent() -> Vec<Profile>    // I follow, they don't follow back
 fn friends_timeline(limit, before_ts) -> Vec<Post>   // Home "Friends": me, friends, requests I sent
-fn nudge(feed) -> i64                        // friends only, once an hour; returns ts
+fn nudge(feed) -> i64                        // friends only, once an hour (or a nudge-war reply); returns ts
+fn nudge_with(feed, kind: u8 /* 40-49 */, data) -> i64   // chat lane: a nudge plus a record with its kind
 fn last_nudge_sent(feed) -> Option<i64>      fn nudge_interval_ms() -> i64
 
 HopEvent::Nudged { from_feed, ts }           // a new nudge from a friend
@@ -451,7 +458,7 @@ message; votes are `PollVote` extension messages. When `poll` is set, show
 ### Jam (listen and watch together)
 
 ```
-fn jam_start(chat: String, title: String) -> JamView        // hosts a room here, posts the invite to the chat
+fn jam_start(chat: String, title: String) -> JamView        // opens a room (I am its first host), posts the invite
 fn jam_join(chat: String, message_id: String) -> JamView    // from an invite in that chat; blocks ≤ ~30 s
 fn jam_invite(chat: String)                                  // posts my room's invite to another chat
 fn jam_command(command: JamCommand)                          // Add { tracks, play_next } | Remove { item } | Move { item, to }
@@ -467,16 +474,37 @@ fn jam_current() -> Option<JamView>    fn jam_chat_log() -> Vec<JamChatLine>
 JamView { room, chat, title, host: ProfileView, am_host, members: Vec<ProfileView>,
           queue: Vec<JamTrackView { id, video_id, title, artist, duration_ms, added_by }>,
           current: Option<u32>, playing, position_ms, at_ms /* this phone's clock */, rev, connected,
-          control: JamControlMode, controllers: Vec<String> /* feed ids */, can_control /* me */ }
+          control: JamControlMode, controllers: Vec<String> /* feed ids */, can_control /* me */,
+          personal /* not tied to a chat (#92) */ }
 JamChatLine { id, author: ProfileView, from_me, text, ts }
 ChatItemView.jam: Option<JamInviteView { room, title, host: ProfileView, ended, joined }>
 HopEvent::JamChanged { jam } | JamChat { line } | JamEnded { room, chat, reason: "left"|"ended"|"lost" }
         | JamInvited { chat, message_id, from, title }       // ring like a call
+        | FriendsJamsChanged                                  // #92: read friends_jams again
+fn jam_start_personal(title, friends_can_join: bool, show_to_friends: bool) -> JamView   // #92
+fn friends_jams() -> Vec<FriendJamView { room, host, title, track, playing, listeners,
+                                         can_join, joined, started_ms, active_ms }>
+fn jam_join_friend(host_feed: String) -> JamView             // only a friend, only with can_join
 ```
 
-One room per phone. Nothing about a room is stored: the core keeps the room
-(`hop_net::jam`) and its chat in memory, and the app may save the chat
-transcript locally when the person asks. The expected position at time `now`
+Discover reads `HopBackend.liveJams()` (`social.hop.jam.LiveJams`): friends'
+joinable personal Jams plus the live Jam of each of my groups. A personal one
+joins with `JamManager.join("", hostFeed)`; `startJam("", title)` starts one.
+
+One room per phone. From 0.9 no phone owns a room (#90): every change is a
+signed event (`hop_proto::jam_room`), every member keeps the room's events in
+memory and folds them with the same rule, so all members hold the same room,
+the same host (the designated one while present, else the earliest-joined
+member still there) and the same control policy, which every phone enforces
+on every event. `hop_net::jam_mesh` links the members to each other
+(`hop/jam/3`), floods new events, marks silent members gone and bridges 0.8
+phones; `hop_net::jam` is the 0.8 host/member engine, still used for rooms a
+0.8 phone hosts. The core posts my own events to my feed sealed with the room
+key (`Content::JamRelay`, read back by tag with `Store::messages_of_kind`), so
+pubs carry them and a phone joining late or coming back gets the room from
+any member or from feeds. The room's chat stays in memory only; the app may
+save the chat transcript locally when the person asks. Rust-only for tests:
+`jam_vanish` (drop out like a phone that dies). The expected position at time `now`
 is `position_ms + (now − at_ms)` while `playing`. Wire format: PROTOCOL.md
 "Jam". Rust-only for tests: `jam_join_with_token`.
 
@@ -494,8 +522,14 @@ Jam screen, Zen, picture-in-picture), parked (sound only) in music mode,
 which seeks when it drifts more than 1.5 s from the shared timeline. While the
 app is not visible the player pauses on this phone only (YouTube's embed may
 not play unseen); leaving the app while a Jam plays enters picture-in-picture
-instead (`JamPip`; a call's picture-in-picture comes first). Jam needs no
-store migration and no Hello flag.
+instead (`JamPip`; a call's picture-in-picture comes first). The player
+opens split (player on top, Up next / Chat / People below) and folds into a
+full player over a peek bar; that move and its slide to the mini-player
+follow BitChord's motion (`JamSheetMotion`); shuffle is an edit to the shared
+queue that can be turned back (`JamShuffle`). `JamTempo` looks up the playing
+song's BPM on Deezer's public API (`search?q=`, then `track/{id}`), sending
+only its title and artist, for the head-bob; only while in a Jam, once per
+track. Jam needs no store migration and no Hello flag.
 
 ### Photo posts and the photo archive
 
@@ -521,6 +555,47 @@ fn archived_posts(limit: u32, before_ts: Option<i64>) -> Vec<PostView>   // mine
 still resolves one. Archiving is an `Archive` extension message, so it reaches
 other phones by replication and older versions simply keep showing the post.
 See PROTOCOL.md "Photo archive".
+
+### Profile (profile lane)
+
+```
+fn set_profile_links(links: Vec<ProfileLinkView { url, title }>)      // ≤ 10; https/http/mailto/upi; title ≤ 40; [] clears; publishes only on change
+fn profile_links(feed: String) -> Vec<ProfileLinkView>                // feed's latest list, in order
+fn set_birthday(date: Option<BirthdayView { day, month }>)            // sealed to my friends; None stops sharing; publishes only on change
+fn birthday(feed: String) -> Option<BirthdayView>                     // mine, or a current friend's who shares it
+fn friend_birthdays() -> Vec<FriendBirthdayView { feed, day, month }> // current friends', for reminders
+fn set_profile_private(private: bool)        // #76: photos shared from now on are sealed to my friends; publishes only on change
+fn profile_private(feed: String) -> bool     // anyone can tell; only friends open the photos
+fn sealed_photo_count(feed: String) -> u32   // their private photos here that I can't open
+```
+
+Groups by link and public groups (#68, #97; `group_links.rs`, `public_groups.rs`):
+
+```text
+fn create_group_invite_link(group_id, approval, expires_ms, max_uses) -> GroupInviteLinkView // admins; replaces the old link
+fn group_invite_link(group_id) -> Option<GroupInviteLinkView>
+fn revoke_group_invite_link(group_id)
+fn group_link_preview(code) -> GroupLinkPreview          // name, size, who shared it, my state; verifies the signature
+fn join_group_by_link(code) -> GroupJoinState            // Member (no approval, an admin's phone said yes) or Requested
+fn cancel_group_join(group_id) / pending_group_joins()
+fn group_join_requests(group_id) / approve_group_join(group_id, feed) / decline_group_join(group_id, feed)
+fn set_group_public(group_id, public) / group_public(group_id) -> bool   // admins; lists the open link (makes one, with approval, if none)
+fn public_groups(limit) -> Vec<PublicGroupView>          // listed by friends and friends of friends, newest first
+fn popular_with_friends(limit) -> Vec<PopularPostView>   // posts friends liked or reposted this week, most friends first
+fn friends_online() -> Vec<ProfileView>                  // friends connected to this phone now
+```
+
+Events: `GroupJoinRequested { group_id, group_name, from }` reaches admins.
+
+Friend keys (`profile_lane.rs`): `friend_epoch()` picks the epoch to seal
+with (rotating when a holder is no longer a friend); `sync_friend_keys_soon()`
+runs on start, after a restore, after `follow`, and when ingested follows,
+unfollows or blocks may have changed my friends. The app keeps the year and
+the reminder settings on the phone; reminders are local notifications.
+
+Records: PROTOCOL.md "Profile records". The app recognises sites from the
+address (GitHub, LinkedIn, …) with bundled icons, and opens links in its
+in-app browser (http upgraded to https).
 
 ### Karma
 

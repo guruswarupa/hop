@@ -97,6 +97,7 @@ class ScreenshotTest {
         rule.mainClock.advanceTimeBy(1_500)
         shot("19_welcome")
         rule.onNodeWithTag("create-identity").performClick()
+        agreeIfAsked()
         waitTag("onboard-profile-continue")
         rule.mainClock.advanceTimeBy(2_000)
         shot("20_profile")
@@ -144,17 +145,6 @@ class ScreenshotTest {
         rule.waitUntil(15_000) { rule.onAllNodes(hasTestTag("viewer-full"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         rule.mainClock.advanceTimeBy(1_000)
         shot("33_image_viewer")
-    }
-
-    @Test
-    fun networkImagesTapToLoad() {
-        val backend = start()
-        waitTag("compose-fab")
-        rule.onNodeWithText("Network").performClick()
-        waitTag("home-network")
-        rule.onNodeWithTag("home-network").performScrollToKey(imagePost(backend, network = true).rowKey)
-        rule.mainClock.advanceTimeBy(1_000)
-        shot("34_network_tap_to_load")
     }
 
     @Test
@@ -357,5 +347,15 @@ class ScreenshotTest {
         waitTag("follow-button")
         rule.mainClock.advanceTimeBy(800)
         shot("61_profile_friend")
+    }
+
+    /** The consent step after "Get started": tick all five points and agree (skipped if already agreed). */
+    private fun agreeIfAsked() {
+        val asked = runCatching { rule.waitUntilAtLeastOneExists(androidx.compose.ui.test.hasTestTag("consent-agree"), 5_000) }.isSuccess
+        if (!asked) return
+        for (tag in social.hop.ui.onboarding.Consent.POINTS.map { it.tag }) {
+            rule.onNodeWithTag(tag).performScrollTo().performClick()
+        }
+        rule.onNodeWithTag("consent-agree").performClick()
     }
 }

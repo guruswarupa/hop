@@ -8,10 +8,12 @@ pub mod account; // account: delete account
 pub mod blobs;
 mod chat;
 mod graph;
+mod group_links;
 mod groups;
 mod ingest;
 pub mod karma; // karma
 pub mod polls; // feed
+mod profile_lane; // profile
 mod schema;
 mod views;
 
@@ -26,9 +28,12 @@ use ingest::{apply, head_tx, index_content, record_fork};
 pub use blobs::BlobStore;
 pub use chat::{Ack, ChatEntry, ChatKey, EntryKind, Receipt, ResolvedItem, Tick, resolve, tick};
 pub use graph::Hops;
-pub use groups::{GroupEvent, GroupExit, GroupState};
+pub use group_links::PendingJoin;
+pub use groups::{ActiveLink, GroupEvent, GroupExit, GroupState, JoinRequest};
 pub use polls::{PollRow, PollVoteRow}; // feed
+pub use profile_lane::PublicGroupRow; // profile (#97)
 pub use rusqlite;
+pub use views::PopularRow; // profile (#97)
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -80,6 +85,9 @@ pub struct Ingested {
     pub group: Option<[u8; 16]>,
     /// That message made me a member of the group.
     pub group_joined: bool,
+    /// 0.8: it is a join request (through the group's invite link) for a
+    /// group I am an admin of, now waiting.
+    pub join_request: bool,
     /// chat: attachments of a new 0.4 chat message from someone else:
     /// (blake3 hash of the encrypted blob, size).
     pub chat_media: Vec<([u8; 32], u32)>,
@@ -87,6 +95,8 @@ pub struct Ingested {
     pub nudged: Option<i64>,
     /// jam: a new Jam invite from someone else (in `dm_with` or `group`).
     pub jam_invite: bool,
+    /// chat lane: new app records from someone else (in `dm_with` or `group`).
+    pub chat_apps: Vec<hop_proto::chat::AppRecord>,
 }
 
 /// Notification kinds (stored as integers).
@@ -213,7 +223,7 @@ pub(crate) fn col_opt_hash(r: &Row, i: usize) -> rusqlite::Result<Option<Hash>> 
     }
 }
 
-fn sql_err(msg: &str) -> StoreError {
+pub(crate) fn sql_err(msg: &str) -> StoreError {
     StoreError::Sql(rusqlite::Error::InvalidParameterName(msg.to_string()))
 }
 
@@ -305,7 +315,12 @@ impl Store {
         self.reindex_extensions_once("reindexed_ext_v8")?;
         self.reindex_extensions_once("reindexed_ext_v9")?;
         // account: joined by invite.
-        self.reindex_extensions_once("reindexed_ext_joined")
+        self.reindex_extensions_once("reindexed_ext_joined")?;
+        // profile: link lists.
+        self.reindex_extensions_once("reindexed_ext_profile_links")?;
+        self.reindex_extensions_once("reindexed_ext_birthdays")?;
+        self.reindex_extensions_once("reindexed_ext_private")?; // profile: #76
+        self.reindex_extensions_once("reindexed_ext_public_groups") // profile: #97
     }
 
     fn reindex_extensions_once(&mut self, key: &str) -> Result<()> {
@@ -343,9 +358,11 @@ impl Store {
                 profile_changed: false,
                 group: None,
                 group_joined: false,
+                join_request: false,
                 chat_media: Vec::new(),
                 nudged: None,
                 jam_invite: false,
+                chat_apps: Vec::new(),
             };
             index_content(
                 &tx,
@@ -418,9 +435,11 @@ impl Store {
                 profile_changed: false,
                 group: None,
                 group_joined: false,
+                join_request: false,
                 chat_media: Vec::new(),
                 nudged: None,
                 jam_invite: false,
+                chat_apps: Vec::new(),
             };
             if ingest::index_chat(
                 &tx,
@@ -604,6 +623,32 @@ impl Store {
         }
     }
 
+    /// jam: `author`'s newest messages of `kind` sent at or after `since_ts`
+    /// (their `ts`), newest first, at most `limit`.
+    pub fn messages_of_kind(
+        &self,
+        author: &PublicKey,
+        kind: hop_proto::ContentKind,
+        since_ts: i64,
+        limit: u32,
+    ) -> Result<Vec<Message>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT raw FROM messages WHERE author = ?1 AND kind = ?2 AND ts >= ?3
+             ORDER BY seq DESC LIMIT ?4",
+        )?;
+        let rows = st.query_map(
+            rusqlite::params![&author.0[..], kind as u8 as i64, since_ts, limit as i64],
+            |r| r.get::<_, Vec<u8>>(0),
+        )?;
+        let mut out = Vec::new();
+        for raw in rows {
+            if let Ok(m) = Message::decode(&raw?) {
+                out.push(m);
+            }
+        }
+        Ok(out)
+    }
+
     pub fn held_feeds(&self) -> Result<Vec<PublicKey>> {
         let mut st = self.conn.prepare_cached("SELECT feed FROM feeds")?;
         let rows = st.query_map([], |r| col_pk(r, 0))?;
@@ -646,6 +691,7 @@ impl Store {
         ] {
             tx.execute(sql, [f])?;
         }
+        profile_lane::prune(&tx, f)?; // profile
         tx.commit()?;
         Ok(())
     }

@@ -91,8 +91,9 @@ import social.hop.data.model.Profile
 import social.hop.ui.LocalNavigator
 import social.hop.ui.Routes
 import social.hop.ui.avatar.Avatar
-import social.hop.ui.avatar.AvatarSpec
-import social.hop.ui.avatar.drawAvatar
+import social.hop.ui.avatar.MascotAvatarSpec
+import social.hop.ui.avatar.drawMascotAvatar
+import social.hop.ui.mascot.MascotHead
 import social.hop.ui.common.friendly
 import social.hop.ui.common.hopViewModel
 import social.hop.ui.common.toggleFollow
@@ -103,6 +104,7 @@ import social.hop.ui.components.FriendButton
 import social.hop.ui.components.HopTopBar
 import social.hop.ui.components.PillButton
 import social.hop.ui.theme.HopTheme
+import social.hop.ui.theme.Motion
 import social.hop.ui.theme.Space
 import social.hop.util.rememberHaptics
 import kotlin.math.sqrt
@@ -119,6 +121,8 @@ class GraphData(
     val controller: GraphController,
     /** Profiles by feed, for every node. */
     val profiles: Map<String, Profile>,
+    /** #96: the route to the person the graph was opened for (none for the whole network). */
+    val route: GraphRoute = GraphRoute.NONE,
 )
 
 data class PeopleGraphState(
@@ -129,7 +133,8 @@ data class PeopleGraphState(
     val updated: Map<String, Profile> = emptyMap(),
 )
 
-class PeopleGraphViewModel(private val container: AppContainer) : ViewModel() {
+/** [focus]: someone to show the way to (#96); their route lights up and stays lit until something is tapped. */
+class PeopleGraphViewModel(private val container: AppContainer, private val focus: String? = null) : ViewModel() {
     private val backend = container.backend
     private val _state = MutableStateFlow(PeopleGraphState())
     val state = _state.asStateFlow()
@@ -165,7 +170,11 @@ class PeopleGraphViewModel(private val container: AppContainer) : ViewModel() {
         val known = friendsOf.flatMap { (_, list) -> list.map { it.feed } }.toHashSet()
 
         // People you may know that the friend lists don't explain: ask who connects us, as Discover does.
-        val suggestions = runCatching { backend.suggestions(SUGGESTIONS) }.getOrDefault(emptyList()).filter { !it.blocked }
+        val suggestions = runCatching { backend.suggestions(SUGGESTIONS) }.getOrDefault(emptyList()).filter { !it.blocked }.toMutableList()
+        // The person the graph was opened for is always in it if a friend of mine connects us.
+        if (focus != null && focus != me.feed && focus !in friendSet && focus !in known && suggestions.none { it.feed == focus }) {
+            runCatching { backend.profile(focus) }.getOrNull()?.takeIf { !it.blocked }?.let { suggestions.add(0, it) }
+        }
         suggestions.forEach(::keep)
         val candidates = suggestions.map { p ->
             async {
@@ -183,7 +192,8 @@ class PeopleGraphViewModel(private val container: AppContainer) : ViewModel() {
             candidates = candidates,
         )
         val layout = ForceLayout(graph, seed = me.feed.hashCode().toLong())
-        GraphData(graph, GraphController(layout), profiles)
+        val route = focus?.let { GraphRoute.to(graph, it) } ?: GraphRoute.NONE
+        GraphData(graph, GraphController(layout).also { it.showRoute(route) }, profiles, route)
     }
 
     fun follow(p: Profile) = viewModelScope.toggleFollow(container, p) { f ->
@@ -232,7 +242,7 @@ fun PeopleGraphScreen() {
 }
 
 @Composable
-private fun GraphContent(data: GraphData, updated: Map<String, Profile>, onFollow: (Profile) -> Unit) {
+internal fun GraphContent(data: GraphData, updated: Map<String, Profile>, onFollow: (Profile) -> Unit, showHint: Boolean = true) {
     val ctrl = data.controller
     val graph = data.graph
     val c = HopTheme.colors
@@ -285,7 +295,7 @@ private fun GraphContent(data: GraphData, updated: Map<String, Profile>, onFollo
         }
 
         val selected = ctrl.selected
-        val hint = graph.friendCount > 0 && !ctrl.touched && selected < 0
+        val hint = showHint && graph.friendCount > 0 && !ctrl.touched && selected < 0
         AnimatedVisibility(
             hint,
             modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = Space.xl),
@@ -302,8 +312,8 @@ private fun GraphContent(data: GraphData, updated: Map<String, Profile>, onFollo
         AnimatedVisibility(
             selected >= 0,
             modifier = Modifier.align(Alignment.BottomCenter),
-            enter = if (reduced) EnterTransition.None else slideInVertically { it / 2 } + fadeIn(tween(180)),
-            exit = if (reduced) ExitTransition.None else slideOutVertically { it / 2 } + fadeOut(tween(140)),
+            enter = if (reduced) EnterTransition.None else slideInVertically { it / 2 } + fadeIn(tween(Motion.MEDIUM)),
+            exit = if (reduced) ExitTransition.None else slideOutVertically { it / 2 } + fadeOut(tween(Motion.FAST)),
         ) {
             val p = profile(shownIndex)
             if (p != null) {
@@ -373,12 +383,12 @@ private fun PersonCard(p: Profile, context: String?, onOpen: () -> Unit, onFollo
                 onClick = onOpen,
                 style = ButtonStyle.Ink,
                 small = true,
-                modifier = Modifier.testTag("graph-view-profile"),
+                modifier = Modifier.weight(1f).testTag("graph-view-profile"),
             )
             when {
                 p.isMe -> Unit
-                state == FriendState.Friends -> PillButton("Message", onClick = onMessage, style = ButtonStyle.Outline, small = true)
-                else -> FriendButton(state, p.name, onFollow, Modifier.testTag("graph-add-friend"))
+                state == FriendState.Friends -> PillButton("Message", onClick = onMessage, style = ButtonStyle.Outline, small = true, modifier = Modifier.weight(1f))
+                else -> FriendButton(state, p.name, onFollow, Modifier.weight(1f).testTag("graph-add-friend"))
             }
         }
     }
@@ -407,7 +417,7 @@ private fun contextLine(graph: PeopleGraph, i: Int, profile: (Int) -> Profile?):
 // ---- canvas -------------------------------------------------------------------
 
 /** What each node draws: its generated avatar, and its photo when it has one. */
-private class NodeLook(val spec: AvatarSpec, val photo: ImageBitmap?, val label: String)
+private class NodeLook(val spec: MascotAvatarSpec, val head: MascotHead, val photo: ImageBitmap?, val label: String)
 
 @Composable
 private fun GraphCanvas(data: GraphData, modifier: Modifier, onTap: (Int) -> Unit) {
@@ -428,7 +438,7 @@ private fun GraphCanvas(data: GraphData, modifier: Modifier, onTap: (Int) -> Uni
             val p = data.profiles[n.id]
             val photo = p?.avatarImage?.let { bytes -> runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull() }
             val name = if (n.ring == Ring.Me) "You" else p?.name.orEmpty()
-            NodeLook(AvatarSpec.from(p?.avatarSeed ?: ByteArray(0)), photo, if (name.length > 18) name.take(17) + "…" else name)
+            MascotAvatarSpec.from(p?.avatarSeed ?: ByteArray(0)).let { spec -> NodeLook(spec, spec.toHead(), photo, if (name.length > 18) name.take(17) + "…" else name) }
         }
     }
     val scratch = remember(graph) { Scratch(graph.size) }
@@ -534,12 +544,20 @@ private fun DrawScope.drawGraph(
         s.sy[i] = oy + layout.y[i] * k * e
         s.side[i] = layout.nodeSize[i] * k * GraphController.easeOutBack(t).coerceAtLeast(0f)
     }
-    val hi = ctrl.highlighted
+    // A route (#96) is lit while nobody is selected; a selection takes over as it fades in.
+    val route = ctrl.route
+    val routeOn = !route.isEmpty && ctrl.selected < 0
+    val hi = if (routeOn) -1 else ctrl.highlighted
+    @Suppress("NAME_SHADOWING")
+    val focus = if (routeOn) 1f else focus
     s.lit.fill(false)
-    if (hi in 0 until graph.size) {
+    if (routeOn) {
+        for (i in route.nodes) if (i in 0 until graph.size) s.lit[i] = true
+    } else if (hi in 0 until graph.size) {
         s.lit[hi] = true
         for (j in graph.neighbours[hi]) s.lit[j] = true
     }
+    val anyLit = routeOn || hi >= 0
 
     // Guide rings.
     val rings = ctrl.introRings()
@@ -556,12 +574,12 @@ private fun DrawScope.drawGraph(
     val thin = 1.dp.toPx()
     val plain = Stroke(thin, cap = StrokeCap.Round)
     val bold = Stroke(thin * (1f + 0.6f * focus), cap = StrokeCap.Round)
-    for (e in graph.edges) {
+    for ((ei, e) in graph.edges.withIndex()) {
         val a = e.a
         val b = e.b
         val reveal = minOf(ctrl.intro(a), ctrl.intro(b))
         if (reveal <= 0f) continue
-        val lit = hi >= 0 && (a == hi || b == hi)
+        val lit = if (routeOn) ctrl.routeEdges.getOrElse(ei) { false } else hi >= 0 && (a == hi || b == hi)
         val color = if (lit) lerp(p.edge, p.accent, focus) else p.edge.copy(alpha = p.edge.alpha * (1f - 0.6f * focus))
         val stroke = if (lit) bold else plain
         val x1 = s.sx[a]
@@ -604,8 +622,9 @@ private fun DrawScope.drawGraph(
             if (order != pass) continue
             val side = s.side[i]
             if (side <= 0.5f) continue
-            val dim = if (hi >= 0 && !s.lit[i]) focus else 0f
-            drawNode(looks[i], s, s.sx[i], s.sy[i], side, ring == Ring.Me, i == hi, focus, dim, p)
+            val dim = if (anyLit && !s.lit[i]) focus else 0f
+            val marked = i == hi || (routeOn && i == route.target)
+            drawNode(looks[i], s, s.sx[i], s.sy[i], side, ring == Ring.Me, marked, focus, dim, p)
         }
     }
 
@@ -620,7 +639,7 @@ private fun DrawScope.drawGraph(
             Ring.Outer -> outerRoom
         }
         val litBoost = if (s.lit[i]) focus else 0f
-        val dimmed = if (hi >= 0 && !s.lit[i]) 1f - 0.7f * focus else 1f
+        val dimmed = if (anyLit && !s.lit[i]) 1f - 0.7f * focus else 1f
         val a = maxOf(base * dimmed, litBoost) * ctrl.intro(i)
         if (a <= 0.02f || s.side[i] <= 0f) continue
         val text = looks[i].label
@@ -694,7 +713,8 @@ private fun DrawScope.drawNode(
             )
         } else {
             inset(left, top, size.width - left - side, size.height - top - side) {
-                drawAvatar(look.spec)
+                val small = side < 32.dp.toPx()
+                drawMascotAvatar(look.spec, look.head, simple = small, accessories = !small)
             }
         }
         if (dim > 0f) drawRect(p.background.copy(alpha = 0.7f * dim), Offset(left, top), Size(side, side))

@@ -411,11 +411,72 @@ fn v04_archive_contents() -> Vec<Content> {
     ]
 }
 
-/// Every extension message 0.2 to 0.4 can publish.
+// profile: extension variants 50 to 59.
+/// The profile records: a link list, and clearing it.
+fn profile_contents() -> Vec<Content> {
+    use hop_proto::profile_ext::ProfileLink;
+    vec![
+        Content::ProfileLinks {
+            links: vec![
+                ProfileLink {
+                    url: "https://github.com/maya".into(),
+                    title: String::new(),
+                },
+                ProfileLink {
+                    url: "mailto:maya@example.com".into(),
+                    title: "Write to me".into(),
+                },
+            ],
+        },
+        Content::ProfileLinks { links: vec![] },
+        Content::FriendKeys {
+            envelope: vec![1; 300],
+        },
+        Content::Birthday {
+            epoch: 7,
+            sealed: vec![2; 40],
+        },
+        Content::ProfilePrivacy { private: true },
+        Content::PrivatePhoto {
+            epoch: 3,
+            sealed: vec![5; 700],
+        },
+        public_group(),
+        Content::PublicGroup {
+            group: [7; 16],
+            link: None,
+        },
+    ]
+}
+
+/// profile (#97): a group listed with its signed invite link.
+fn public_group() -> Content {
+    let admin = hop_proto::Identity::generate();
+    let link = hop_proto::group_link::GroupLink {
+        group: [7; 16],
+        id: [1; 16],
+        admin: admin.public(),
+        admins: vec![admin.public()],
+        name: "Sunday runs".into(),
+        members: 6,
+        created_ms: 1_700_000_000_000,
+        expires_ms: 0,
+        max_uses: 0,
+        approval: true,
+        relay_url: None,
+    };
+    Content::PublicGroup {
+        group: [7; 16],
+        link: Some(link.sign(&admin).unwrap()),
+    }
+}
+
+/// Every extension message 0.2 and later can publish.
 fn ext_contents() -> Vec<Content> {
     let mut all = v02_contents();
     all.extend(v04_poll_contents());
     all.extend(v04_archive_contents());
+    all.extend(profile_contents());
     all
 }
 
@@ -506,6 +567,68 @@ fn every_v02_message_is_accepted_by_v01_as_opaque_content() {
             other => panic!("expected opaque Dm on 0.1, got {other:?}"),
         }
         // And 0.2 reads it back as the rich content.
+        assert_eq!(Message::decode(&m.raw).unwrap().content, c);
+        prev = Some(m.id);
+    }
+}
+
+/// jam (0.9): relay records, personal-Jam announcements and songs of the day
+/// (extension indexes 80 to 82).
+fn jam_contents() -> Vec<Content> {
+    use hop_proto::jam_ext::SongOfDay;
+    use hop_proto::jam_room::{self, LiveBody};
+    let host = Identity::generate();
+    let room = [3u8; 16];
+    let token = [4u8; 16];
+    let (key, tag) = jam_room::relay_keys(&room, &token);
+    let friends: Vec<_> = (0..3).map(|_| Identity::generate().public()).collect();
+    let live = LiveBody {
+        room,
+        host: host.public().0,
+        title: "Friday".into(),
+        started_ms: 1_000,
+        relay_key: key,
+        relay_tag: tag,
+        token: Some(token),
+    };
+    vec![
+        Content::JamRelay {
+            tag,
+            sealed: jam_room::seal_relay(&key, &tag, &[]).unwrap(),
+        },
+        Content::JamLive {
+            sealed: jam_room::seal_live(&host, &friends, &live).unwrap(),
+        },
+        Content::SongOfDay {
+            song: Some(SongOfDay {
+                video: "dQw4w9WgXcQ".into(),
+                title: "A song".into(),
+                artist: "Someone".into(),
+                duration_ms: 213_000,
+                set_ms: 1_000,
+                until_ms: None,
+            }),
+        },
+        Content::SongOfDay { song: None },
+    ]
+}
+
+#[test]
+fn jam_records_are_opaque_to_old_versions() {
+    let id = Identity::generate();
+    let mut prev = None;
+    for (i, c) in jam_contents().into_iter().enumerate() {
+        let m = Message::create(&id, i as u64 + 1, prev, 1_000 + i as i64, c.clone()).unwrap();
+        assert!(m.raw.len() <= v01::MAX_MESSAGE_SIZE);
+        let old = v01::decode(&m.raw).unwrap_or_else(|e| panic!("0.1 rejects {c:?}: {e}"));
+        assert_eq!(old.id, m.id);
+        let envelope = match old.content {
+            v01::Content::Dm { envelope } => envelope,
+            other => panic!("expected opaque Dm on 0.1, got {other:?}"),
+        };
+        assert_eq!(envelope[0], EXT_TAG);
+        assert!(envelope.len() <= MAX_ENVELOPE_BYTES);
+        assert_eq!(v03::read_ext(&envelope), None, "0.3 must not read {c:?}");
         assert_eq!(Message::decode(&m.raw).unwrap().content, c);
         prev = Some(m.id);
     }
@@ -672,6 +795,17 @@ fn every_v04_chat_message_is_accepted_by_v01_as_opaque_content() {
             token: [3; 16],
         }),
         ChatBody::JamEnded { room: [1; 16] },
+        // chat lane: app records (a card record and a move).
+        ChatBody::App(hop_proto::chat::AppRecord {
+            kind: 32,
+            target: h,
+            data: br#"{"g":"ttt"}"#.to_vec(),
+        }),
+        ChatBody::App(hop_proto::chat::AppRecord {
+            kind: 43,
+            target: h,
+            data: vec![1, 2, 3],
+        }),
     ];
     let mut prev = None;
     let mut seq = 0;

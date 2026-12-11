@@ -149,6 +149,10 @@ class FakeBackend(
         var addedBy: FeedId? = null
         /** chat: the admin who removed me, if one did. */
         var removedBy: FeedId? = null
+        // profile (#68, #97)
+        var link: social.hop.data.GroupInviteLink? = null
+        var public = false
+        val joinRequests = ArrayList<Pair<FeedId, Long>>()
 
         fun isAdmin(f: FeedId) = f in members && (f == admin || f in admins)
 
@@ -586,7 +590,7 @@ class FakeBackend(
 
     private fun timeline(limit: Int, beforeTs: Long?, include: (FeedId) -> Boolean): List<Post> {
         val rows = ArrayList<Row>()
-        posts.filter { include(it.author) && it.text != null && it.id !in archivedIds }.mapTo(rows) { Row(it, null, it.ts) }
+        posts.filter { include(it.author) && it.text != null && it.id !in archivedIds && !sealedLocked(it) }.mapTo(rows) { Row(it, null, it.ts) }
         reposts.filter { include(it.by) }.forEach { r ->
             postsById[r.target]?.takeIf { it.text != null && it.author !in blocked && it.id !in archivedIds }?.let { rows += Row(it, r.by, r.ts) }
         }
@@ -629,7 +633,7 @@ class FakeBackend(
 
     override suspend fun postsBy(feed: FeedId, limit: Int, beforeTs: Long?): List<Post> = io {
         val rows = ArrayList<Row>()
-        posts.filter { it.author == feed && it.replyTo == null && it.text != null && it.id !in archivedIds }.mapTo(rows) { Row(it, null, it.ts) }
+        posts.filter { it.author == feed && it.replyTo == null && it.text != null && it.id !in archivedIds && !sealedLocked(it) }.mapTo(rows) { Row(it, null, it.ts) }
         reposts.filter { it.by == feed }.forEach { r -> postsById[r.target]?.takeIf { it.id !in archivedIds }?.let { rows += Row(it, feed, r.ts) } }
         rows.asSequence()
             .filter { beforeTs == null || it.ts < beforeTs }
@@ -686,6 +690,7 @@ class FakeBackend(
     /** When each follow started, for "newest first" and "accepted your request" (demo: follow order). */
     private val followTs = HashMap<Pair<FeedId, FeedId>, Long>()
     private val nudgesSent = HashMap<FeedId, Long>()
+    private val nudgesFrom = HashMap<FeedId, Long>()
 
     override suspend fun friends(feed: FeedId): List<Profile> = io {
         val m = requireMe()
@@ -717,16 +722,24 @@ class FakeBackend(
         timeline(limit, beforeTs) { it == m || (it !in blocked && it in follows.getValue(m)) }
     }
 
-    override suspend fun nudge(feed: FeedId): Long {
+    override suspend fun nudge(feed: FeedId): Long = nudgeWith(feed, 0, "")
+
+    override suspend fun nudgeWith(feed: FeedId, kind: Int, data: String): Long {
         val ts = io {
             val m = requireMe()
             if (feed == m) throw HopException.Invalid("You can't nudge yourself")
             if (!isFriendLocked(m, feed) || feed in blocked) throw HopException.Invalid("You can only nudge friends")
+            if (kind != 0 && (kind <= social.hop.data.model.ChatAppKind.CARD_MAX || kind > 49)) throw HopException.Invalid("Not a nudge kind")
             val now = clock()
-            val wait = social.hop.data.NudgeRules.waitMs(nudgesSent[feed], now)
-            if (wait > 0) throw HopException.Invalid("You can nudge them again in ${social.hop.data.NudgeRules.waitMinutes(wait)} min")
+            val rules = social.hop.data.NudgeRules
+            val wait = rules.waitMs(now, nudgesSent[feed], nudgesFrom[feed])
+            if (wait > 0) {
+                if (rules.isReply(now, nudgesSent[feed], nudgesFrom[feed])) throw HopException.Invalid("Easy, wait a few seconds")
+                throw HopException.Invalid("You can nudge them again in ${rules.waitMinutes(wait)} min")
+            }
             nudgesSent[feed] = now
-            addChatEntryLocked(feed, m, social.hop.data.ChatResolver.Body.Nudge)
+            val id = addChatEntryLocked(feed, m, social.hop.data.ChatResolver.Body.Nudge)
+            if (kind != 0) addChatEntryLocked(feed, m, social.hop.data.ChatResolver.Body.App(id, kind, data))
             now
         }
         emitChat(feed)
@@ -741,16 +754,62 @@ class FakeBackend(
 
     override suspend fun lastNudgeSent(feed: FeedId): Long? = io { nudgesSent[feed] }
 
-    /** Test and demo hook: a friend nudges me. */
-    fun simulateNudgeFrom(feed: FeedId) {
-        val ts = synchronized(lock) {
+    /** Test and demo hook: a friend nudges me, with a kind record ([kind] 0: none). */
+    fun simulateNudgeFrom(feed: FeedId, kind: Int = 0, data: String = "") {
+        val (ts, id) = synchronized(lock) {
             val m = me ?: return
             if (!isFriendLocked(m, feed)) return
-            addChatEntryLocked(feed, feed, social.hop.data.ChatResolver.Body.Nudge)
-            clock()
+            val id = addChatEntryLocked(feed, feed, social.hop.data.ChatResolver.Body.Nudge)
+            if (kind != 0) addChatEntryLocked(feed, feed, social.hop.data.ChatResolver.Body.App(id, kind, data))
+            nudgesFrom[feed] = clock()
+            clock() to id
         }
         emitChat(feed)
+        if (kind != 0) emit(HopEvent.ChatApp(feed, feed, kind, id, data))
         emit(HopEvent.Nudged(feed, ts))
+    }
+
+    override suspend fun chatCardSend(chat: String, kind: Int, text: String, data: String): social.hop.data.model.ChatItem {
+        if (!social.hop.data.model.ChatAppKind.isCard(kind)) throw HopException.Invalid("Not a card kind")
+        if (data.toByteArray().size > social.hop.data.model.ChatAppKind.MAX_DATA) throw HopException.Invalid("That's too large to send in a chat")
+        if (text.isBlank()) throw HopException.Invalid("A card needs a line of text")
+        val id = if (social.hop.data.model.ChatIds.isGroup(chat)) sendGroupMessage(chat, text.trim()).id else sendMessage(chat, text.trim()).id
+        val item = io {
+            addChatEntryLocked(chat, requireMe(), social.hop.data.ChatResolver.Body.App(id, kind, data))
+            chatItemsLocked(chat).first { it.id == id }
+        }
+        emitChat(chat)
+        return item
+    }
+
+    override suspend fun chatAppSend(chat: String, target: String, kind: Int, data: String) {
+        if (!social.hop.data.model.ChatAppKind.isApp(kind)) throw HopException.Invalid("Unknown app record kind")
+        if (data.toByteArray().size > social.hop.data.model.ChatAppKind.MAX_DATA) throw HopException.Invalid("That's too large to send in a chat")
+        io {
+            requireChatMemberLocked(chat)
+            if (chatItemsLocked(chat).none { it.id == target }) throw HopException.NotFound("That message isn't in this chat")
+            addChatEntryLocked(chat, requireMe(), social.hop.data.ChatResolver.Body.App(target, kind, data))
+        }
+        emitChat(chat)
+    }
+
+    /** Test and demo hook: someone in [chat] sends an app record about [target]. */
+    fun simulateChatApp(chat: String, from: FeedId, target: String, kind: Int, data: String) {
+        synchronized(lock) { addChatEntryLocked(chat, from, social.hop.data.ChatResolver.Body.App(target, kind, data)) }
+        emitChat(chat)
+        emit(HopEvent.ChatApp(chat, from, kind, target, data))
+    }
+
+    /** Test and demo hook: someone in [chat] starts a card. Returns its id. */
+    fun simulateChatCard(chat: String, from: FeedId, kind: Int, text: String, data: String): String {
+        val id = synchronized(lock) {
+            val id = addChatEntryLocked(chat, from, social.hop.data.ChatResolver.Body.Text(text))
+            addChatEntryLocked(chat, from, social.hop.data.ChatResolver.Body.App(id, kind, data))
+            id
+        }
+        emitChat(chat)
+        emit(HopEvent.ChatApp(chat, from, kind, id, data))
+        return id
     }
 
     /** How many of the people I follow also follow [feed]. */
@@ -1602,7 +1661,7 @@ class FakeBackend(
             val name = album.orEmpty().trim()
             if (name.length > Limits.ALBUM_NAME_MAX || name.contains('\n')) throw HopException.Invalid("Album names are up to ${Limits.ALBUM_NAME_MAX} characters")
             val p = postsById[id] ?: throw HopException.NotFound()
-            if (p.author != requireMe() || p.text == null || !p.photo) throw HopException.Invalid("You can only put your own photos in albums")
+            if (p.author != requireMe() || p.text == null || p.images.isEmpty()) throw HopException.Invalid("You can only put your own photos in albums")
             if (name.isNotEmpty() && albumNamesLocked(p.author).let { name !in it && it.size >= Limits.ALBUMS_MAX }) {
                 throw HopException.Invalid("At most ${Limits.ALBUMS_MAX} albums")
             }
@@ -1634,23 +1693,375 @@ class FakeBackend(
 
     override suspend fun profileGrid(feed: FeedId): Int? = io { profileGrids[feed] }
 
+    // profile: links (#106). A few demo people have some, so profiles show real ones.
+    private val profileLinks = HashMap<FeedId, List<social.hop.data.ProfileLink>>()
+
+    override suspend fun setProfileLinks(links: List<social.hop.data.ProfileLink>) {
+        val clean = links.map { social.hop.data.ProfileLink(it.url.trim(), it.title.trim()) }
+        social.hop.data.ProfileLinks.problem(clean)?.let { throw HopException.Invalid(it) }
+        io { profileLinks[requireMe()] = clean }
+        emit(HopEvent.ProfilesChanged(listOf(requireMe())))
+    }
+
+    // profile: birthdays (#101). Demo friends' birthdays sit around today, so the banner and reminders show.
+    private val birthdays = HashMap<FeedId, social.hop.data.Birthday>()
+    private var demoBirthdaysSeeded = false
+
+    private fun seedBirthdaysLocked() {
+        if (demoBirthdaysSeeded) return
+        demoBirthdaysSeeded = true
+        val today = java.time.Instant.ofEpochMilli(clock()).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        for ((slug, days) in DemoData.birthdayOffsets) {
+            val d = today.plusDays(days.toLong())
+            slugs[slug]?.let { birthdays[it] = social.hop.data.Birthday(d.dayOfMonth, d.monthValue) }
+        }
+    }
+
+    override suspend fun setBirthday(date: social.hop.data.Birthday?) {
+        io {
+            val me = requireMe()
+            if (date == null) birthdays.remove(me) else birthdays[me] = date
+        }
+        emit(HopEvent.ProfilesChanged(listOf(requireMe())))
+    }
+
+    override suspend fun birthday(feed: FeedId): social.hop.data.Birthday? = io {
+        seedBirthdaysLocked()
+        val me = me
+        if (feed != me && (me == null || !isFriendLocked(me, feed))) null else birthdays[feed]
+    }
+
+    override suspend fun friendBirthdays(): List<Pair<FeedId, social.hop.data.Birthday>> = io {
+        seedBirthdaysLocked()
+        val me = me ?: return@io emptyList()
+        birthdays.filterKeys { it != me && isFriendLocked(me, it) }.map { it.key to it.value }
+    }
+
+    // profile: private profiles (#76). A demo person I follow who isn't my friend keeps theirs private, so their
+    // Media tab shows the locked state; their photos are sealed to me until we're friends.
+    private val privateProfiles = HashSet<FeedId>()
+    private var demoPrivateSeeded = false
+
+    private fun seedPrivateLocked() {
+        if (demoPrivateSeeded) return
+        demoPrivateSeeded = true
+        DemoData.privateProfiles.forEach { slug -> slugs[slug]?.let { privateProfiles += it } }
+    }
+
+    private fun sealedLocked(p: PostRec): Boolean {
+        if (!p.photo) return false
+        seedPrivateLocked()
+        val m = me ?: return true
+        return p.author != m && p.author in privateProfiles && !isFriendLocked(m, p.author)
+    }
+
+    override suspend fun setProfilePrivate(private: Boolean) {
+        io { val m = requireMe(); if (private) privateProfiles += m else privateProfiles -= m }
+        emit(HopEvent.ProfilesChanged(listOf(requireMe())))
+    }
+
+    override suspend fun profilePrivate(feed: FeedId): Boolean = io { seedPrivateLocked(); feed in privateProfiles }
+
+    override suspend fun sealedPhotoCount(feed: FeedId): Int = io {
+        posts.count { it.author == feed && it.text != null && sealedLocked(it) }
+    }
+
+    // ---- profile (#68, #97): group invite links and public groups ------------------------------
+
+    /** A public group listed by someone around me that I'm not in (yet): only its link is on this phone. */
+    private class ListedGroup(
+        val id: String,
+        val name: String,
+        val members: List<FeedId>,
+        val approval: Boolean,
+        val listedBy: FeedId,
+        val ts: Long,
+        val code: String,
+    )
+    private val listedGroups = ArrayList<ListedGroup>()
+    private val pendingJoins = LinkedHashMap<String, Long>()
+    private var demoGroupsSeeded = false
+
+    private fun demoCode(seed: String) = "hopg1." + FakeIds.base32(FakeIds.sha256("demo-link:$seed")) + FakeIds.base32(FakeIds.sha256("demo-link2:$seed"))
+
+    /** Demo: groups listed around me, once there's a network. */
+    private fun seedListedGroupsLocked() {
+        if (demoGroupsSeeded || !slugs.containsKey("ama")) return
+        demoGroupsSeeded = true
+        val now = clock()
+        fun listed(key: String, name: String, by: String, members: List<String>, approval: Boolean, minutesAgo: Long) {
+            listedGroups += ListedGroup(
+                FakeIds.base32(FakeIds.sha256("demo-group:$key")).take(26), name, members.map(::feed), approval,
+                feed(by), now - minutesAgo * MINUTE, demoCode(key),
+            )
+        }
+        listed("zines", "Zine swap", "ama", listOf("ama", "ines", "sofia", "kenji"), approval = true, minutesAgo = 40)
+        listed("allotment", "Allotment neighbours", "maya", listOf("maya", "theo", "ama"), approval = false, minutesAgo = 300)
+        groupRecs.values.firstOrNull { it.name == "Sunday ride" }?.let { ride ->
+            ride.public = true
+            ride.link = social.hop.data.GroupInviteLink(demoCode("ride"), true, 0, 0, 0, true, profileLocked(ride.admin), now - DAY)
+        }
+    }
+
+    private fun linkCodesLocked(): Map<String, Any> {
+        seedListedGroupsLocked()
+        val out = HashMap<String, Any>()
+        listedGroups.forEach { out[it.code] = it }
+        groupRecs.values.forEach { g -> g.link?.let { out[it.code] = g } }
+        return out
+    }
+
+    private fun adminGroupLocked(groupId: String): GroupRec {
+        val g = requireGroup(groupId)
+        if (!g.isAdmin(requireMe()) || g.left) throw HopException.Invalid("Only admins can manage the invite link")
+        return g
+    }
+
+    override suspend fun groupInviteLink(groupId: String): social.hop.data.GroupInviteLink? = io {
+        seedListedGroupsLocked()
+        val g = requireGroup(groupId)
+        if (!g.isAdmin(requireMe())) null else g.link
+    }
+
+    override suspend fun createGroupInviteLink(groupId: String, approval: Boolean, expiresAt: Long, maxUses: Int): social.hop.data.GroupInviteLink {
+        val link = io {
+            val g = adminGroupLocked(groupId)
+            if (expiresAt != 0L && expiresAt <= clock()) throw HopException.Invalid("Pick an expiry in the future")
+            val made = social.hop.data.GroupInviteLink(demoCode("${g.id}:${nextId("l")}"), approval, expiresAt, maxUses, 0, true, profileLocked(requireMe()), clock())
+            g.link = made
+            g.messages += GroupMsgRec(nextId("g"), requireMe(), null, "You made a new invite link", clock())
+            made
+        }
+        emit(HopEvent.GroupsChanged(groupId))
+        if (simulateActivity) simulateJoinRequest(groupId)
+        return link
+    }
+
+    override suspend fun revokeGroupInviteLink(groupId: String) {
+        io {
+            val g = adminGroupLocked(groupId)
+            if (g.link == null) return@io
+            g.link = null
+            g.messages += GroupMsgRec(nextId("g"), requireMe(), null, "You turned off the invite link", clock())
+        }
+        emit(HopEvent.GroupsChanged(groupId))
+    }
+
+    override suspend fun groupLinkPreview(code: String): social.hop.data.GroupLinkPreview = io {
+        val m = requireMe()
+        when (val target = linkCodesLocked()[code.trim().lowercase()]) {
+            is ListedGroup -> social.hop.data.GroupLinkPreview(
+                target.id, target.name, target.members.size, target.approval, profileLocked(target.listedBy), 0, false,
+                when {
+                    groupRecs[target.id]?.let { m in it.members && !it.left } == true -> social.hop.data.GroupJoinState.Member
+                    target.id in pendingJoins -> social.hop.data.GroupJoinState.Requested
+                    else -> social.hop.data.GroupJoinState.None
+                },
+            )
+            is GroupRec -> {
+                val l = target.link!!
+                social.hop.data.GroupLinkPreview(
+                    target.id, target.name, target.members.size, l.approval, l.createdBy, l.expiresAt, false,
+                    if (m in target.members && !target.left) social.hop.data.GroupJoinState.Member else social.hop.data.GroupJoinState.None,
+                )
+            }
+            else -> throw HopException.Invalid("This group link is incomplete or damaged. Copy the whole link and try again.")
+        }
+    }
+
+    override suspend fun joinGroupByLink(code: String): social.hop.data.GroupJoinState {
+        val (state, groupId, wait) = io {
+            val m = requireMe()
+            when (val target = linkCodesLocked()[code.trim().lowercase()]) {
+                is GroupRec -> if (m in target.members && !target.left) {
+                    Triple(social.hop.data.GroupJoinState.Member, target.id, false)
+                } else {
+                    throw HopException.Invalid("This is your own group's link")
+                }
+                is ListedGroup -> {
+                    if (groupRecs[target.id]?.let { m in it.members && !it.left } == true) {
+                        Triple(social.hop.data.GroupJoinState.Member, target.id, false)
+                    } else if (target.approval) {
+                        pendingJoins[target.id] = clock()
+                        Triple(social.hop.data.GroupJoinState.Requested, target.id, true)
+                    } else {
+                        letInLocked(target)
+                        Triple(social.hop.data.GroupJoinState.Member, target.id, false)
+                    }
+                }
+                else -> throw HopException.Invalid("This group link is incomplete or damaged. Copy the whole link and try again.")
+            }
+        }
+        emit(HopEvent.GroupsChanged(groupId))
+        if (wait && simulateActivity) {
+            // Demo: the admin approves a little later.
+            scope.launch {
+                delay(4_000)
+                val let = io {
+                    val t = listedGroups.firstOrNull { it.id == groupId } ?: return@io false
+                    if (pendingJoins.remove(groupId) == null) return@io false
+                    letInLocked(t)
+                    true
+                }
+                if (let) emit(HopEvent.GroupsChanged(groupId))
+            }
+        }
+        return state
+    }
+
+    /** Adds me to a listed group, the way an admin's Welcome would. */
+    private fun letInLocked(t: ListedGroup) {
+        val m = requireMe()
+        val g = groupRecs.getOrPut(t.id) { GroupRec(t.id, t.name, t.listedBy, (t.members + m).distinct().toMutableList()) }
+        g.left = false
+        if (m !in g.members) g.members += m
+        g.public = true
+        g.addedBy = t.listedBy
+        g.messages += GroupMsgRec(nextId("g"), t.listedBy, null, "${shortName(t.listedBy)} added you", clock())
+        pendingJoins.remove(t.id)
+    }
+
+    override suspend fun cancelGroupJoin(groupId: String) {
+        io { pendingJoins.remove(groupId) }
+        emit(HopEvent.GroupsChanged(groupId))
+    }
+
+    override suspend fun groupJoinRequests(groupId: String): List<social.hop.data.GroupJoinRequest> = io {
+        val g = requireGroup(groupId)
+        if (!g.isAdmin(requireMe())) emptyList() else g.joinRequests.map { (f, ts) -> social.hop.data.GroupJoinRequest(groupId, profileLocked(f), ts) }
+    }
+
+    override suspend fun approveGroupJoin(groupId: String, feed: FeedId) {
+        io {
+            val g = adminGroupLocked(groupId)
+            if (g.joinRequests.none { it.first == feed }) throw HopException.Invalid("They're not waiting to join")
+            if (g.members.size >= Limits.GROUP_MAX_MEMBERS) throw HopException.Invalid("Groups have up to ${Limits.GROUP_MAX_MEMBERS} people")
+            g.joinRequests.removeAll { it.first == feed }
+            g.members += feed
+            g.link = g.link?.let { it.copy(uses = it.uses + 1) }
+            g.messages += GroupMsgRec(nextId("g"), requireMe(), null, "You added ${shortName(feed)}", clock())
+        }
+        emit(HopEvent.GroupsChanged(groupId))
+    }
+
+    override suspend fun declineGroupJoin(groupId: String, feed: FeedId) {
+        io { requireGroup(groupId).joinRequests.removeAll { it.first == feed } }
+        emit(HopEvent.GroupsChanged(groupId))
+    }
+
+    override suspend fun groupPublic(groupId: String): Boolean = io {
+        seedListedGroupsLocked()
+        requireGroup(groupId).public
+    }
+
+    override suspend fun setGroupPublic(groupId: String, public: Boolean) {
+        val made = io {
+            val g = adminGroupLocked(groupId)
+            if (g.public == public) return@io false
+            g.public = public
+            g.messages += GroupMsgRec(nextId("g"), requireMe(), null, if (public) "You made the group public" else "You made the group private", clock())
+            if (public && g.link?.open != true) {
+                g.link = social.hop.data.GroupInviteLink(demoCode("${g.id}:${nextId("l")}"), true, 0, 0, 0, true, profileLocked(requireMe()), clock())
+                true
+            } else {
+                false
+            }
+        }
+        emit(HopEvent.GroupsChanged(groupId))
+        if (made && simulateActivity) simulateJoinRequest(groupId)
+    }
+
+    override suspend fun publicGroups(limit: Int): List<social.hop.data.PublicGroup> = io {
+        seedListedGroupsLocked()
+        val m = requireMe()
+        val mine = groupRecs.values.filter { it.public && it.link?.open == true && it.id !in listedGroups.map { l -> l.id } }.map { g ->
+            social.hop.data.PublicGroup(
+                g.id, g.name, g.members.size, g.link!!.approval, g.link!!.createdBy, g.link!!.createdAt,
+                if (m in g.members && !g.left) social.hop.data.GroupJoinState.Member else social.hop.data.GroupJoinState.None, g.link!!.code,
+            )
+        }
+        val listed = listedGroups.filter { it.listedBy !in blocked }.map { t ->
+            val g = groupRecs[t.id]
+            val member = g != null && m in g.members && !g.left
+            social.hop.data.PublicGroup(
+                t.id, t.name, g?.takeIf { member }?.members?.size ?: t.members.size, t.approval, profileLocked(t.listedBy), t.ts,
+                when {
+                    member -> social.hop.data.GroupJoinState.Member
+                    t.id in pendingJoins -> social.hop.data.GroupJoinState.Requested
+                    else -> social.hop.data.GroupJoinState.None
+                },
+                t.code,
+            )
+        }
+        (listed + mine).sortedByDescending { it.listedAt }.take(limit)
+    }
+
+    override suspend fun popularWithFriends(limit: Int): List<social.hop.ui.discover.PopularPost> = io {
+        val m = requireMe()
+        val since = clock() - social.hop.ui.discover.AroundYou.WEEK_MS
+        val friends = follows.getValue(m).filter { isFriendLocked(m, it) && it !in blocked }.toSet()
+        val liked = likes.filter { it.by in friends && it.ts >= since }.groupBy { it.target }
+        val reposted = reposts.filter { it.by in friends && it.ts >= since }.groupBy { it.target }
+        (liked.keys + reposted.keys).mapNotNull { id ->
+            val p = postsById[id]?.takeIf { it.text != null && it.author != m && it.replyTo == null && it.author !in blocked && it.id !in archivedIds }
+                ?: return@mapNotNull null
+            val l = liked[id].orEmpty().map { it.by }.distinct()
+            val r = reposted[id].orEmpty().map { it.by }.distinct()
+            val last = (liked[id].orEmpty().map { it.ts } + reposted[id].orEmpty().map { it.ts }).max()
+            Triple(p, l to r, last)
+        }
+            .sortedWith(compareByDescending<Triple<PostRec, Pair<List<FeedId>, List<FeedId>>, Long>> { (it.second.first + it.second.second).distinct().size }.thenByDescending { it.third })
+            .take(limit)
+            .map { (p, lr, _) -> social.hop.ui.discover.PopularPost(postLocked(p, null), lr.first.map(::profileLocked), lr.second.map(::profileLocked)) }
+    }
+
+    override suspend fun friendsOnline(): List<Profile> = io {
+        val m = requireMe()
+        // Demo: a few friends are always around.
+        follows.getValue(m).filter { isFriendLocked(m, it) && it !in blocked }.take(5).map(::profileLocked)
+    }
+
+    /** Demo: someone a couple of hops away asks to join a group of mine through its link. */
+    private fun simulateJoinRequest(groupId: String) {
+        scope.launch {
+            delay(3_000)
+            val asked = io {
+                val g = groupRecs[groupId] ?: return@io null
+                if (g.link?.approval != true) return@io null
+                val who = listOf("ama", "kenji", "sofia", "priya").mapNotNull { slugs[it] }.firstOrNull { it !in g.members && g.joinRequests.none { r -> r.first == it } }
+                    ?: return@io null
+                g.joinRequests += who to clock()
+                HopEvent.GroupJoinRequested(groupId, g.name, profileLocked(who))
+            }
+            if (asked != null) {
+                emit(asked)
+                emit(HopEvent.GroupsChanged(groupId))
+            }
+        }
+    }
+
+    override suspend fun profileLinks(feed: FeedId): List<social.hop.data.ProfileLink> = io {
+        profileLinks[feed] ?: DemoData.links[slugs.entries.firstOrNull { it.value == feed }?.key].orEmpty()
+            .map { (url, title) -> social.hop.data.ProfileLink(url, title) }
+    }
+
     override suspend fun renamePhotoAlbum(from: String, to: String) {
         val target = to.trim()
         if (target.isEmpty()) throw HopException.Invalid("An album needs a name")
         io {
-            posts.filter { it.author == requireMe() && it.photo && it.album == from.trim() }.forEach { it.album = target }
+            posts.filter { it.author == requireMe() && it.images.isNotEmpty() && it.album == from.trim() }.forEach { it.album = target }
             if (defaultAlbums[requireMe()] == from.trim()) defaultAlbums[requireMe()] = target
         }
         emit(HopEvent.TimelineChanged)
     }
 
     override suspend fun deletePhotoAlbum(name: String) {
-        io { posts.filter { it.author == requireMe() && it.photo && it.album == name.trim() }.forEach { it.album = "" } }
+        io { posts.filter { it.author == requireMe() && it.images.isNotEmpty() && it.album == name.trim() }.forEach { it.album = "" } }
         emit(HopEvent.TimelineChanged)
     }
 
     private fun albumPostsLocked(feed: FeedId) =
-        posts.filter { it.author == feed && it.photo && it.text != null && it.id !in archivedIds && it.album.isNotEmpty() }
+        posts.filter { it.author == feed && it.images.isNotEmpty() && it.text != null && it.id !in archivedIds && it.album.isNotEmpty() }
 
     private fun albumNamesLocked(feed: FeedId): Set<String> = albumPostsLocked(feed).mapTo(HashSet()) { it.album }
 
@@ -1890,6 +2301,9 @@ class FakeBackend(
                     social.hop.data.model.JamInvite(chat, j.room, j.title, profileLocked(j.host), j.ended || j.room in jamEnded, jam?.room == j.room)
                 },
                 forwarded = r.forwarded,
+                appCard = r.appCard,
+                apps = r.apps.filter { it.author !in blocked && it.author !in chatHidden }
+                    .map { social.hop.data.model.ChatApp(it.author, it.author == me, it.ts, it.seq, it.kind, it.data) },
             )
         }
     }
@@ -2041,6 +2455,58 @@ class FakeBackend(
 
     override suspend fun chatMedia(hash: String): ByteArray? = io { chatMediaBytes[hash] }
 
+    // chat lane (#121): view-once, with real AES-GCM so the demo and tests hold the same promises.
+    private val viewOnceBlobs = HashMap<String, ByteArray>()
+
+    private fun sealViewOnce(media: ByteArray): Triple<String, ByteArray, ByteArray> {
+        val key = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"), javax.crypto.spec.GCMParameterSpec(128, ByteArray(12)))
+        val ct = c.doFinal(media)
+        val hash = social.hop.data.ViewOnce.hex(java.security.MessageDigest.getInstance("SHA-256").digest(ct))
+        return Triple(hash, key, ct)
+    }
+
+    private fun viewOnceRecord(key: ByteArray?, hash: String, size: Int, details: String): String =
+        org.json.JSONObject().put("k", key?.let { social.hop.data.ViewOnce.hex(it) } ?: "").put("h", hash).put("n", size)
+            .put("d", runCatching { org.json.JSONObject(details) }.getOrDefault(org.json.JSONObject())).toString()
+
+    override suspend fun viewOnceSend(chat: String, media: ByteArray, details: String): social.hop.data.model.ChatItem {
+        val (hash, key, ct) = sealViewOnce(media)
+        media.fill(0)
+        key.fill(0)
+        synchronized(lock) { viewOnceBlobs[hash] = ct }
+        return chatCardSend(chat, social.hop.data.ViewOnce.KIND, social.hop.data.ViewOnce.fallback(), viewOnceRecord(null, hash, ct.size, details))
+    }
+
+    /** Test and demo hook: [from] sends me a view-once photo in [chat]; the key comes in the event only. */
+    fun simulateViewOnce(chat: String, from: FeedId, media: ByteArray, details: String, held: Boolean = true): String {
+        val (hash, key, ct) = sealViewOnce(media)
+        val id = synchronized(lock) {
+            if (held) viewOnceBlobs[hash] = ct
+            val id = addChatEntryLocked(chat, from, social.hop.data.ChatResolver.Body.Text(social.hop.data.ViewOnce.fallback()))
+            addChatEntryLocked(chat, from, social.hop.data.ChatResolver.Body.App(id, social.hop.data.ViewOnce.KIND, viewOnceRecord(null, hash, ct.size, details)))
+            id
+        }
+        emitChat(chat)
+        emit(HopEvent.ChatApp(chat, from, social.hop.data.ViewOnce.KIND, id, viewOnceRecord(key, hash, ct.size, details)))
+        key.fill(0)
+        return id
+    }
+
+    override suspend fun viewOnceHeld(hash: String): Boolean = io { hash in viewOnceBlobs }
+
+    override suspend fun viewOnceOpen(hash: String, key: ByteArray): ByteArray? = io {
+        val ct = viewOnceBlobs.remove(hash) ?: return@io null
+        runCatching {
+            val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"), javax.crypto.spec.GCMParameterSpec(128, ByteArray(12)))
+            c.doFinal(ct)
+        }.getOrNull().also { ct.fill(0) }
+    }
+
+    override suspend fun viewOnceForget(hash: String) { io { viewOnceBlobs.remove(hash)?.fill(0) } }
+
     override suspend fun fetchChatMedia(hash: String) {
         if (io { hash in chatMediaBytes }) emit(HopEvent.ImageReady(hash))
     }
@@ -2098,9 +2564,25 @@ class FakeBackend(
         val chat_: MutableList<social.hop.data.model.JamChatLine> = ArrayList(),
         var control: social.hop.data.model.JamControlMode = social.hop.data.model.JamControlMode.Everyone,
         var controllers: List<FeedId> = emptyList(),
+        /** #92: a personal Jam ([chat] is empty). */
+        val personal: Boolean = false,
     )
 
     private var jam: JamRec? = null
+
+    /** #92: a friend's personal Jam, as friends see it. */
+    private class FriendJamRec(
+        val room: String,
+        val host: FeedId,
+        val title: String,
+        val track: social.hop.jam.JamQueue.Track?,
+        val playing: Boolean,
+        val listeners: List<FeedId>,
+        val canJoin: Boolean,
+        val startedMs: Long,
+    )
+
+    private val friendJams = LinkedHashMap<FeedId, FriendJamRec>()
     private val jamEnded = HashSet<String>()
     private var jamLineId = 0L
 
@@ -2113,7 +2595,69 @@ class FakeBackend(
             current = q.current, playing = q.playing, positionMs = q.positionMs, atMs = q.atMs, rev = q.rev, connected = true,
             control = j.control, controllers = j.controllers,
             canControl = social.hop.data.model.JamControl.canControl(j.control, j.controllers, me ?: "", j.host),
+            personal = j.personal,
         )
+    }
+
+    private fun friendJamViewLocked(f: FriendJamRec) = social.hop.data.model.FriendJam(
+        room = f.room, host = profileLocked(f.host), title = f.title,
+        track = f.track?.let { social.hop.data.model.JamTrack(it.id, it.videoId, it.title, it.artist, it.durationMs, profileLocked(it.addedBy)) },
+        playing = f.playing, listeners = f.listeners.map(::profileLocked), canJoin = f.canJoin,
+        joined = jam?.room == f.room, startedMs = f.startedMs, activeMs = f.startedMs,
+    )
+
+    /**
+     * Demo and tests: [host] (a friend) is in a personal Jam playing [track] with [others].
+     * Null [track] ends it.
+     */
+    fun simulateFriendJam(host: FeedId, title: String, track: social.hop.data.model.JamTrackInput?, others: List<FeedId> = emptyList(), canJoin: Boolean = true) {
+        synchronized(lock) {
+            if (track == null) friendJams.remove(host)
+            else friendJams[host] = FriendJamRec(
+                room = FakeIds.base32(FakeIds.sha256("friendjam:$host:${clock()}")).take(32), host = host, title = title,
+                track = social.hop.jam.JamQueue.Track(0, track.videoId, track.title, track.artist, track.durationMs, host),
+                playing = true, listeners = listOf(host) + others, canJoin = canJoin, startedMs = clock(),
+            )
+        }
+        emit(HopEvent.FriendsJamsChanged)
+    }
+
+    override suspend fun jamStartPersonal(title: String, friendsCanJoin: Boolean, showToFriends: Boolean): social.hop.data.model.Jam {
+        val view = io {
+            if (jam != null) throw HopException.Invalid("You're already in a Jam")
+            val m = requireMe()
+            val clean = title.trim().replace(Regex("\\s+"), " ").take(social.hop.data.model.JamLimits.TITLE_MAX_CHARS).ifEmpty { "Jam" }
+            val room = FakeIds.base32(FakeIds.sha256("jam:${++chatSeq}:${clock()}")).take(32)
+            jam = JamRec(room, "", clean, m, mutableListOf(m), personal = true)
+            jamViewLocked(jam!!)
+        }
+        emit(HopEvent.JamChanged(view))
+        return view
+    }
+
+    override fun liveJams() = social.hop.jam.LiveJams.flow(this, clock, tick = false)
+    override val personalJams: Boolean get() = true
+
+    override suspend fun friendsJams(): List<social.hop.data.model.FriendJam> = io {
+        val m = me ?: return@io emptyList()
+        friendJams.values.filter { isFriendLocked(m, it.host) && it.host !in blocked }.map(::friendJamViewLocked).reversed()
+    }
+
+    override suspend fun jamJoinFriend(host: FeedId): social.hop.data.model.Jam {
+        val view = io {
+            val m = requireMe()
+            if (!isFriendLocked(m, host)) throw HopException.Invalid("Only their friends can join their Jams")
+            val f = friendJams[host] ?: throw HopException.Invalid("This Jam has ended")
+            if (!f.canJoin) throw HopException.Invalid("They haven't let friends join this Jam")
+            jam?.let { if (it.room == f.room) return@io jamViewLocked(it) else throw HopException.Invalid("Leave your Jam first") }
+            val q = f.track?.let { social.hop.jam.JamQueue(tracks = listOf(it), current = it.id, playing = f.playing, atMs = clock(), nextId = 1) }
+                ?: social.hop.jam.JamQueue()
+            jam = JamRec(f.room, "", f.title, f.host, (f.listeners + m).distinct().toMutableList(), queue = q, personal = true)
+            jamViewLocked(jam!!)
+        }
+        emit(HopEvent.JamChanged(view))
+        emit(HopEvent.FriendsJamsChanged)
+        return view
     }
 
     private fun emitJamLocked() {
@@ -2126,18 +2670,18 @@ class FakeBackend(
 
     override suspend fun jamStart(chat: String, title: String): social.hop.data.model.Jam {
         val view = io {
-            requireChatMemberLocked(chat)
+            if (chat.isNotEmpty()) requireChatMemberLocked(chat) // profile (#97): "" is a personal Jam (#92)
             if (jam != null) throw HopException.Invalid("You're already in a Jam")
             val m = requireMe()
             val clean = title.trim().replace(Regex("\\s+"), " ").take(social.hop.data.model.JamLimits.TITLE_MAX_CHARS).ifEmpty { "Jam" }
             val room = FakeIds.base32(FakeIds.sha256("jam:${++chatSeq}:${clock()}")).take(32)
-            addChatEntryLocked(chat, m, social.hop.data.ChatResolver.Body.JamInvite(room, clean, m))
+            if (chat.isNotEmpty()) addChatEntryLocked(chat, m, social.hop.data.ChatResolver.Body.JamInvite(room, clean, m))
             jam = JamRec(room, chat, clean, m, mutableListOf(m))
             jamViewLocked(jam!!)
         }
-        emitChat(chat)
+        if (chat.isNotEmpty()) emitChat(chat)
         emit(HopEvent.JamChanged(view))
-        if (simulateActivity) {
+        if (simulateActivity && chat.isNotEmpty()) {
             scope.launch {
                 delay(2_500)
                 synchronized(lock) {
@@ -2232,12 +2776,12 @@ class FakeBackend(
             val over = j.host == m && (endForEveryone || j.members.none { it != m })
             if (over) {
                 jamEnded += j.room
-                addChatEntryLocked(j.chat, m, social.hop.data.ChatResolver.Body.JamEnded(j.room))
+                if (!j.personal) addChatEntryLocked(j.chat, m, social.hop.data.ChatResolver.Body.JamEnded(j.room))
             }
             HopEvent.JamEnded(j.room, j.chat, if (over && endForEveryone) "ended" else "left") to j.chat
         } ?: return
         emit(ended.first)
-        emitChat(ended.second)
+        if (ended.second.isNotEmpty()) emitChat(ended.second) else emit(HopEvent.FriendsJamsChanged)
     }
 
     override suspend fun jamSetControl(mode: social.hop.data.model.JamControlMode) {
@@ -2359,8 +2903,10 @@ class FakeBackend(
     private var lastMyKarma: Long? = null
 
     init {
-        // Like the core, tell the app when my karma moves.
-        scope.launch {
+        // Like the core, tell the app when my karma moves. Runs on [dispatcher] (the test's own in
+        // tests), not the activity dispatcher: a watcher left on Dispatchers.Default outlives each
+        // test and wakes view models after Dispatchers.Main was reset, failing a later test.
+        scope.launch(dispatcher) {
             _events.collect { e ->
                 if (e is HopEvent.TimelineChanged || e is HopEvent.NotificationsChanged || e is HopEvent.ProfilesChanged) {
                     val change = synchronized(lock) {

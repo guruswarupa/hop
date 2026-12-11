@@ -35,6 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -43,6 +45,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -82,6 +85,19 @@ data class DiscoverState(
     val me: Profile? = null,
     val networkSize: Int = 0,
     val suggestions: List<Suggestion> = emptyList(),
+    // profile (#97): around you.
+    val live: List<LiveCall> = emptyList(),
+    /** Jams I can join: in my groups, and friends' personal Jams. */
+    val jams: List<social.hop.data.model.LiveJam> = emptyList(),
+    val friends: Int = 0,
+    /** People put away from "People you may know" this session. */
+    val dismissed: Set<String> = emptySet(),
+    val online: List<Profile> = emptyList(),
+    val popular: List<PopularPost> = emptyList(),
+    val photos: List<Post> = emptyList(),
+    val groups: List<social.hop.data.PublicGroup> = emptyList(),
+    val links: List<SharedLink> = emptyList(),
+    val now: Long = 0,
     val loading: Boolean = true,
     val refreshing: Boolean = false,
     val error: String? = null,
@@ -91,7 +107,14 @@ data class DiscoverState(
 )
 
 @OptIn(FlowPreview::class)
-class DiscoverViewModel(container: AppContainer, initialQuery: String?) : PostListViewModel(container) {
+class DiscoverViewModel(
+    container: AppContainer,
+    initialQuery: String?,
+    /** profile (#97): group calls running that I'm not in. */
+    private val liveCalls: kotlinx.coroutines.flow.Flow<List<social.hop.call.OngoingGroupCall>> = container.calls.ongoingCalls,
+    /** profile (#97): Jams I can join (the Jam lane provides them). */
+    private val liveJams: kotlinx.coroutines.flow.Flow<List<social.hop.data.model.LiveJam>> = container.backend.liveJams(),
+) : PostListViewModel(container) {
     private val _state = MutableStateFlow(DiscoverState(query = initialQuery.orEmpty()))
     val state = _state.asStateFlow()
     private val queries = MutableStateFlow(initialQuery.orEmpty())
@@ -100,17 +123,32 @@ class DiscoverViewModel(container: AppContainer, initialQuery: String?) : PostLi
 
     override fun updateLocal(id: String, transform: (Post) -> Post) {
         _state.update { s ->
-            s.copy(results = s.results?.let { r -> r.copy(posts = r.posts.map { if (it.id == id) transform(it) else it }) })
+            s.copy(
+                results = s.results?.let { r -> r.copy(posts = r.posts.map { if (it.id == id) transform(it) else it }) },
+                popular = s.popular.map { if (it.post.id == id) it.copy(post = transform(it.post)) else it },
+            )
         }
     }
 
     init {
         load()
+        // profile (#97): calls in my groups, named by their group.
+        viewModelScope.launch {
+            liveCalls.collect { calls ->
+                val names = if (calls.isEmpty()) emptyMap() else runCatching { backend.groups() }.getOrDefault(emptyList()).associate { it.id to it.name }
+                _state.update { s -> s.copy(live = calls.mapNotNull { c -> names[c.groupId]?.let { LiveCall(c, it) } }) }
+            }
+        }
+        viewModelScope.launch {
+            liveJams.catch { emit(emptyList()) }.collect { j -> _state.update { it.copy(jams = j) } }
+        }
         viewModelScope.launch {
             queries.debounce(220).distinctUntilChanged().collect { q -> search(q) }
         }
         viewModelScope.launch {
-            backend.events.filter { it is HopEvent.TimelineChanged || it is HopEvent.ProfilesChanged }.collect { load(silent = true) }
+            backend.events.filter { it is HopEvent.TimelineChanged || it is HopEvent.ProfilesChanged || it is HopEvent.GroupsChanged || it is HopEvent.StatusChanged }
+                .debounce(400)
+                .collect { load(silent = true) }
         }
     }
 
@@ -126,10 +164,31 @@ class DiscoverViewModel(container: AppContainer, initialQuery: String?) : PostLi
                     Suggestion(p, via)
                 }
                 val status = runCatching { backend.status() }.getOrNull()
-                Triple(me, people, status?.let { (it.feeds - me.followingCount - 1).coerceAtLeast(0) } ?: people.size)
-            }.onSuccess { (me, people, network) ->
+                // profile (#97): around you. Each part on its own: one failing leaves the rest.
+                val now = container.clock()
+                val network = runCatching { backend.networkTimeline(120) }.getOrDefault(emptyList())
+                val friendsPosts = runCatching { backend.friendsTimeline(120) }.getOrDefault(emptyList())
+                val friendCount = runCatching { backend.friendsCount(me.feed) ?: backend.friends(me.feed).size }.getOrDefault(0)
+                val around = DiscoverState(
+                    friends = friendCount,
+                    online = runCatching { backend.friendsOnline() }.getOrDefault(emptyList()),
+                    popular = runCatching { backend.popularWithFriends(3) }.getOrDefault(emptyList()),
+                    photos = AroundYou.networkPhotos(friendsPosts + network),
+                    groups = runCatching { backend.publicGroups(8) }.getOrDefault(emptyList()),
+                    links = AroundYou.sharedLinks(friendsPosts, now),
+                    now = now,
+                )
+                Triple(me, people, status?.let { (it.feeds - me.followingCount - 1).coerceAtLeast(0) } ?: people.size) to around
+            }.onSuccess { (base, around) ->
+                val (me, people, network) = base
                 if (refreshing) kotlinx.coroutines.delay((650 - (System.currentTimeMillis() - t0)).coerceAtLeast(0))
-                _state.update { it.copy(me = me, suggestions = people, networkSize = network, loading = false, refreshing = false, error = null) }
+                _state.update {
+                    it.copy(
+                        me = me, suggestions = people, networkSize = network, loading = false, refreshing = false, error = null,
+                        online = around.online, popular = around.popular, photos = around.photos, groups = around.groups,
+                        links = around.links, now = around.now, friends = around.friends,
+                    )
+                }
             }.onFailure { e ->
                 _state.update { it.copy(loading = false, refreshing = false, error = if (silent) it.error else e.friendly()) }
             }
@@ -151,6 +210,25 @@ class DiscoverViewModel(container: AppContainer, initialQuery: String?) : PostLi
             .onFailure { e -> _state.update { it.copy(searching = false) }; container.toast(e.friendly()) }
     }
 
+    /** profile (#97): join or ask to join a public group from Discover. */
+    fun joinGroup(g: social.hop.data.PublicGroup) = viewModelScope.launch {
+        runCatching { backend.joinGroupByLink(g.code) }
+            .onSuccess { st ->
+                _state.update { s -> s.copy(groups = s.groups.map { if (it.groupId == g.groupId) it.copy(state = st) else it }) }
+                container.toast(if (st == social.hop.data.GroupJoinState.Member) "You're in ${g.name}" else "Asked to join ${g.name}")
+            }
+            .onFailure { e -> container.toast(e.friendly()) }
+    }
+
+    /** profile (#97): joins a Jam from Live now, or opens it when I'm already in. */
+    fun joinJam(j: social.hop.data.model.LiveJam) {
+        val m = container.jam
+        if (m.jam.value?.room == j.id) m.expanded.value = true else m.join(j.chatId, j.inviteId)
+    }
+
+    /** profile (#97): puts a suggestion away for this session. */
+    fun dismiss(p: Profile) = _state.update { it.copy(dismissed = it.dismissed + p.feed) }
+
     fun follow(p: Profile) = viewModelScope.toggleFollow(container, p) { f ->
         _state.update { s ->
             s.copy(
@@ -168,83 +246,211 @@ fun DiscoverScreen(initialQuery: String? = null, showBack: Boolean = false) {
     val nav = LocalNavigator.current
     val actions = rememberPostActions(vm)
     val c = HopTheme.colors
+    val joinCall = social.hop.ui.call.rememberGroupCallJoiner() // profile (#97)
+    // profile (#97): search sits behind an icon in the header; a query (or the full-screen search) keeps it open.
+    var searchOpen by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(showBack || !initialQuery.isNullOrBlank()) }
+    // A tapped photo opens the photos as a feed, starting there.
+    var feedAt by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val feedFrom = feedAt
+    if (feedFrom != null) {
+        social.hop.ui.profile.ProfileMediaFeed(
+            title = "Photos from your network",
+            state = social.hop.ui.common.PagedState(items = state.photos, loading = false, endReached = true),
+            startKey = feedFrom,
+            actions = actions,
+            onBack = { feedAt = null },
+            onRefresh = { vm.load(refreshing = true) },
+            onLoadMore = {},
+            onRetry = { vm.load() },
+        )
+        return
+    }
 
     Column(Modifier.fillMaxSize().background(c.background)) {
         Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
-            Row(Modifier.fillMaxWidth().padding(start = if (showBack) 4.dp else Space.page, end = Space.page, top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (showBack) HopIconButton(HopIcons.Back, "Back", nav::back)
-                SearchField(state.query, vm::onQuery, Modifier.weight(1f))
+            if (searchOpen) {
+                Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = Space.page, top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    HopIconButton(HopIcons.Back, if (showBack) "Back" else "Close search", {
+                        if (showBack) nav.back() else { vm.onQuery(""); searchOpen = false }
+                    })
+                    SearchField(state.query, vm::onQuery, Modifier.weight(1f), autoFocus = !showBack && state.query.isEmpty())
+                }
+                Hairline()
+            } else {
+                AroundYouHeader(
+                    me = state.me,
+                    friends = state.friends,
+                    online = state.online.size,
+                    onSearch = { searchOpen = true },
+                    onMe = { state.me?.let { nav.profile(it.feed) } },
+                )
             }
-            Hairline()
         }
         val results = state.results
         // On the Explore tab (not the full-screen search) a sideways swipe moves to the next tab.
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().then(if (showBack) Modifier else Modifier.tabSwipe(Routes.DISCOVER))) {
         when {
             state.query.isNotBlank() -> SearchResultsList(state, results, actions, onPerson = { nav.profile(it.feed) }, onFollow = vm::follow)
+            searchOpen -> EmptyState("Search around you", "People and posts within two hops of you: what your phone already holds.")
             state.loading -> CenteredLoader()
             state.error != null -> ErrorState(state.error!!, onRetry = { vm.load() })
-            else -> HopRefreshBox(refreshing = state.refreshing, onRefresh = { vm.load(refreshing = true) }) {
-                LazyColumn(Modifier.fillMaxSize().testTag("discover-list")) {
-                    state.me?.let { me ->
-                        item("reach") {
-                            Column(Modifier.padding(horizontal = Space.page, vertical = Space.l)) {
-                                Text("Your reach", style = HopTheme.type.title, color = c.text)
-                                Text(
-                                    "Hop carries posts two hops: to your friends, and on to their friends. Nothing goes further, and no server sees it.",
-                                    style = HopTheme.type.callout, color = c.secondary, modifier = Modifier.padding(top = 4.dp, bottom = Space.l),
-                                )
-                                Box(Modifier.fillMaxWidth().border(1.dp, c.hairline, RoundedCornerShape(16.dp)).padding(Space.l)) {
-                                    ReachDiagram(me.avatarSeed, me.followingCount, state.networkSize, diagramSize = 104.dp)
-                                }
-                            }
-                        }
-                    }
-                    item("people-header") {
-                        Row(
-                            Modifier.padding(horizontal = Space.page).padding(top = Space.l, bottom = Space.xs),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("People you may know", style = HopTheme.type.title, color = c.text)
-                                Text("Friends of your friends, most connected first.", style = HopTheme.type.callout, color = c.secondary, modifier = Modifier.padding(top = 2.dp))
-                            }
-                            Spacer(Modifier.width(Space.s))
-                            // graph: the same people as a map around you.
-                            PillButton(
-                                "Graph",
-                                onClick = { nav.go(GraphRoutes.PEOPLE_GRAPH) },
-                                style = ButtonStyle.Outline,
-                                small = true,
-                                leading = HopIcons.People,
-                                modifier = Modifier.testTag("open-people-graph"),
-                            )
-                        }
-                    }
-                    if (state.suggestions.isEmpty()) {
-                        item("none") {
-                            EmptyState(
-                                "No one new nearby",
-                                "When your friends make friends, they show up here.",
-                                action = "Invite a friend",
-                                onAction = { nav.go(social.hop.ui.Routes.INVITE) },
-                            )
-                        }
-                    }
-                    items(state.suggestions, key = { it.person.feed }) { s ->
-                        PersonRow(
-                            s.person,
-                            onClick = { nav.profile(s.person.feed) },
-                            onFollow = { vm.follow(s.person) },
-                            context = viaLine(s.via),
-                            modifier = Modifier.animateItem(),
-                        )
-                    }
-                    item("end") { Spacer(Modifier.height(32.dp)) }
-                }
+            else -> MascotRefreshBox(refreshing = state.refreshing, onRefresh = { vm.load(refreshing = true) }) {
+                AroundYouList(
+                    state = state,
+                    actions = actions,
+                    onJoinCall = { joinCall(it.call) },
+                    onJoinJam = vm::joinJam,
+                    onJoinGroup = vm::joinGroup,
+                    onFollow = vm::follow,
+                    onDismiss = vm::dismiss,
+                    onPhoto = { feedAt = it.rowKey },
+                )
             }
         }
         }
+    }
+}
+
+/** profile (#97): the page itself. Every section hides when it has nothing, so there are never empty headings. */
+@Composable
+private fun AroundYouList(
+    state: DiscoverState,
+    actions: social.hop.ui.components.PostActions,
+    onJoinCall: (LiveCall) -> Unit,
+    onJoinJam: (social.hop.data.model.LiveJam) -> Unit,
+    onJoinGroup: (social.hop.data.PublicGroup) -> Unit,
+    onFollow: (Profile) -> Unit,
+    onDismiss: (Profile) -> Unit,
+    onPhoto: (Post) -> Unit,
+) {
+    val nav = LocalNavigator.current
+    val people = state.suggestions.filter { it.person.feed !in state.dismissed }.take(10)
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val live = LiveNow.items(state.live, state.jams, state.me?.feed)
+    val alsoOnline = LiveNow.stillOnline(state.online, live)
+    var jamSheet by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    var jamChat by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    if (jamSheet) StartJamSheet(onDismiss = { jamSheet = false }, onChat = { jamSheet = false; jamChat = it })
+    jamChat?.let { chat -> social.hop.ui.jam.JamStartSheet(chat) { jamChat = null } }
+    val sections = listOf(
+        live.isNotEmpty() || alsoOnline.isNotEmpty(), state.popular.isNotEmpty(), people.isNotEmpty(),
+        state.photos.isNotEmpty(), state.groups.isNotEmpty(), state.links.isNotEmpty(),
+    ).count { it }
+    var step = 0
+    LazyColumn(Modifier.fillMaxSize().testTag("discover-list"), state = list) {
+        if (AroundYou.isSparse(state.friends, sections)) { // the mascot welcome, for a page with little on it
+            item("looking-around") {
+                LookingAround(
+                    onInvite = { nav.go(Routes.INVITE) },
+                    onJoinGroup = {
+                        if (state.groups.isNotEmpty()) scope.launch { list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) }
+                        else nav.go(Routes.joinGroup(""))
+                    },
+                )
+            }
+        }
+        val sparse = AroundYou.isSparse(state.friends, sections)
+        if (live.isNotEmpty() || alsoOnline.isNotEmpty() || !sparse) {
+            val n = step++
+            item("live-title") {
+                AroundTitle("Live now", LiveNowCopy.subtitle(live.size, alsoOnline.size).takeIf { live.isNotEmpty() }, Modifier.entrance(n)) {
+                    if (live.isNotEmpty()) StartJamButton({ jamSheet = true })
+                }
+            }
+            item("live") {
+                Box(Modifier.entrance(n)) {
+                    if (live.isEmpty()) {
+                        LiveEmpty(onStartJam = { jamSheet = true })
+                    } else {
+                        LiveCarousel(
+                            live,
+                            onOpen = { item ->
+                                when (item) {
+                                    is LiveItem.Call -> nav.go(Routes.group(item.live.call.groupId))
+                                    is LiveItem.Jam ->
+                                        if (item.jam.kind == social.hop.data.model.LiveJamKind.Group) nav.go(Routes.group(item.jam.chatId))
+                                        else nav.profile(item.jam.host.feed)
+                                }
+                            },
+                            onJoin = { item ->
+                                when (item) {
+                                    is LiveItem.Call -> onJoinCall(item.live)
+                                    is LiveItem.Jam -> onJoinJam(item.jam)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+            if (alsoOnline.isNotEmpty()) item("online") { Box(Modifier.entrance(n)) { OnlineStrip(alsoOnline) { nav.profile(it.feed) } } }
+        }
+        if (state.popular.isNotEmpty()) {
+            val n = step++
+            item("popular-title") { AroundTitle("Popular with your friends", "What they liked and reposted this week.", Modifier.entrance(n)) }
+            state.popular.forEachIndexed { i, p ->
+                item("pop-" + p.post.id) {
+                    Box(Modifier.entrance(n).animateItem()) {
+                        if (i == 0) FeaturedPopular(p) { PostRow(p.post, actions, divider = false) }
+                        else Column { PopularWhy(p); PostRow(p.post, actions) }
+                    }
+                }
+            }
+        }
+        if (people.isNotEmpty()) {
+            val n = step++
+            item("people-header") { AroundTitle("People you may know", "Friends of your friends. Swipe a card up to put it away.", Modifier.entrance(n)) }
+            item("people") {
+                Box(Modifier.entrance(n)) {
+                    PeopleCarousel(people, onPerson = { nav.profile(it.feed) }, onAdd = onFollow, onDismiss = onDismiss)
+                }
+            }
+        }
+        if (state.photos.isNotEmpty()) {
+            val n = step++
+            item("photos-title") { AroundTitle("Photos from your network", "Shared lately by friends and their friends.", Modifier.entrance(n)) }
+            item("photos") { Box(Modifier.entrance(n)) { PhotoMosaic(state.photos, onPhoto) } }
+        }
+        if (state.links.isNotEmpty()) {
+            val n = step++
+            item("links-title") { AroundTitle("What friends are sharing", "Links from their posts this week.", Modifier.entrance(n)) }
+            items(state.links, key = { "link-" + it.post.id }) { l ->
+                Box(Modifier.entrance(n)) { SharedLinkRow(l, state.now) { actions.open(l.post) } }
+            }
+        }
+        if (state.groups.isNotEmpty()) {
+            val n = step++
+            item("groups-title") { AroundTitle("Public groups", "Run by people around you. Ask, or join straight away.", Modifier.entrance(n)) }
+            items(state.groups, key = { "grp-" + it.groupId }) { g ->
+                Box(Modifier.entrance(n)) {
+                    PublicGroupCard(
+                        g,
+                        onOpen = {
+                            if (g.state == social.hop.data.GroupJoinState.Member) nav.go(Routes.group(g.groupId))
+                            else nav.go(Routes.joinGroup(g.code))
+                        },
+                        onJoin = { onJoinGroup(g) },
+                    )
+                }
+            }
+        }
+        if (state.friends > 0) {
+            val n = step++
+            item("graph-title") {
+                AroundTitle("Your graph", "Everyone within two hops of you.", Modifier.entrance(n)) {
+                    PillButton(
+                        "Full screen",
+                        onClick = { nav.go(GraphRoutes.PEOPLE_GRAPH) },
+                        style = ButtonStyle.Outline,
+                        small = true,
+                        leading = HopIcons.People,
+                        modifier = Modifier.testTag("open-people-graph"),
+                    )
+                }
+            }
+            item("graph") { DriftingGraph(Modifier.entrance(n).fillMaxWidth().height(460.dp).testTag("discover-graph")) }
+        }
+        item("end") { Spacer(Modifier.height(96.dp)) }
     }
 }
 
@@ -256,9 +462,11 @@ private fun viaLine(via: List<Profile>): String? = when (via.size) {
 }
 
 @Composable
-private fun SearchField(value: String, onValue: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun SearchField(value: String, onValue: (String) -> Unit, modifier: Modifier = Modifier, autoFocus: Boolean = false) {
     val c = HopTheme.colors
     val focus = LocalFocusManager.current
+    val requester = remember { androidx.compose.ui.focus.FocusRequester() }
+    if (autoFocus) androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
     Row(
         modifier
             .height(40.dp)
@@ -278,7 +486,7 @@ private fun SearchField(value: String, onValue: (String) -> Unit, modifier: Modi
                 cursorBrush = SolidColor(c.accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-                modifier = Modifier.fillMaxWidth().testTag("search-field"),
+                modifier = Modifier.fillMaxWidth().focusRequester(requester).testTag("search-field"),
             )
         }
         if (value.isNotEmpty()) {
@@ -330,8 +538,8 @@ private fun SearchResultsList(
 private fun SectionLabel(text: String) {
     Text(
         text,
-        style = HopTheme.type.headline,
-        color = HopTheme.colors.text,
-        modifier = Modifier.padding(start = Space.page, end = Space.page, top = Space.l, bottom = Space.xs),
+        style = HopTheme.type.section,
+        color = HopTheme.colors.secondary,
+        modifier = Modifier.padding(start = Space.page, end = Space.page, top = Space.xl, bottom = Space.s),
     )
 }

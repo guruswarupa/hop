@@ -1,5 +1,6 @@
 package social.hop.ui
 
+import social.hop.ui.messages.nudgeShake
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -79,6 +80,8 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import androidx.compose.ui.zIndex
+import androidx.compose.foundation.layout.statusBarsPadding
 import social.hop.AppContainer
 import social.hop.data.model.HopEvent
 import social.hop.data.model.Profile
@@ -106,6 +109,7 @@ import social.hop.ui.profile.ProfileScreen
 import social.hop.ui.settings.EditProfileScreen
 import social.hop.ui.settings.SettingsScreen
 import social.hop.ui.theme.HopTheme
+import social.hop.ui.theme.Motion
 import social.hop.util.rememberHaptics
 
 data class RootState(
@@ -248,7 +252,8 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
     val jamExpanded by container.jam.expanded.collectAsStateWithLifecycle()
     val jamBarOffTabs = jamNow != null && !jamExpanded && route !in Routes.tabs
     Box(Modifier.fillMaxSize().background(c.background).semantics { testTagsAsResourceId = true }) {
-        Column(Modifier.fillMaxSize()) {
+        ConsentInterstitial(Modifier.zIndex(10f), onOnboarding = route == Routes.ONBOARDING || route == Routes.SPLASH)
+        Column(Modifier.fillMaxSize().nudgeShake()) { // chat lane (#99): a nudge shakes the screen
             val callBarShown = call != null && callMinimized && call?.ended == false
             AnimatedVisibility(callBarShown, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 val last = remember { mutableStateOf(call) }
@@ -262,15 +267,17 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
                     .then(if (callBarShown) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier)
                     .then(if (jamBarOffTabs) Modifier.consumeWindowInsets(WindowInsets.navigationBars.union(WindowInsets.ime)) else Modifier),
             ) {
+                val reduced = HopTheme.reducedMotion
                 CompositionLocalProvider(LocalSharedScope provides this) {
                     NavHost(
                         navController = nav.controller,
                         startDestination = Routes.SPLASH,
                         modifier = Modifier.fillMaxSize(),
-                        enterTransition = { enter(this) },
-                        exitTransition = { exit(this) },
-                        popEnterTransition = { popEnter(this) },
-                        popExitTransition = { popExit(this) },
+                        // Reduced motion: screens swap with a short fade instead of sliding.
+                        enterTransition = { if (reduced) reducedEnter(this) else enter(this) },
+                        exitTransition = { if (reduced) reducedExit(this) else exit(this) },
+                        popEnterTransition = { if (reduced) reducedEnter(this) else popEnter(this) },
+                        popExitTransition = { if (reduced) reducedExit(this) else popExit(this) },
                     ) { graph() }
                 }
             }
@@ -286,8 +293,8 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
         }
         AnimatedVisibility(
             visible = viewer != null,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(180)),
+            enter = fadeIn(tween(Motion.MEDIUM)),
+            exit = fadeOut(tween(Motion.MEDIUM)),
         ) {
             // Keep the last request while fading out.
             val last = remember { mutableStateOf(viewer) }
@@ -296,8 +303,8 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
         }
         AnimatedVisibility(
             visible = call != null && !callMinimized,
-            enter = fadeIn(tween(220)) + androidx.compose.animation.slideInVertically(tween(260)) { it / 12 },
-            exit = fadeOut(tween(220)),
+            enter = if (HopTheme.reducedMotion) fadeIn(tween(Motion.FAST)) else fadeIn(tween(Motion.MEDIUM)) + androidx.compose.animation.slideInVertically(tween(Motion.MEDIUM)) { it / 12 },
+            exit = fadeOut(tween(Motion.MEDIUM)),
         ) {
             val last = remember { mutableStateOf(call) }
             if (call != null) last.value = call
@@ -305,6 +312,7 @@ private fun RootContent(container: AppContainer, nav: Navigator, deepLink: Strin
         }
         social.hop.ui.karma.KarmaCelebrationHost(container.karma, Modifier.align(Alignment.TopCenter))
         social.hop.ui.jam.JamOverlay() // jam
+        social.hop.ui.messages.NudgePopupHost(Modifier.align(Alignment.TopCenter)) // chat lane (#99)
         SnackbarHost(
             snackbar,
             Modifier
@@ -364,18 +372,30 @@ private fun NavGraphBuilder.graph() {
     }
     screen(social.hop.ui.settings.SettingsRoutes.CONTRIBUTORS) { social.hop.ui.settings.ContributorsScreen() } // settings
     screen(social.hop.ui.settings.SettingsRoutes.DELETE_ACCOUNT) { social.hop.ui.settings.DeleteAccountScreen() } // account
+    if (social.hop.BuildConfig.DEBUG) { // mascot
+        screen(social.hop.ui.settings.SettingsRoutes.MASCOT_GALLERY) { social.hop.ui.mascot.MascotGalleryScreen(onBack = LocalNavigator.current::back) }
+    }
+    screen(social.hop.ui.settings.SettingsRoutes.CONSENT) { social.hop.ui.onboarding.ConsentSettingsScreen(onBack = LocalNavigator.current::back) }
     screen(Routes.EDIT_PROFILE) { EditProfileScreen() }
+    screen(social.hop.ui.profile.ProfileRoutes.ALBUMS) { social.hop.ui.profile.AlbumsScreen() } // profile
+    screen(social.hop.ui.profile.ProfileRoutes.ARCHIVE) { social.hop.ui.profile.ArchiveScreen() } // profile
+    screen(social.hop.ui.profile.ProfileRoutes.LINKS) { social.hop.ui.profile.LinksEditScreen() } // profile
     // The profile's "Share media": the composer, already in Media mode.
     screen(Routes.NEW_PHOTO) { ComposeScreen(replyTo = null, quote = null, draft = null, startInMedia = true) }
     screen(Routes.NEW_MESSAGE) { NewMessageScreen() }
     screen(Routes.GUIDELINES) { GuidelinesScreen() }
     screen(Routes.BACKUP_WORDS) { social.hop.ui.backup.BackupWordsScreen() }
     screen(Routes.STORAGE) { social.hop.ui.settings.StorageScreen() }
+    screen(Routes.MONEY) { social.hop.ui.money.MoneyScreen() } // money lane (#95)
     screen(Routes.NEW_GROUP) { social.hop.ui.messages.NewGroupScreen() }
     screen(Routes.GROUP, listOf(navArgument("id") { type = NavType.StringType })) { social.hop.ui.messages.GroupChatScreen(it.arguments!!.getString("id")!!) }
     screen(Routes.GROUP_INFO, listOf(navArgument("id") { type = NavType.StringType })) { social.hop.ui.messages.GroupInfoScreen(it.arguments!!.getString("id")!!) }
     screen(Routes.GROUP_ADD, listOf(navArgument("id") { type = NavType.StringType })) { social.hop.ui.messages.GroupAddScreen(it.arguments!!.getString("id")!!) }
+    // profile (#68)
+    screen(Routes.GROUP_INVITE, listOf(navArgument("id") { type = NavType.StringType })) { social.hop.ui.groups.GroupInviteScreen(it.arguments!!.getString("id")!!) }
+    screen(Routes.JOIN_GROUP, listOf(navArgument("code") { type = NavType.StringType; defaultValue = "" })) { social.hop.ui.groups.JoinGroupScreen(it.arguments!!.getString("code").orEmpty()) }
     // chat
+    screen(Routes.CHAT_INFO, listOf(navArgument("feed") { type = NavType.StringType })) { social.hop.ui.messages.info.ChatInfoScreen(it.arguments!!.getString("feed")!!) } // chat
     screen(Routes.SHARE_TO_CHAT, listOf(navArgument("post") { type = NavType.StringType })) { social.hop.ui.messages.ShareToChatScreen(it.arguments!!.getString("post")!!) }
     screen(Routes.FORWARD, listOf(navArgument("chat") { type = NavType.StringType }, navArgument("id") { type = NavType.StringType })) {
         social.hop.ui.messages.ForwardScreen(it.arguments!!.getString("chat")!!, it.arguments!!.getString("id")!!)
@@ -409,18 +429,24 @@ private fun NavGraphBuilder.screen(
     }
 }
 
-private val DURATION = 320
+private val DURATION = Motion.SLOW
 
 private fun isTab(e: NavBackStackEntry) = e.destination.route in Routes.tabs
 private fun isCompose(e: NavBackStackEntry) = e.destination.route == Routes.COMPOSE || e.destination.route == Routes.NEW_PHOTO
+
+private fun reducedEnter(s: AnimatedContentTransitionScope<NavBackStackEntry>): EnterTransition =
+    if (isTab(s.targetState) && isTab(s.initialState)) EnterTransition.None else fadeIn(tween(Motion.FAST))
+
+private fun reducedExit(s: AnimatedContentTransitionScope<NavBackStackEntry>): ExitTransition =
+    if (isTab(s.targetState) && isTab(s.initialState)) ExitTransition.None else fadeOut(tween(Motion.FAST))
 
 private fun enter(s: AnimatedContentTransitionScope<NavBackStackEntry>): EnterTransition = when {
     // Between tabs (a tap on the bar, or a sideways swipe) nothing animates: a cross-fade builds and draws both
     // screens at once under a changing transparency, which a mid-range phone cannot do at 60 frames a second.
     isTab(s.targetState) && isTab(s.initialState) -> EnterTransition.None
-    isTab(s.targetState) && (s.initialState.destination.route == Routes.SPLASH || s.initialState.destination.route == Routes.ONBOARDING) -> fadeIn(tween(200))
+    isTab(s.targetState) && (s.initialState.destination.route == Routes.SPLASH || s.initialState.destination.route == Routes.ONBOARDING) -> fadeIn(tween(Motion.MEDIUM))
     isCompose(s.targetState) -> slideInVertically(tween(DURATION)) { it / 3 } + fadeIn(tween(DURATION))
-    else -> slideInHorizontally(tween(DURATION)) { it } + fadeIn(tween(120))
+    else -> slideInHorizontally(tween(DURATION)) { it } + fadeIn(tween(Motion.FAST))
 }
 
 private fun exit(s: AnimatedContentTransitionScope<NavBackStackEntry>): ExitTransition = when {
@@ -579,5 +605,26 @@ private fun BlockConfirm(p: social.hop.data.model.Profile, onDismiss: () -> Unit
         dismissButton = {
             androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel", color = c.text, style = HopTheme.type.label) }
         },
+    )
+}
+
+/**
+ * Existing users who haven't agreed to the current [social.hop.ui.onboarding.Consent.VERSION]
+ * see the consent screen once, over everything, and can't continue without agreeing.
+ */
+@Composable
+private fun ConsentInterstitial(modifier: Modifier, onOnboarding: Boolean) {
+    val container = LocalAppContainer.current
+    val settings by container.prefs.settings.collectAsStateWithLifecycle(initialValue = null)
+    val s = settings ?: return
+    if (onOnboarding || !social.hop.ui.onboarding.Consent.interstitial(s)) return
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val activity = androidx.activity.compose.LocalActivity.current
+    androidx.activity.compose.BackHandler { activity?.finish() }
+    social.hop.ui.onboarding.ConsentScreen(
+        onAgree = { scope.launch { container.prefs.setConsent(social.hop.ui.onboarding.Consent.VERSION, container.clock()) } },
+        onBack = null,
+        update = s.consentVersion > 0,
+        modifier = modifier.statusBarsPadding(),
     )
 }

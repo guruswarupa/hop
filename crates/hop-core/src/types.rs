@@ -503,6 +503,9 @@ pub enum HopEvent {
         chat: String,
         reason: String,
     },
+    /// jam (#92): a friend's personal Jam started, changed or ended: read
+    /// `friends_jams` again.
+    FriendsJamsChanged,
     /// jam: someone invited me to a Jam (ring like a call: "Aria started a Jam").
     JamInvited {
         chat: String,
@@ -516,6 +519,26 @@ pub enum HopEvent {
     Typing {
         chat: String,
         from_feed: String,
+    },
+    /// chat lane: an app record from someone else arrived in `chat` (a move, a list edit, a
+    /// nudge's kind): `target` is the message it is about.
+    ChatApp {
+        chat: String,
+        from_feed: String,
+        kind: u8,
+        target: String,
+        data: Vec<u8>,
+    },
+    /// groups (0.8): someone asked to join a group I am an admin of through
+    /// its invite link and waits for approval (`group_join_requests`).
+    GroupJoinRequested {
+        group_id: String,
+        group_name: String,
+        from: ProfileView,
+    },
+    /// money lane (#94): a file transfer changed (progress, state); see `file_transfers`.
+    FileTransfer {
+        id: String,
     },
 }
 

@@ -261,6 +261,10 @@ GroupBody  = 0 Text(String) | 1 Create { name, salt: [u8;16], members: Vec<feed>
            | 6 Promote(Vec<feed>) | 7 Demote(Vec<feed>) | 8 TransferOwnership(feed)
            | 9 SetDescription(String) | 10 SetPhoto(Option<ChatMedia>)
            | 11 SetSettings(GroupSettings) | 12 Welcome(GroupSnapshot)
+           // 13 ..= 49 are kept unused and never decode
+           // 0.8 group links and public groups (#68, #97)
+           | 50 InviteLink(token) | 51 RevokeInviteLink([u8;16])
+           | 52 JoinRequest(token) | 53 SetPublic(bool)
 GroupSettings = { members_can_add: bool, members_can_edit: bool, admins_only_send: bool }
 GroupSnapshot = { founder: feed, salt: [u8;16], name, members: Vec<feed>, owner: feed,
                   admins: Vec<feed>, description, photo: Option<ChatMedia>,
@@ -812,6 +816,145 @@ karma ("invited a friend": +15 for each such person who is also a friend, at
 most 3 a UTC day). Older versions keep it as opaque content; after an upgrade
 the store indexes the messages it kept (`reindexed_ext_joined`).
 
+## Profile records (extension variants 50 to 59)
+
+Profile content added by the profile work rides the extension envelope with
+**explicit indices** 50 to 59, kept apart from the positional `Ext` enum (so
+other additions can keep appending 12, 13, … without clashing):
+
+```
+envelope = EXT_TAG(0x02) ‖ varint(index) ‖ postcard(body)
+```
+
+That is byte for byte what postcard writes for an `Ext` variant at `index`.
+Versions that know `Ext` 0 to 11 cannot decode index 50 and up, so they keep
+the message as an opaque `Dm`: valid, stored, relayed, chain intact, shown
+nowhere. A record whose body breaks its limits is read as an opaque `Dm` too.
+`crates/hop-proto/tests/compat_profile.rs` pins this against a frozen copy of
+0.8's `Ext`, and `compat_v01.rs` checks 0.1 accepts every record with the same
+id.
+
+### Profile links (#106)
+
+```
+50 ProfileLinks { links: Vec<{ url: String, title: String }> }
+```
+
+- At most 10 links; no URL twice. `url` is 1 to 512 bytes with no spaces or
+  control characters, and its scheme (any case) is `https`, `http` (with a
+  host after `//`), `mailto` or `upi`. Anything else (`javascript:`, `data:`,
+  `file:`, `intent:`, …) makes the list invalid. `title` is at most 40
+  characters, one line, no surrounding spaces; empty means the app shows the
+  site's own label.
+- The author's **highest-seq** list wins (`profile_links.seq`); an empty list
+  clears it. Public like the rest of the profile. Apps bundle the site icons:
+  showing links fetches nothing, so nobody learns who looked at whom.
+- Older versions keep it as opaque content; after an upgrade the store indexes
+  the messages it kept (`reindexed_ext_profile_links`).
+
+### Friend keys and birthdays (#101)
+
+```
+51 FriendKeys { envelope: bytes }          // 1 ..= 12272 bytes
+52 Birthday   { epoch: u32, sealed: bytes } // 1 ..= 12272 bytes
+```
+
+**Friend keys** (`hop_proto::friend_keys`). An author keeps numbered epoch
+keys (32 random bytes each) and grants them to their friends (mutual follows,
+without blocked feeds and pubs). A grant is the group-chat envelope layout,
+version 1, with HKDF info `hop/friend-keys/1/wrap` (so it never opens as a
+group message, nor a group message as a grant); its body is
+`postcard(FriendKeyGrant { from, to: [pk], keys: [{ epoch, key }] })`, at
+most 31 recipients besides the author (always a recipient) and 1 to 128 keys.
+A reader opens a grant only if `from` is the feed it is in. The author's own
+grants tell it who holds each epoch, which survives a restore.
+
+- Before sealing a new record, the author starts a new epoch if anyone who
+  holds the current one is no longer a friend; the new key goes to current
+  friends only.
+- When friends change (and on start), each friend gets every epoch they
+  lack, so a new friend can read records sealed before.
+- A key once held can't be taken back.
+
+**Birthday.** `sealed = nonce[12] ‖ ChaCha20-Poly1305(epoch key, nonce,
+postcard(BirthdayPlain { date: Option<{ day: u8, month: u8 }> }), aad =
+"hop/birthday/1" ‖ author ‖ epoch_be)`. Only a real day of the year
+(29 February included) opens; the year is never sent. A sealed `None` stops
+sharing it. The author's **highest-seq** record wins; one whose key a phone
+lacks waits sealed and opens when a grant brings it (`birthdays.opened`).
+Apps show a birthday only for current friends.
+
+Older versions keep both as opaque content; after an upgrade the store
+indexes the messages it kept (`reindexed_ext_birthdays`).
+
+### Private profiles (#76)
+
+```
+53 ProfilePrivacy { private: bool }
+54 PrivatePhoto   { epoch: u32, sealed: bytes } // 1 ..= 12272 bytes
+```
+
+`ProfilePrivacy` is public: the author's **highest-seq** one wins, none means
+public. While it is private, the author's app shares media posts as
+`PrivatePhoto` instead of `Post` + `Photo`; text posts stay public.
+
+`sealed = nonce[12] ‖ ChaCha20-Poly1305(friend epoch key, nonce,
+postcard(PrivatePhotoPlain { text, images: [ChatMedia], quiet }), aad =
+"hop/private-photo/1" ‖ author ‖ epoch_be)`, under the same friend keys as
+birthdays. Each image is an encrypted blob exactly like a chat attachment
+(`ChatMedia`, kind image only, 1 to 4 of them, caption at most 500
+characters): its random key is only inside the sealed body, so pubs and
+friends of friends replicate the post and serve the blob, but open neither.
+Images are therefore at most 200 KiB − 16 bytes before encryption.
+
+A phone that holds the key indexes the photo as an ordinary photo post
+(`posts.private = 1`, the blob keys in `post_images.key`) and decrypts the
+image when the app reads it. One without the key keeps it in `sealed_posts`
+and opens it when a grant brings the key (a new friend gets older epochs, so
+they see earlier private photos); the author's `Delete`, `Archive` and
+`Album` messages for it are applied then. Going public again seals nothing
+new and unseals nothing. Older versions keep both as opaque content
+(`reindexed_ext_private` after an upgrade).
+
+### Group invite links (#68)
+
+```
+code      = "hopg1." ‖ base32_lower(token)        // shared as https://hop.nareshkarthigeyan.com/g#<code>
+token     = postcard(GroupLink) ‖ sig[64]
+sig       = ed25519_sign(admin, "hop/group-link/1" ‖ postcard(GroupLink))
+GroupLink = { group: [u8;16], id: [u8;16], admin: feed, admins: Vec<feed> (≤ 4, admin first),
+              name, members: u16, created_ms: i64, expires_ms: i64 (0 never),
+              max_uses: u32 (0 unlimited), approval: bool, relay_url: Option<String> }
+```
+
+A link grants nothing by itself. An admin posts `InviteLink(token)` in the
+group (it replaces the earlier link; `RevokeInviteLink(id)` turns it off).
+Someone who opens the link sends `JoinRequest(token)` in a group message
+sealed only for the admins the link names, and dials them directly. An
+admin's phone checks the token against the group's current link (same id,
+not revoked, not expired, uses left): with `approval` off it answers at once
+with the ordinary `Welcome` + `AddMembers`; with it on, an admin taps Let in.
+Links carry no IP addresses; `relay_url` is a dialing hint only.
+
+Group bodies are decoded canonically: an over-long varint or trailing bytes
+are refused, so one body has exactly one encoding.
+
+### Public groups (#97)
+
+```
+55 PublicGroup { group: [u8;16], link: Option<bytes> }  // a signed GroupLink token
+```
+
+Groups are private unless an admin sends `SetPublic(true)`. That admin's app
+then publishes `PublicGroup` with the group's current open link (and again
+whenever the link changes); `link: None` unlists it. The link must verify and
+be for `group`. Readers keep the newest listing per (author, group) and show
+a group when some listing still carries a valid, unexpired link and the lister
+is not blocked. Since listings are ordinary feed messages, they reach the
+lister's friends and friends of friends and nobody further. Older versions
+keep `PublicGroup` as opaque content (`reindexed_ext_public_groups`) and skip
+group messages with the new bodies, which they cannot decode.
+
 ## Photo archive
 
 Hides one of the author's own posts everywhere that understands it, and
@@ -992,6 +1135,135 @@ SyncHead = { current: Option<u32>, playing: bool, position_ms: u64, at_ms: i64,
   as a frozen 0.6 `State` within 0.6's limits, and that the new frames and
   `Clear` don't.
 
+## Jam without an owner phone `hop/jam/3` (0.9)
+
+From 0.9 a room has no phone that owns it (#90). Every change is a signed
+event; every member holds the room's log and folds it with the same rule, so
+all phones arrive at one room. Host and control stay as roles, and every
+phone checks them on every event.
+
+```
+Event     = { body: EventBody, sig: [u8; 64] }        // ed25519 by body.author over
+                                                       // "hop/jam-event/1" ‖ postcard(body)
+EventBody = { room: [u8; 16], author: [u8; 32], lamport: u64, ts: i64, action: Action }
+Action    = 0 Open { title, kind: RoomKind, control }  // the room's first event
+          | 1 Seed { tracks, head: Option<SeedHead> }  // opener only: a 0.8 queue carried on
+          | 2 Join { proof: [u8; 32] }     // blake3 keyed(join_key(room, token), author)
+          | 3 Leave
+          | 4 Gone { who }                 // `who` has been silent for ≥ 20 s
+          | 5 Cmd(Command)                 // the 0.7 Command enum (Add, Next, Seek, …)
+          | 6 Control(Control)             // host only
+          | 7 MakeHost { to }              // host only; `to` must be present
+          | 8 End                          // host only; final
+          | 9 Bridged { who, act }         // a 0.9 phone acting for a 0.8 member
+RoomKind  = 0 Chat | 1 Personal { friends_can_join }
+```
+
+- **Order.** Events are sorted by `(lamport, ts, author, event id)`; the event
+  id is blake3 of the encoded event. Each phone sets `lamport` one above the
+  highest it has seen. Folding the sorted log from an empty room gives the
+  room; an event that arrives out of order makes the phone fold again. The
+  log is a set (deduplicated by id), so order of arrival and duplicates make no
+  difference (`jam_room/tests.rs`, property test with 300 fixed-seed cases).
+- **Membership.** An `Open` by the founder (the invite's host) beats any
+  other; a phone that carries on a 0.8 room opens it with `Open` and `Seed`s. `Join` counts only with the right proof
+  (so only invite holders join), and nothing from someone who has not joined
+  counts. Track ids come from the adding event's id, so concurrent adds name
+  the same tracks everywhere.
+- **Host.** The designated host (the opener, or whoever `MakeHost` named) is
+  host while present. When it is not, the earliest-joined present member is,
+  computed by every phone from the same log: there is no promotion race and no
+  split. `Leave` by the designated host passes the role on for good; `Gone`
+  only stands in until the host's next event (it joins again on reconnect).
+  A `Gone` is sent by the members still hearing others, staggered by join rank
+  (20 s + 3 s × rank) so normally one phone says it.
+- **Control.** `Cmd` counts only if `Control::permits(author, cmd)` holds at
+  that point in the log (with the host as host); `Control`, `MakeHost` and
+  `End` only from the host. An unauthorised event is valid and signed but
+  changes nothing on any phone; the app does not send it in the first place.
+- **Position.** The player's position is the last play/seek anchor:
+  `position_ms + (now − at_ms)` while playing, with `at_ms` the event's `ts`
+  on the room clock (the host's clock, learnt with `Ping`/`Pong`).
+- **Size.** An encoded event is at most 10 KiB; long `Add`s and shuffles go
+  out as several events.
+
+**Links.** Members keep a full mesh of `hop/jam/3` connections (≤ 32 people),
+one bi-stream of length-prefixed postcard `Frame3`s:
+
+```
+Frame3 = 0 Hello { room, proof, have: Vec<u64> }   // first frame of the dialer
+       | 1 Hi { have: Vec<u64>, chat }             // answer
+       | 2 Refused(Refusal3)                       // 0 NoRoom | 1 BadToken | 2 Full | 3 Ended
+       | 3 Events(Vec<Event>)                      // whatever the other side lacks; new events
+       | 4 Chat(SignedChat)                        // room chat, never stored
+       | 5 Ping { t_ms } | 6 Pong { t_ms, room_ms } | 7 Bye
+```
+
+`have` lists the first 8 bytes of the event ids a phone holds; each side then
+sends what the other lacks. New events are flooded to every link once.
+Joining asks the invite's host, the chat's members and the members the relay
+says are present, at once; the first `Hi` wins. A joiner is told "ended" only
+by an `End` event, a `Refused(Ended)`, or when every member the log says is
+present (or, with no log, the invite's host) answers it is not in the room;
+a phone that does not answer never ends a Jam (#83).
+
+**Relay through feeds.** Each phone posts its own new events to its feed,
+batched every 1.5 s, as `Content::JamRelay` (ContentKind 80):
+
+```
+JamRelay  = { tag: [u8; 16], sealed: Vec<u8> }    // ext index 80
+key       = blake3 derive_key("hop/jam/relay-key/1", room ‖ token)
+tag       = blake3 derive_key("hop/jam/relay-tag/1", room ‖ token)[..16]
+sealed    = nonce(12) ‖ ChaCha20-Poly1305(key, aad "hop/jam-relay/1" ‖ tag,
+                                         postcard(Vec<encoded Event>))
+```
+
+Pubs store and pass these on like any record without reading them; members
+read them by tag when joining (last 24 hours, ≤ 600 records per author) and
+take new ones while in the room. So a late joiner or rejoiner gets the room
+from any member or from the pub. `JamRelay` is never shown in a timeline.
+
+**Personal Jams (#92).** A Jam not tied to a chat (`RoomKind::Personal`) is
+announced to the opener's friends as `Content::JamLive` (ContentKind 81):
+
+```
+JamLive  = { sealed: Vec<u8> }                       // ext index 81
+sealed   = 1 ‖ eph_pub(32) ‖ n(1) ‖ slot[48]·n ‖ nonce(12)
+           ‖ ChaCha20-Poly1305(content_key, nonce, postcard(LiveBody), aad = header)
+LiveBody = { room, host, title, started_ms, relay_key, relay_tag,
+             token: Option<[u8; 16]> }               // None: friends can't join
+```
+
+The envelope is the group-chat layout with its own HKDF info
+("hop/jam-live/1/wrap"), sealed to at most 31 friends and the author per record
+(more friends: more records). A reader opens the newest announcement of each
+friend (last 12 hours), folds the room's `JamRelay` records from the host's,
+its own and its friends' feeds (a *viewer* log when there is no token: roles
+and signatures are checked, joins taken as they come), and shows the Jam
+unless it has ended or nothing happened in it for 20 minutes. Only friends
+can open it, so only friends of the host can join. "Show my Jams to friends"
+off: nothing is posted.
+
+**Old phones (0.8 and 0.6).** A 0.9 phone serves `hop/jam/2` and `hop/jam/1`
+too, and dials `hop/jam/3` first:
+
+- A 0.8 phone that joins a 0.9 room through a 0.9 member is *bridged*: the
+  member sends it the room as a 0.8 host would (with itself as host) and
+  turns its commands into `Bridged` events, checked against the 0.8 phone's
+  own rights. What degrades: the 0.8 phone sees its bridge as the host; if
+  the bridge leaves, the 0.8 phone looks for another member the 0.8 way (any
+  0.9 member bridges it), a few seconds without sync; "Make host" to a 0.8
+  phone is refused; its chat lines reach only the bridge's links.
+- A 0.9 phone joining a room a 0.8 phone hosts joins it as a 0.8 member. When
+  the 0.8 host goes, a 0.9 successor carries the room on as a 0.9 room (a
+  `Seed` event with the 0.8 state and control); until then the room behaves
+  like 0.8 (a split is still possible while a 0.8 phone hosts).
+- 0.8 apps skip `JamRelay`, `JamLive` and `SongOfDay` records (unknown
+  extension) and show nothing for them.
+
+The log keeps at most 20,000 events; a room that reaches it stops taking
+new ones (about a day of busy Jam).
+
 ## Forwarded messages (0.7)
 
 ```
@@ -1004,6 +1276,90 @@ ChatBody = … | 7 Forwarded { target: MsgId }
   message's own author counts, and never on events, nudges or Jam invites.
 - 0.4 to 0.6 apps skip the label (unknown variant, as for Jam) and show the
   message without it. `crates/hop-proto/tests/compat_forward.rs` pins this.
+
+## App records (chat lane)
+
+```
+ChatBody = … | 30..=49 App { target: MsgId, data: bytes ≤ 4096 }   // the variant number is the kind
+```
+
+- Variants 0-7 keep their positional numbers; app records take the numbers 30-49, so features
+  built side by side never collide. The encoding is `varint(kind) ‖ target (32) ‖
+  varint(len) ‖ data`. `ChatBody` is (de)serialized by hand for this; `compat_lane_chat.rs`
+  checks that every 0.8 body still encodes to the same bytes and that 0.8 skips a record
+  quietly (unknown variant).
+- Kinds 30-39 are **card** kinds: a card record from the target message's own author turns
+  that message into a card (the first one by seq names the kind). The message is plain text
+  (0.3 format) written for apps without the card ("Ana started a game of tic-tac-toe" /
+  "Update Hop to play"); newer apps show only its first line in the inbox and in quotes.
+  Kinds 40-49 are moves and edits on a card, or a nudge's kind on a nudge.
+- In use: 30 shared list, 31 countdown, 32 game, 33 live canvas; 40 nudge kind, 41 list edit,
+  42 countdown edit, 43 game move, 44 canvas strokes. `data` is the app's JSON; the core only
+  checks the kind and size. Every phone checks records against the feature's rules when it
+  draws them (a move that breaks the game's rules is ignored), so editing one app can't cheat.
+- Records attach to their target on each phone (never to group events); unsending the target
+  drops them.
+- **Games** (card 32, moves 43): the card is `{"g": "ttt"|"c4"|"words"|"trivia"|"chess", ...}`
+  (`day` for Hop Words, `seed` for trivia, `cw` creator-plays-white and `tc` ms per move, 0 or
+  one day, for chess). Grid moves are `{"at": cell or column}`, Hop Words `{"w": guess}`,
+  trivia `{"q": i, "a": j}` (first answer counts), chess `{"m": "e2e4", "ply": n}` plus
+  `{"draw": "offer"|"accept"|"decline"}`, `{"resign": true}` and `{"claim": "time"}`. The
+  starter takes the first side; the first other mover takes the second. Moves may carry
+  `next` (whose turn it becomes) for the "your move" notification; it is never trusted for
+  the rules. Chess follows full FIDE rules; threefold repetition and the 50-move rule end the
+  game as a draw automatically.
+- **Live canvas** (card 33, strokes 44): strokes stream as `{"id", "i" piece index, "c" ARGB,
+  "w" width in 1/10000 of the canvas, "p": [x, y, ...] in 0..10000, "e" eraser}`; pieces of one
+  stroke repeat their joining point. `{"undo": id}` takes back the author's stroke; `{"clear":
+  true}` from the card's author wipes everything before it.
+- **View once** (card 34, opened 45, captured 46): the card's data is binary, `key(32) ‖
+  blake3(ciphertext)(32) ‖ ciphertext size (u32 LE) ‖ details JSON {"t": "photo", "w", "h"}`. The
+  ciphertext is a chat-media blob (same cipher and AAD as attachments). Stores keep the record
+  with the key zeroed; the app gets it once from the arrival event. `45` and `46` carry `{}`.
+  Older apps show the card's text and never learn the key. See docs/SECURITY.md.
+- **Money lane kinds (60-79)**: a second block with exactly the same rules: 60-69 are cards,
+  70-79 records. 59 and 80+ stay unknown. Apps that only know 30-49 skip these quietly. In use:
+  60 expense, 61 settle-up payment, 70 expense or payment edit/delete, 71 my UPI ID (see
+  "Bill splitting"); 62 file offer, 72 file answer (see "Direct file transfer").
+- **Nudge wars**: besides the hourly nudge, replying to the other person's newest nudge is
+  allowed while it is under 10 minutes old, at most every 5 seconds.
+
+## Direct file transfer `hop/file/1` (0.8, #94)
+
+Files go from one friend's phone to the other's and **never to a pub**. Only the offer and the
+answers travel as chat records (sealed like any private message); the bytes travel on their own
+ALPN, end-to-end encrypted by QUIC, directly or through an iroh relay that only forwards packets.
+
+- **Offer** (card, kind 62, by the sender, private chats with friends only): JSON
+  `{"v":1,"id","n" name,"s" size,"m" mime,"k" chunk size,"h" manifest hash,"r" BLAKE3 of the
+  file,"hh" BLAKE3 of the head}` (hashes hex). Chunks are 1 MiB, doubled for huge files so there
+  are at most 65,536 (largest file 1 TiB). Fallback text: "📎 <me> wants to send you <name>
+  (<size>)" then "Update Hop to receive files".
+- **Answers** (records, kind 72, on the offer card): `{"a":"accept"|"decline"|"done"|"cancel"}`.
+  The receiver answers; either side may cancel. "decline", "done" and "cancel" are final.
+- **Transfer**: the receiver dials the sender on `hop/file/1`; one bi-stream per request,
+  postcard frames `FileRequest { offer id, part }` → `FileResponse::{Ok{len}, Refused,
+  Unavailable, Busy}` then `len` bytes. Parts: `Manifest` (32-byte BLAKE3 of every chunk, checked
+  against `h`), `Chunk(i)` (checked against its manifest entry), `Head` (first ≤4 KiB, checked
+  against `hh`; the receiver reads it *before* accepting to detect the real type from magic
+  bytes). The finished file is checked against `r`.
+- **Who is served**: only the offer's recipient (the QUIC peer key); everyone else, a pub
+  included, gets `Refused`.
+- **Resume**: both sides keep `<data>/files/{in,out}/<id>.json` (+ the manifest). Verified
+  chunks are kept across drops and restarts; the app hands the file back after a restart and
+  the download goes on from the first missing chunk.
+- **Compression** (0.8.1): after the manifest the receiver asks for `Caps` (one byte; bit 1 =
+  zstd). A sender with it is then asked for `ChunkZ(i)`: a flag byte (`0` raw, `1` one zstd
+  frame) and the bytes. The sender compresses (zstd level 3, per chunk, so pause and resume
+  stay on chunk boundaries) only files worth it, decided once at offer time: never for packed
+  formats (jpeg/png/webp/heic/gif, video, lossy audio, flac, zip and zip-based documents, apk,
+  pdf, gz/xz/zst/7z/rar, by name, type or magic bytes); always for text, json, xml, svg, sql,
+  tar, bmp/tiff and wav; for anything else only when a 256 KB sample shrinks by at least 10%.
+  A chunk that wouldn't shrink goes raw. Hashes and sizes stay those of the original bytes:
+  the receiver decompresses with the chunk's length as a hard cap (a bomb is refused and the
+  transfer stops) and checks the result as before. An older sender can't read `Caps` and
+  drops the stream; the receiver then asks for plain `Chunk(i)`.
+- Older apps show the fallback text and never answer.
 
 ## Leaving and deleting a group (0.7)
 
