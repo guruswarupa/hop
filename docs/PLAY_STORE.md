@@ -86,7 +86,7 @@ version needs `-Phop.versionCode=` with a higher number.
 
 | Requirement | Status |
 |---|---|
-| Target API level | **Not met for new apps.** Since 31 August 2026 new apps and updates must target Android 16 (API 36); the app targets 35 (`compileSdk`/`targetSdk` 35, AndroidX pinned to API 35, see `gradle/libs.versions.toml`). Moving to 36 is its own change for every build: install the API 36 platform, unpin AndroidX, review the Android 16 behaviour changes (predictive back, large-screen orientation and resizability, JobScheduler quotas, edge-to-edge) and rerun the e2e suites. Play rejects the upload until then (an extension to 1 November 2026 has passed). |
+| Target API level | Met: `compileSdk` and `targetSdk` are 36 (Android 16), as Play requires for new apps and updates since 31 August 2026. AndroidX stays pinned to releases built for API 35 (`gradle/libs.versions.toml`); they run unchanged on a 36 target. Predictive back was already on (`enableOnBackInvokedCallback`) and the activities are resizable. At 36 the system ignores `screenOrientation` and `requestedOrientation` locks on screens 600 dp and wider, so the portrait lock and the Jam and video landscape modes only apply on phones. |
 | 16 KB page sizes | Met. `libhop_core.so` is linked with 16 KB `LOAD` alignment (Rust's Android targets with NDK 27.2 use `max-page-size=16384`), and so are the AndroidX, CameraX and JNA libraries in the bundle. `build-play.sh` checks every one. AGP stores them uncompressed and aligned in the bundle. |
 | No `QUERY_ALL_PACKAGES` | Met (checked by the script). |
 | No self-updating | Met: no `REQUEST_INSTALL_PACKAGES`, no update download code. |

@@ -78,7 +78,7 @@ val hopSplit: Boolean = providers.gradleProperty("hop.split").orNull == "true" &
 
 android {
     namespace = "social.hop"
-    compileSdk = 35
+    compileSdk = 36
 
     splits {
         abi {
@@ -92,7 +92,7 @@ android {
     defaultConfig {
         applicationId = "social.hop"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         // Releases are versioned by git tag, not by this file: CI passes
         // -Phop.versionName=X.Y.Z -Phop.versionCode=MAJOR*10000+MINOR*100+PATCH
         // (see scripts/next-version.sh). Local builds use the fallback name, and
